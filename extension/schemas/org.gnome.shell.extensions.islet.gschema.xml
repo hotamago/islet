@@ -22,20 +22,5 @@
       <summary>Khoảng cách từ mép dưới thanh trên cùng tới viên thuốc (px)</summary>
       <description>Khi thanh trên cùng ẩn (cửa sổ toàn màn hình) hoặc nằm ở mép dưới thì tính từ mép trên màn hình.</description>
     </key>
-    <key name="result-timeout-ms" type="i">
-      <range min="500" max="60000"/>
-      <default>2500</default>
-      <summary>Thời gian hiện kết quả lớp 1 trước khi tự thu (ms)</summary>
-    </key>
-    <key name="reply-min-timeout-ms" type="i">
-      <range min="1000" max="600000"/>
-      <default>8000</default>
-      <summary>Thời gian tối thiểu hiện câu trả lời của Claude sau khi xong (ms)</summary>
-    </key>
-    <key name="reply-max-timeout-ms" type="i">
-      <range min="1000" max="600000"/>
-      <default>45000</default>
-      <summary>Thời gian tối đa hiện câu trả lời của Claude sau khi xong (ms)</summary>
-    </key>
   </schema>
 </schemalist>

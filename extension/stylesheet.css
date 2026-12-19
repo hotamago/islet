@@ -236,4 +236,13 @@
 
 .islet-card.islet-light .islet-button.islet-button-primary {
   color: #ffffff;
+  border: none;
+  /* background-gradient-start là màu nền: quy tắc .islet-button của chủ đề sáng ở trên sẽ đè nếu không đặt lại */
+  background-gradient-start: #2f6bff;
+  background-gradient-end: #9b5cff;
+}
+
+.islet-card.islet-light .islet-button.islet-button-primary:hover {
+  background-gradient-start: #4a7dff;
+  background-gradient-end: #ad76ff;
 }

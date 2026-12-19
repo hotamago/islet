@@ -31,7 +31,7 @@ export default class IsletExtension extends Extension {
             if (state && state !== 'idle')
                 this._overlay.setState(state, {});
         });
-        this._daemon.connect('vanished', () => this._overlay.collapse());
+        this._daemon.connect('vanished', () => this._overlay.daemonGone());
         this._daemon.connect('state-changed', (_d, state, data) => this._overlay.setState(state, data));
         this._daemon.connect('level', (_d, level) => this._overlay.setLevel(level));
         this._daemon.connect('transcript', (_d, text, final) => this._overlay.setTranscript(text, final));
@@ -83,12 +83,7 @@ export default class IsletExtension extends Extension {
 
     _readOptions() {
         const s = this._settings;
-        return {
-            topOffset: s.get_int('top-offset'),
-            resultTimeout: s.get_int('result-timeout-ms'),
-            replyMinTimeout: s.get_int('reply-min-timeout-ms'),
-            replyMaxTimeout: s.get_int('reply-max-timeout-ms'),
-        };
+        return {topOffset: s.get_int('top-offset')};
     }
 
     _applyTheme() {

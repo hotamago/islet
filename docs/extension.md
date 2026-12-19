@@ -19,7 +19,7 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
 | `lib/actions.js` | Các hành động: chụp màn hình, chuyển cửa sổ, thao tác cửa sổ, workspace, Overview, mở app |
 | `lib/dbus.js` | Tên và XML interface |
 | `stylesheet.css` | Mọi màu, cỡ, khoảng cách |
-| `schemas/` | Cài đặt: phím tắt, chủ đề, vị trí, thời gian hiện kết quả |
+| `schemas/` | Cài đặt: phím tắt, chủ đề, vị trí |
 
 ## Giao diện
 
@@ -31,9 +31,13 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
   đang chảy trừ lúc người dùng đã cuộn lên.
 - **Hiệu ứng:** hiện lên là một chấm tròn rơi xuống có nảy nhẹ rồi nở thành viên thuốc; thu lại thì co về chấm và bay lên.
   Chiều cao thẻ đổi mượt khi chữ chảy thêm.
-- **Lớp 1** chỉ dùng viên thuốc: icon và câu kết quả, tự thu sau `result-timeout-ms`.
-- **Lớp 2** hiện thẻ. Xong thì giữ để đọc: khoảng 55 ms mỗi ký tự, trong khoảng `reply-min-timeout-ms` đến
-  `reply-max-timeout-ms`. Rê chuột lên viên thuốc hoặc thẻ thì chưa thu.
+- **Lớp 1** chỉ dùng viên thuốc: icon và câu kết quả. Lệnh cần hỏi lại (tắt máy…) mở thẻ với câu đã nói, câu hỏi và
+  nút Huỷ/Đồng ý.
+- **Lớp 2** hiện thẻ.
+- **Lúc thu do daemon quyết định:** hòn đảo thu khi daemon phát `idle` (cấu hình `[ui]` của daemon). Rê chuột lên
+  viên thuốc hoặc thẻ thì giữ tới khi rời chuột. Daemon kẹt không gửi `idle` thì 2 phút sau tự thu.
+- **Lượt mới** (bắt đầu nghe, hoặc đang hiện kết quả mà daemon chuyển sang việc khác) xoá chữ của lượt trước. `done`
+  không kèm `icon` thì dùng icon daemon gửi lúc `executing`.
 - **Cập nhật cùng trạng thái** (ví dụ `message` khi Claude đang chạy tool, lời nhắc trong `confirm`) chỉ đổi nội dung,
   không xoá chữ trả lời, không chạy lại hiệu ứng.
 - Viên thuốc luôn tối như một "hòn đảo". Thẻ theo chủ đề: `theme` = `auto` (theo `color-scheme` của hệ thống),
@@ -85,7 +89,8 @@ gsettings --schemadir $S set org.gnome.shell.extensions.islet top-offset 12
 ## Kiểm thử
 
 ```sh
-tests/extension/run-headless.sh                               # shell ẩn, chỉ Islet
+tests/extension/run-headless.sh                               # daemon giả, shell ẩn, chỉ Islet
+tests/extension/run-headless.sh --real                        # daemon thật (tự build), không daemon giả
 ISLET_TEST_WITH_USER_EXTS=1 tests/extension/run-headless.sh   # kèm các extension đang bật ở phiên thật
 ```
 
@@ -95,14 +100,21 @@ nạp Islet và chạy daemon giả `tests/extension/fake_daemon.py`. Daemon gi�
 trên hai cửa sổ GTK thật, bấm phím và chuột ảo, tắt/bật lại extension, rồi biến mất khỏi bus. Kết quả ở
 `target/extension-test/`: `checks.txt` (PASS/FAIL từng mục), ảnh chụp từng trạng thái, `shell.log`.
 
+`--real` chạy `tests/extension/real_daemon.py`: tạo một app thử mà thư viện câu chưa biết, chạy `islet run --no-audio
+--no-claude` trên bus của shell ẩn, rồi mới nạp extension (đường "extension xuất hiện sau daemon"). Câu gửi bằng
+`islet say`, câu hỏi lại chỉ được từ chối (`islet respond … deny`, `islet cancel`, Esc, nút Huỷ, nói "huỷ", hết giờ).
+Daemon chạy với `PATH` chỉ gồm lệnh giả, nên mọi `exec` (tắt máy, âm lượng, mạng…) chỉ ghi vào `exec-shim.log` rồi
+báo lỗi, không đụng máy; mỗi câu còn được thử bằng `islet nlu` trước, câu ra `exec` không hỏi lại thì không gửi. Bằng
+chứng ở `target/extension-test-real/`: `states.log` (mọi `StateChanged` daemon phát), `daemon.log`, `exec-shim.log`
+(phải rỗng), `checks.txt`. Ảnh chụp thử của shell ẩn rơi vào `~/Screenshots` và được xoá sau khi chạy.
+
 Mẹo khi viết thêm ca kiểm: sự kiện đầu tiên của thiết bị ảo có thể bị bỏ qua, và chuột ảo đặt ở góc dưới trái
 sẽ vướng rào của shell. Extension thăm dò đã gửi trước một sự kiện ở giữa màn hình.
 
 ## Còn mở
 
-- Chưa thử trên phiên thật với micro và daemon thật.
+- Chưa thử trên phiên thật với micro.
 - Nhiều màn hình: hòn đảo luôn ở màn hình chính, chưa theo màn hình đang có con trỏ.
-- `launch-app`/`focus-app` với app có thật chưa có ca kiểm tự động (chỉ kiểm ca không tìm thấy), để tránh mở app thật
-  trong shell ẩn.
+- `focus-app` với app có thật chưa có ca kiểm tự động (`launch-app` đã kiểm bằng app thử trong `--real`).
 - Lịch (date menu) cũng chặn thông báo. Mở lịch trong lúc hòn đảo hiện rồi đóng lịch trước khi hòn đảo thu thì thông
   báo được hiện lại sớm hơn một chút. Không ảnh hưởng gì khác.

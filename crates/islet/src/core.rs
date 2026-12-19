@@ -364,7 +364,7 @@ impl Core {
         };
         if let Some(q) = action.confirm.clone() {
             let st = St::Confirm { request_id: format!("c{}", self.epoch), pending: Pending::Action { action }, message: q, detail: text };
-            self.set_state(st, vec![("intent", UiVal::Str(m.intent)), ("layer", UiVal::U32(1))]);
+            self.set_state(st, vec![]);
             self.arm(TimerKind::ConfirmTimeout, self.cfg.confirm_timeout);
             return;
         }
@@ -373,11 +373,12 @@ impl Core {
 
     fn execute(&mut self, action: RenderedAction) {
         self.last_action = Some(action.clone());
-        let mut data = vec![("intent", UiVal::Str(action.intent.clone())), ("layer", UiVal::U32(1))];
-        if let Some(t) = &action.title {
-            data.push(("message", UiVal::Str(t.clone())));
-        }
-        data.push(("icon", UiVal::Str(icon_for(&action).into())));
+        // `title` dài, dành cho danh sách lệnh; lúc chạy hòn đảo hiện câu đã nói và icon.
+        let data = vec![
+            ("intent", UiVal::Str(action.intent.clone())),
+            ("layer", UiVal::U32(1)),
+            ("icon", UiVal::Str(icon_for(&action).into())),
+        ];
         self.set_state(St::Executing, data);
         let epoch = self.epoch;
         let fut = self.p.exec.run(action);
@@ -431,7 +432,7 @@ impl Core {
                     message: format!("Claude muốn dùng {tool}"),
                     detail,
                 };
-                self.set_state(st, vec![("layer", UiVal::U32(2))]);
+                self.set_state(st, vec![]);
                 self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
             }
             ClaudeEvt::PermissionCancelled(id) => {
@@ -504,7 +505,8 @@ impl Core {
 
     /// Huỷ ở mọi trạng thái. `spoken`: huỷ bằng lời thì báo "Đã huỷ" một chút; bấm Esc thì thu lại ngay.
     fn cancel(&mut self, spoken: bool) {
-        if self.st == St::Idle {
+        // Đang idle mà vẫn có lượt: câu "huỷ" gõ vào lúc rảnh. Vẫn kết thúc lượt đó cho gọn.
+        if self.st == St::Idle && self.turn.is_none() {
             return;
         }
         self.abort_claude_work();
@@ -587,7 +589,19 @@ impl Core {
 
     fn set_state(&mut self, st: St, mut data: Vec<(&'static str, UiVal)>) {
         match &st {
-            St::Confirm { request_id, message, detail, .. } => {
+            St::Confirm { request_id, pending, message, detail } => {
+                // Mỗi lần phát (kể cả lần nhắc lại) đều đủ khoá định danh, để hòn đảo không phải đoán.
+                data.retain(|(k, _)| !matches!(*k, "layer" | "intent" | "transcript"));
+                match pending {
+                    Pending::Action { action } => {
+                        data.push(("layer", UiVal::U32(1)));
+                        data.push(("intent", UiVal::Str(action.intent.clone())));
+                    }
+                    Pending::Permission { .. } => data.push(("layer", UiVal::U32(2))),
+                }
+                if let Some(t) = self.turn.as_ref().and_then(|t| t.transcript.clone()) {
+                    data.push(("transcript", UiVal::Str(t)));
+                }
                 data.push(("request_id", UiVal::Str(request_id.clone())));
                 if !data.iter().any(|(k, _)| *k == "message") {
                     data.push(("message", UiVal::Str(message.clone())));
@@ -906,6 +920,36 @@ Again: { builtin: repeat }
         h.core.handle(Input::SubmitText("huỷ".into()));
         assert!(h.log.take().contains(&"claude:interrupt".to_string()));
         assert_eq!(h.core.state(), "done");
+    }
+
+    #[tokio::test]
+    async fn typed_cancel_while_idle_closes_the_turn() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("huỷ".into()));
+        assert_eq!(h.states(), ["done"]);
+        assert!(h.core.turn.is_none());
+        h.pump(20).await;
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn confirm_data_is_complete_on_every_emit() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        h.say("cái gì");
+        let confirms: Vec<Vec<&str>> = std::iter::from_fn(|| h.ui.try_recv().ok())
+            .filter_map(|m| match m {
+                UiMsg::State { state: "confirm", data } => Some(data.iter().map(|(k, _)| *k).collect()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(confirms.len(), 2);
+        for keys in confirms {
+            for k in ["layer", "intent", "transcript", "request_id", "message", "detail"] {
+                assert!(keys.contains(&k), "thiếu {k} trong {keys:?}");
+            }
+        }
     }
 
     #[tokio::test]

@@ -1,10 +1,11 @@
 // Extension thăm dò cho bộ kiểm Islet trong shell headless (tools/gnome-headless-test).
-// Chạy daemon giả (fake_daemon.py) và cho nó điều khiển shell qua D-Bus io.github.hotamago.IsletProbe:
-// chụp màn hình ảo, xem trạng thái hòn đảo, bấm phím, bấm chuột, đổi cài đặt của extension Islet.
+// Chạy kịch bản kiểm (fake_daemon.py hoặc real_daemon.py) và cho nó điều khiển shell qua D-Bus
+// io.github.hotamago.IsletProbe: nạp Islet, chụp màn hình ảo, xem trạng thái hòn đảo và cửa sổ, bấm phím, chuột.
 
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Meta from 'gi://Meta';
 import Shell from 'gi://Shell';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -22,6 +23,10 @@ const ProbeIface = `
     <method name="Click"><arg type="s" name="target" direction="in"/><arg type="b" name="found" direction="out"/></method>
     <method name="SetSetting"><arg type="s" name="key" direction="in"/><arg type="v" name="value" direction="in"/></method>
     <method name="SetIsletEnabled"><arg type="b" name="enabled" direction="in"/></method>
+    <method name="LoadIslet"/>
+    <method name="Hover"><arg type="s" name="target" direction="in"/><arg type="b" name="found" direction="out"/></method>
+    <method name="LookupApp"><arg type="s" name="id" direction="in"/><arg type="s" name="name" direction="out"/></method>
+    <method name="Windows"><arg type="s" name="json" direction="out"/></method>
   </interface>
 </node>`;
 
@@ -75,22 +80,21 @@ export default class IsletProbe extends Extension {
     async _start() {
         if (Main.overview.visible)
             Main.overview.hide();
-        // run-headless.sh ghi đường dẫn extension Islet đã dựng và daemon giả vào config.json.
+        // run-headless.sh ghi đường dẫn extension Islet đã dựng và kịch bản kiểm vào config.json.
         const [, bytes] = GLib.file_get_contents(`${OUT}/config.json`);
-        const cfg = JSON.parse(new TextDecoder().decode(bytes));
+        this._cfg = JSON.parse(new TextDecoder().decode(bytes));
         // Sự kiện đầu tiên của thiết bị ảo mới tạo có thể bị bỏ qua: gửi trước một lần vô hại.
         const t = () => GLib.get_monotonic_time();
         this._ptr.notify_absolute_motion(t(), 960, 900);
         this._kbd.notify_keyval(t(), Clutter.KEY_Shift_L, Clutter.KeyState.PRESSED);
         this._kbd.notify_keyval(t(), Clutter.KEY_Shift_L, Clutter.KeyState.RELEASED);
-        const mgr = Main.extensionManager;
-        const ext = mgr.createExtensionObject(ISLET_UUID, Gio.File.new_for_path(cfg.extDir),
-            ExtensionType.PER_USER);
-        await mgr.loadExtension(ext);
-        mgr.enableExtension(ISLET_UUID);
+        // Kịch bản daemon giả cần Islet có sẵn; kịch bản daemon thật tự gọi LoadIslet sau khi daemon đã lên,
+        // để kiểm đường "extension xuất hiện sau daemon".
+        if (!this._cfg.driverLoadsIslet)
+            await this._loadIslet();
         const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
-        launcher.set_stdout_file_path(`${OUT}/fake-daemon.out`);
-        const proc = launcher.spawnv(['python3', '-I', cfg.fakeDaemon, OUT]);
+        launcher.set_stdout_file_path(`${OUT}/driver.out`);
+        const proc = launcher.spawnv(['python3', '-I', this._cfg.driver, OUT]);
         // Daemon giả chạy xong kịch bản thì tắt shell luôn, khỏi chờ hết giờ.
         proc.wait_async(null, () => {
             GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
@@ -101,6 +105,49 @@ export default class IsletProbe extends Extension {
     }
 
     disable() {}
+
+    async _loadIslet() {
+        const mgr = Main.extensionManager;
+        const ext = mgr.createExtensionObject(ISLET_UUID, Gio.File.new_for_path(this._cfg.extDir),
+            ExtensionType.PER_USER);
+        await mgr.loadExtension(ext);
+        mgr.enableExtension(ISLET_UUID);
+    }
+
+    async LoadIsletAsync(_params, invocation) {
+        try {
+            await this._loadIslet();
+            invocation.return_value(null);
+        } catch (e) {
+            invocation.return_dbus_error('io.github.hotamago.IsletProbe.Error', `${e}`);
+        }
+    }
+
+    Hover(target) {
+        const t = () => GLib.get_monotonic_time();
+        if (target === 'away') {
+            this._ptr.notify_absolute_motion(t(), 960, 1060);
+            return true;
+        }
+        const actor = findActor(Main.layoutManager.uiGroup, a => a.name === target || byClass(target)(a));
+        if (!actor || !actor.mapped)
+            return false;
+        const [x, y] = actor.get_transformed_position();
+        const [w, h] = actor.get_transformed_size();
+        this._ptr.notify_absolute_motion(t(), x + w / 2, y + h / 2);
+        return true;
+    }
+
+    LookupApp(id) {
+        return Shell.AppSystem.get_default().lookup_app(id)?.get_name() ?? '';
+    }
+
+    Windows() {
+        const wins = global.display.list_all_windows()
+            .filter(w => w.get_window_type() === Meta.WindowType.NORMAL)
+            .map(w => ({title: w.get_title(), minimized: w.minimized, workspace: w.get_workspace()?.index() ?? -1}));
+        return JSON.stringify(wins);
+    }
 
     _log(line) {
         const f = Gio.File.new_for_path(`${OUT}/probe.log`);
@@ -141,11 +188,19 @@ export default class IsletProbe extends Extension {
             extError: ext?.error ?? null,
             pill: geometry(pill),
             card: geometry(card),
+            // Chiều cao nội dung thẻ cần (thẻ trong + viền khung), để kiểm thẻ không bị cắt.
+            cardNeed: card && card.mapped
+                ? Math.round(card.get_first_child().get_preferred_height(card.get_first_child().width)[1] +
+                    card.get_theme_node().get_vertical_padding())
+                : null,
             pillText: pill ? text(findActor(pill, byClass('islet-pill-text'))) : null,
+            statusIcon: pill ? (a => (a && a.mapped ? a.icon_name : null))(findActor(pill, byClass('islet-status-icon')))
+                : null,
             reply: card ? text(findActor(card, byClass('islet-reply'))) : null,
             query: card ? text(findActor(card, byClass('islet-card-query'))) : null,
             confirmTitle: card ? text(findActor(card, byClass('islet-card-title'))) : null,
             hint: card ? text(findActor(card, byClass('islet-hint'))) : null,
+            detail: card ? text(findActor(card, byClass('islet-detail'))) : null,
             buttons: card ? findActor(card, byClass('islet-buttons'))?.visible : null,
             focus: focus ? focus.get_title() : null,
             focusMaximized: focus ? focus.is_maximized() : null,

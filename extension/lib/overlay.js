@@ -17,6 +17,16 @@ import {Animator, Aurora, Mode, Orb} from './effects.js';
 import {markdownToPango} from './markdown.js';
 
 const LAYER2_STATES = new Set(['thinking', 'answering']);
+const RESULT_STATES = new Set(['done', 'error']);
+/** Khoá giữ nguyên khi daemon phát lại cùng trạng thái mà không kèm chúng. */
+const STICKY_KEYS = ['layer', 'intent', 'transcript', 'detail', 'request_id'];
+
+/** Lỗi cục bộ (không có daemon) tự thu sau chừng này ms. */
+const LOCAL_ERROR_MS = 4000;
+/** Daemon quyết định lúc thu (gửi idle). Quá chừng này ms mà idle chưa tới thì tự thu, phòng daemon kẹt. */
+const FALLBACK_HIDE_MS = 120000;
+/** Chuột đang rê lên hòn đảo khi daemon về idle: kiểm lại sau chừng này ms. */
+const HOVER_RECHECK_MS = 1200;
 
 const PILL_TEXT = {
     listening: 'Đang nghe…',
@@ -78,6 +88,17 @@ function chrome(widget) {
     };
 }
 
+/**
+ * St chỉ áp style (cỡ chữ, padding) cho widget đã hiện trên màn hình. Thẻ đo kích thước khi còn ẩn (lần hiện đầu)
+ * sẽ ra số nhỏ hơn thật và bị cắt; ép tính style cho cả cây trước khi đo.
+ */
+function ensureStyleDeep(actor) {
+    if (actor instanceof St.Widget)
+        actor.ensure_style();
+    for (const child of actor.get_children())
+        ensureStyleDeep(child);
+}
+
 function cssLength(widget, name, fallback) {
     const [found, value] = widget.get_theme_node().lookup_length(name, false);
     return found ? value : fallback;
@@ -91,10 +112,7 @@ function cssDouble(widget, name, fallback) {
 export class Overlay extends Signals.EventEmitter {
     /**
      * @param {object} opts
-     * @param {number} opts.topOffset - khoảng cách từ mép trên màn hình tới viên thuốc (px logic)
-     * @param {number} opts.resultTimeout - ms hiện kết quả lớp 1
-     * @param {number} opts.replyMinTimeout - ms tối thiểu hiện câu trả lời
-     * @param {number} opts.replyMaxTimeout - ms tối đa hiện câu trả lời
+     * @param {number} opts.topOffset - khoảng cách từ mép dưới thanh trên cùng tới viên thuốc (px logic)
      */
     constructor(opts) {
         super();
@@ -107,11 +125,11 @@ export class Overlay extends Signals.EventEmitter {
         this._shown = false;
         this._cardShown = false;
         this._hideTimer = 0;
-        this._resultUntil = 0;
-        this._userDismissed = false;
-        this._idlePending = false;
         this._suppressTimer = 0;
         this._respondedId = null;
+        this._turnIcon = null;
+        // Trạng thái cuối daemon gửi (khác trạng thái đang vẽ khi còn giữ kết quả cho người đang rê chuột đọc).
+        this._daemonState = 'idle';
         this._layoutQueued = 0;
         this._stickBottom = true;
         this._captureHidden = false;
@@ -239,10 +257,10 @@ export class Overlay extends Signals.EventEmitter {
 
         this._buttons = new St.BoxLayout({style_class: 'islet-buttons', x_align: Clutter.ActorAlign.END});
         this._denyButton = new St.Button({
-            style_class: 'islet-button', label: 'Huỷ', can_focus: false,
+            name: 'islet-deny', style_class: 'islet-button', label: 'Huỷ', can_focus: false,
         });
         this._allowButton = new St.Button({
-            style_class: 'islet-button islet-button-primary', label: 'Đồng ý', can_focus: false,
+            name: 'islet-allow', style_class: 'islet-button islet-button-primary', label: 'Đồng ý', can_focus: false,
         });
         this._denyButton.connect('clicked', () => this._respond('deny'));
         this._allowButton.connect('clicked', () => this._respond('allow'));
@@ -284,7 +302,9 @@ export class Overlay extends Signals.EventEmitter {
         }
     }
 
+    /** Trạng thái daemon gửi qua StateChanged (hoặc đọc từ property State khi daemon vừa xuất hiện). */
     setState(state, data = {}) {
+        this._daemonState = state;
         if (state === 'idle') {
             this._endSuppress();
             this._onIdle();
@@ -296,37 +316,74 @@ export class Overlay extends Signals.EventEmitter {
                 return;
             this._endSuppress();
         }
-        const same = state === this._state;
-        if (!this._shown || (state === 'listening' && !same)) {
-            // Lượt mới (kể cả lượt bắt đầu bằng SubmitText, không qua listening): xoá mọi thứ của lượt trước.
-            this._transcript = '';
-            this._reply = '';
-            this._confirmTitle = '';
-            this._respondedId = null;
-            this._userDismissed = false;
+        this._apply(state, data);
+        // Daemon quyết định lúc thu bằng cách gửi idle; hẹn giờ này chỉ phòng daemon kẹt.
+        if (RESULT_STATES.has(state))
+            this._scheduleHide(FALLBACK_HIDE_MS);
+    }
+
+    _apply(state, data) {
+        const prev = this._state;
+        // Phát lại cùng trạng thái (cùng câu hỏi nếu là confirm): `message`, `icon` theo lần mới (thiếu là không có,
+        // ví dụ thinking lần hai bỏ "Gửi Claude…"); khoá định danh thiếu thì giữ của lần trước (lời nhắc
+        // "Nói đồng ý hoặc huỷ" không kèm layer).
+        if (this._shown && state === prev &&
+            (state !== 'confirm' || !data.request_id || data.request_id === this._data.request_id)) {
+            const kept = {};
+            for (const k of STICKY_KEYS) {
+                if (data[k] === undefined && this._data[k] !== undefined)
+                    kept[k] = this._data[k];
+            }
+            data = {...kept, ...data};
         }
+        // Lượt mới: hòn đảo đang ẩn, bắt đầu nghe, đang hiện kết quả mà daemon chuyển sang việc khác, hoặc câu của
+        // trạng thái mới khác câu trước (lượt gõ bằng SubmitText không qua listening). Xoá mọi thứ của lượt trước.
+        const prevSaid = this._data.transcript;
+        const newTurn = !this._shown ||
+            (state === 'listening' && prev !== 'listening') ||
+            (RESULT_STATES.has(prev) && !RESULT_STATES.has(state)) ||
+            (prev !== 'listening' && prevSaid !== undefined && data.transcript !== undefined &&
+                data.transcript !== prevSaid);
+        if (newTurn)
+            this._resetTurn();
         if (data.transcript !== undefined)
             this._transcript = data.transcript;
-        if (state === 'confirm' && (!same || data.request_id !== this._data.request_id))
+        // Daemon gửi icon lúc executing; kết quả done cùng lượt dùng lại icon đó.
+        if (data.icon && state !== 'error')
+            this._turnIcon = data.icon;
+        if (state === 'confirm' && (prev !== 'confirm' || data.request_id !== this._data.request_id))
             this._confirmTitle = data.message ?? '';
         this._data = {...data};
         this._state = state;
-        this._idlePending = false;
         this._cancelHideTimer();
-        this._resultUntil = 0;
-
-        if (state === 'done' || state === 'error') {
-            const ms = this._displayTime();
-            this._resultUntil = GLib.get_monotonic_time() / 1000 + ms;
-            this._scheduleHide(ms);
-        }
         this._render();
         this._show();
     }
 
-    setTranscript(text, _final) {
+    _resetTurn() {
+        this._transcript = '';
+        this._reply = '';
+        this._confirmTitle = '';
+        this._respondedId = null;
+        this._turnIcon = null;
+    }
+
+    /** Daemon biến mất khỏi bus: thu lại, quên trạng thái của nó. */
+    daemonGone() {
+        this._daemonState = 'idle';
+        this._endSuppress();
+        this.collapse();
+    }
+
+    setTranscript(text, final) {
         if (this._suppressTimer)
             return;
+        // Lúc hỏi lại, câu nghe được là câu trả lời "đồng ý/huỷ", không phải câu hỏi: giữ câu hỏi.
+        if (this._state === 'confirm')
+            return;
+        // Câu trọn vẹn tới ngoài lúc nghe: daemon vừa mở lượt mới (câu gõ khi đang bận). Xoá chữ của lượt cũ.
+        if (final && this._shown && this._state !== 'listening')
+            this._resetTurn();
         this._transcript = text;
         if (this._shown)
             this._render();
@@ -346,18 +403,21 @@ export class Overlay extends Signals.EventEmitter {
 
     /** Lỗi cục bộ khi không có daemon (bấm phím tắt mà daemon chưa chạy). */
     showLocalError(message) {
-        this.setState('error', {message});
+        this._apply('error', {message});
+        this._scheduleHide(LOCAL_ERROR_MS);
     }
 
     /** Người dùng đóng (nút đóng, Esc): báo huỷ cho daemon và thu lại ngay. */
     dismiss() {
-        this._userDismissed = true;
         this._endSuppress();
         // Chờ daemon về idle (tối đa 3 s) rồi mới nhận trạng thái mới, tránh bật lại vì tín hiệu gửi trễ.
-        this._suppressTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
-            this._suppressTimer = 0;
-            return GLib.SOURCE_REMOVE;
-        });
+        // Daemon đã idle (đang giữ kết quả cho người đọc) thì Cancel không phát gì: không chờ.
+        if (this._daemonState !== 'idle') {
+            this._suppressTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
+                this._suppressTimer = 0;
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         this.emit('cancel-requested');
         this.collapse();
     }
@@ -392,16 +452,6 @@ export class Overlay extends Signals.EventEmitter {
         return this._data.layer === 2 || LAYER2_STATES.has(this._state) || this._reply.length > 0;
     }
 
-    _displayTime() {
-        if (this._state === 'error')
-            return Math.max(4000, Math.min(this._opts.replyMaxTimeout, 60 * (this._data.message ?? '').length));
-        if (this._reply.length > 0) {
-            return Math.max(this._opts.replyMinTimeout,
-                Math.min(this._opts.replyMaxTimeout, 55 * this._reply.length));
-        }
-        return this._opts.resultTimeout;
-    }
-
     _render() {
         const s = this._state;
         const d = this._data;
@@ -421,7 +471,7 @@ export class Overlay extends Signals.EventEmitter {
         else
             this._pillText.remove_style_class_name('islet-dim');
 
-        const icon = s === 'done' ? d.icon || 'object-select-symbolic'
+        const icon = s === 'done' ? d.icon || this._turnIcon || 'object-select-symbolic'
             : s === 'error' ? d.icon || 'dialog-warning-symbolic' : null;
         this._statusIcon.visible = icon !== null;
         if (icon)
@@ -438,8 +488,11 @@ export class Overlay extends Signals.EventEmitter {
         const errorDetail = s === 'error' && (d.detail || this._reply);
         const wantCard = confirm || waiting || this._reply.length > 0 || errorDetail;
 
-        this._query.visible = layer2 && this._transcript.length > 0;
-        this._query.text = this._transcript ? `“${this._transcript}”` : '';
+        // Xác nhận lớp 1 (lệnh hệ thống): daemon để câu người dùng nói trong `detail`; hiện như câu hỏi, không như mã.
+        const spoken = confirm && d.layer !== 2 ? d.transcript || d.detail || '' : '';
+        const query = spoken || (layer2 ? this._transcript : '');
+        this._query.visible = query.length > 0;
+        this._query.text = query ? `“${query}”` : '';
 
         this._replyScroll.visible = this._reply.length > 0;
         if (this._reply.length > 0) {
@@ -453,7 +506,7 @@ export class Overlay extends Signals.EventEmitter {
 
         this._confirmLabel.visible = confirm && this._confirmTitle.length > 0;
         this._confirmLabel.text = this._confirmTitle;
-        const detail = (confirm || s === 'error') ? d.detail ?? '' : '';
+        const detail = (confirm && !spoken) || s === 'error' ? d.detail ?? '' : '';
         this._detail.visible = detail.length > 0;
         this._detail.text = detail;
         const hint = confirm && d.message && d.message !== this._confirmTitle ? d.message : '';
@@ -552,6 +605,7 @@ export class Overlay extends Signals.EventEmitter {
             this._hideCard();
             return;
         }
+        ensureStyleDeep(this._card);
         const g = this._cardGeometry(pill);
         const frame = chrome(this._card);
         const inner = chrome(this._cardBox);
@@ -704,22 +758,26 @@ export class Overlay extends Signals.EventEmitter {
     // ---------- tự thu ----------
 
     _onIdle() {
-        const now = GLib.get_monotonic_time() / 1000;
-        if (!this._userDismissed && this._resultUntil > now && this._shown) {
-            // Đang hiện kết quả: chờ đọc xong rồi mới thu (timer đã đặt sẵn).
-            this._idlePending = true;
+        if (!this._shown)
+            return;
+        // Người dùng đang rê chuột lên để đọc: giữ thêm, kiểm lại sau.
+        if (this._hovered()) {
+            this._scheduleHide(HOVER_RECHECK_MS);
             return;
         }
         this.collapse();
+    }
+
+    _hovered() {
+        return this._pill.hover || this._card.hover;
     }
 
     _scheduleHide(ms) {
         this._cancelHideTimer();
         this._hideTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._hideTimer = 0;
-            if (this._pill.hover || this._card.hover) {
-                // Đang rê chuột lên để đọc: đợi thêm.
-                this._scheduleHide(1500);
+            if (this._hovered()) {
+                this._scheduleHide(HOVER_RECHECK_MS);
                 return GLib.SOURCE_REMOVE;
             }
             this.collapse();

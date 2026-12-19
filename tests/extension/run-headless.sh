@@ -1,16 +1,24 @@
 #!/usr/bin/env bash
 # Kiểm extension Islet trong một GNOME Shell ẩn (không đụng phiên đang dùng).
-# Dựng bản extension tạm (có schema đã biên dịch), chạy shell headless với extension thăm dò,
-# extension thăm dò nạp Islet và chạy daemon giả theo kịch bản. Kết quả: THƯ_MỤC/checks.txt, ảnh *.png, shell.log.
+# Cài extension vào thư mục tạm bằng script cài thật, chạy shell headless với extension thăm dò; extension thăm dò
+# chạy một kịch bản kiểm. Kết quả: THƯ_MỤC/checks.txt, ảnh *.png, shell.log.
 #
-# Dùng: tests/extension/run-headless.sh [THƯ_MỤC_KẾT_QUẢ]
+# Dùng: tests/extension/run-headless.sh [--real] [THƯ_MỤC_KẾT_QUẢ]
+#   (mặc định)  daemon giả tests/extension/fake_daemon.py: đi qua mọi trạng thái, gọi mọi hành động
+#   --real      daemon thật (target/debug/islet, tự build), kịch bản tests/extension/real_daemon.py.
+#               Lệnh exec của daemon bị thay bằng lệnh giả: không có gì chạy thật trên máy.
 #   ISLET_TEST_WITH_USER_EXTS=1  bật kèm các extension đang bật ở phiên thật (kiểm xung đột)
+#   ISLET_BIN=…                  dùng binary islet có sẵn thay vì build
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 tool=${GNOME_HEADLESS_TEST:-$HOME/work/personal/tools/gnome-headless-test/gnome-headless-test.sh}
-out=$(mkdir -p "${1:-$repo/target/extension-test}" && cd "${1:-$repo/target/extension-test}" && pwd)
-rm -f "$out"/*.png "$out"/checks.txt "$out"/fake-daemon.* "$out"/probe-error.txt
+mode=fake
+if [ "${1:-}" = "--real" ]; then mode=real; shift; fi
+default_out="$repo/target/extension-test"
+[ "$mode" = real ] && default_out="$repo/target/extension-test-real"
+out=$(mkdir -p "${1:-$default_out}" && cd "${1:-$default_out}" && pwd)
+rm -f "$out"/*.png "$out"/*.log "$out"/*.out "$out"/checks.txt "$out"/probe-error.txt
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/islet-ext.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -18,26 +26,46 @@ trap 'rm -rf "$stage"' EXIT
 XDG_DATA_HOME="$stage" "$repo/scripts/install-extension.sh" >/dev/null
 ext="$stage/gnome-shell/extensions/islet@hotamago.github.io"
 
-# Ảnh chụp thử được lưu vào thư mục ảnh của user rồi xoá; ghi nhớ thư mục nào có sẵn để dọn thư mục do bộ kiểm tạo.
-shots=("$HOME/Screenshots" "$HOME/Pictures/Screenshots")
-pre=()
-for d in "${shots[@]}"; do [ -d "$d" ] && pre+=("$d"); done
+bin="" driver="$here/fake_daemon.py" secs=${ISLET_TEST_SECONDS:-150}
+if [ "$mode" = real ]; then
+  if [ -z "${ISLET_BIN:-}" ]; then
+    (cd "$repo" && cargo build -q -p islet)
+    ISLET_BIN="$repo/target/debug/islet"
+  fi
+  # Chép ra chỗ riêng: cargo build chạy song song không thay binary giữa chừng.
+  cp "$ISLET_BIN" "$stage/islet"
+  bin="$stage/islet" driver="$here/real_daemon.py" secs=${ISLET_TEST_SECONDS:-300}
+fi
 
-python3 -I - "$out/config.json" "$ext" "$here/fake_daemon.py" <<'PY'
+# Shell ẩn không có user-dirs.dirs nên ảnh chụp thử rơi vào ~/Screenshots (không phải thư mục ảnh của phiên thật).
+# Ghi lại những gì có sẵn ở đó để chỉ xoá ảnh do bộ kiểm tạo.
+shots="$HOME/Screenshots"
+had_shots=0
+[ -d "$shots" ] && had_shots=1
+before=$(mktemp "$stage/shots.XXXXXX")
+[ "$had_shots" = 1 ] && ls -1 "$shots" > "$before"
+
+python3 -I - "$out/config.json" "$ext" "$driver" "$mode" "$bin" "$repo" <<'PY'
 import json, sys
-json.dump({"extDir": sys.argv[2], "fakeDaemon": sys.argv[3]}, open(sys.argv[1], "w"))
+_, path, ext, driver, mode, bin_, repo = sys.argv
+json.dump({"extDir": ext, "driver": driver, "driverLoadsIslet": mode == "real", "isletBin": bin_, "repo": repo},
+          open(path, "w"))
 PY
 
 exts=(-e 'islet-probe@local')
 [ -n "${ISLET_TEST_WITH_USER_EXTS:-}" ] && exts=()
-"$tool" -p "$here/probe" "${exts[@]}" -s 1920x1080 -t "${ISLET_TEST_SECONDS:-150}" "$out" >/dev/null
+"$tool" -p "$here/probe" "${exts[@]}" -s 1920x1080 -t "$secs" "$out" >/dev/null
 
-for d in "${shots[@]}"; do
-  if [ -d "$d" ] && [[ ! " ${pre[*]-} " == *" $d "* ]]; then rmdir "$d" 2>/dev/null || true; fi
-done
+if [ -d "$shots" ]; then
+  ls -1 "$shots" | while IFS= read -r f; do
+    case "$f" in "Screenshot From "*.png) /usr/bin/grep -qxF -- "$f" "$before" || rm -f -- "$shots/$f" ;; esac
+  done
+  [ "$had_shots" = 0 ] && rmdir "$shots" 2>/dev/null || true
+fi
 
 echo "== Kết quả: $out"
-cat "$out/checks.txt" 2>/dev/null || echo "(không có checks.txt: xem $out/probe-error.txt, $out/fake-daemon.out)"
+cat "$out/checks.txt" 2>/dev/null || echo "(không có checks.txt: xem $out/probe-error.txt, $out/driver.out)"
 echo "== Lỗi JS / cảnh báo của Islet trong shell.log:"
 /usr/bin/grep -nE 'JS ERROR|JS WARNING|islet|Islet' "$out/shell.log" | /usr/bin/grep -v 'islet-probe' | head -40 || echo "(không có)"
-! /usr/bin/grep -q '^FAIL' "$out/checks.txt"
+# Đạt khi kịch bản chạy hết (có dòng TỔNG) và không mục nào FAIL.
+/usr/bin/grep -q '^TỔNG' "$out/checks.txt" 2>/dev/null && ! /usr/bin/grep -q '^FAIL' "$out/checks.txt"

@@ -65,13 +65,24 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
 `idle`, `listening`, `transcribing`, `executing`, `thinking` (đang chờ Claude), `answering` (Claude đang trả chữ),
 `confirm` (chờ đồng ý/huỷ), `done` (hiện kết quả rồi tự thu), `error`.
 
+Daemon hiện không phát `transcribing`: ASR giải mã một câu lệnh trong 15–25 ms, nên trạng thái này không kịp hiện.
+Giao diện vẫn nhận nó, để dành cho model nhận dạng chậm hơn. `confirm` luôn kèm đủ `layer`, `request_id`, `message`;
+lớp 1 thêm `intent`, `transcript` (câu đã nói) và `detail`.
+
 `StateChanged` có thể phát lại với cùng trạng thái chỉ để cập nhật `data`: `message` khi Claude đang dùng tool, hay lời
 nhắc trong `confirm`. Giao diện cập nhật nội dung, không xoá chữ trả lời đã hiện, không chạy lại hiệu ứng thả xuống.
-`thinking` đến hai lần ở lớp 2: lần đầu kèm `message` "Gửi Claude…" (đang chờ `claude_grace_ms` để còn huỷ), lần sau
-là đã gửi.
+Trong lần phát lại, `message` và `icon` theo lần mới (thiếu là bỏ); `layer`, `intent`, `transcript`, `detail`,
+`request_id` thiếu thì giữ của lần trước. `thinking` đến hai lần ở lớp 2: lần đầu kèm `message` "Gửi Claude…" (đang
+chờ `claude_grace_ms` để còn huỷ), lần sau không có `message` là đã gửi.
 
-`done` và `error` do extension giữ trên màn hình đủ thời gian đọc (cài đặt của extension), nên daemon có thể phát `idle`
-ngay sau đó. Người dùng đóng (Esc, nút đóng, phím tắt) thì extension gọi `Cancel()` và thu lại luôn.
+Daemon quyết định lúc thu: hiện `done`/`error` rồi phát `idle` sau `[ui] done_hide_ms` (lỗi gấp đôi, câu trả lời của
+Claude theo độ dài). Extension thu khi nhận `idle`, trừ khi chuột đang rê lên hòn đảo (thu khi rời chuột). `icon` gửi
+lúc `executing`; `done` cùng lượt không kèm `icon` thì giao diện dùng lại icon đó.
+
+Một lượt mới có thể bắt đầu thẳng bằng `executing`, `thinking` hay `confirm` (câu gõ) mà không qua `listening`. Khi đó
+daemon phát `Transcript(text, true)` trước trạng thái đầu của lượt; giao diện dựa vào nó (hoặc `transcript` trong `data`
+đổi) để xoá chữ của lượt cũ. Người dùng đóng (Esc, nút đóng, phím tắt) thì extension gọi `Cancel()` và thu lại luôn;
+daemon đang `idle` thì `Cancel()` không phát gì.
 
 ## Giao diện D-Bus
 

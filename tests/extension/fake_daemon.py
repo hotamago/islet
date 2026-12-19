@@ -93,8 +93,8 @@ class Daemon:
         self.calls.append((method, args))
         log(f"gọi {method}{args} từ {sender}")
         invocation.return_value(None)
-        if method == "Cancel":
-            # Như daemon thật: huỷ xong thì về idle.
+        if method == "Cancel" and self.state != "idle":
+            # Như daemon thật (core.rs cancel): đang idle thì không phát gì, còn lại về idle.
             GLib.idle_add(lambda: self.set_state("idle") or False)
 
     def _on_get(self, *_a):
@@ -150,6 +150,10 @@ class Daemon:
 
     def click(self, target: str) -> bool:
         (found,) = self.probe("Click", GLib.Variant("(s)", (target,)), "(b)")
+        return found
+
+    def hover(self, target: str) -> bool:
+        (found,) = self.probe("Hover", GLib.Variant("(s)", (target,)), "(b)")
         return found
 
     def setting(self, key: str, value: GLib.Variant) -> None:
@@ -247,7 +251,8 @@ def scenario(d: Daemon):
     d.transcript("chụp màn hình", True)
     d.set_state("transcribing", transcript="chụp màn hình")
     yield 0.3
-    d.set_state("executing", layer=1, intent="Screenshot", message="Đang chụp màn hình", transcript="chụp màn hình")
+    d.set_state("executing", layer=1, intent="Screenshot", message="Đang chụp màn hình", transcript="chụp màn hình",
+                icon="camera-photo-symbolic")
     yield 0.5
     insp = d.inspect()
     res = d.run("screenshot", mode="screen")
@@ -258,16 +263,18 @@ def scenario(d: Daemon):
         os.remove(path)
     yield 0.3
     d.check("hòn đảo hiện lại sau khi chụp", d.inspect()["pill"]["opacity"] == 255)
-    d.set_state("done", layer=1, message="Đã chụp màn hình", icon="camera-photo-symbolic",
-                transcript="chụp màn hình")
+    # Như daemon thật: done chỉ có layer và message, icon đã gửi lúc executing.
+    d.set_state("done", layer=1, message="Đã chụp màn hình")
     yield 0.6
-    d.snap("02-done-layer1")
-    d.set_state("idle")
-    yield 1.0
-    d.check("kết quả lớp 1 còn hiện dù daemon đã về idle", d.inspect()["pill"]["visible"])
-    yield 2.5
     insp = d.inspect()
-    d.check("kết quả lớp 1 tự thu", not insp["pill"]["visible"])
+    d.check("done dùng lại icon của executing", insp["statusIcon"] == "camera-photo-symbolic", insp["statusIcon"])
+    d.snap("02-done-layer1")
+    yield 1.0
+    d.check("kết quả còn hiện tới khi daemon về idle", d.inspect()["pill"]["visible"])
+    d.set_state("idle")
+    yield 0.8
+    insp = d.inspect()
+    d.check("daemon về idle thì thu lại", not insp["pill"]["visible"])
     d.check("thu lại thì bỏ chặn banner", not insp["bannerBlocked"])
 
     # ---------- lớp 2 ----------
@@ -324,12 +331,15 @@ def scenario(d: Daemon):
     yield 0.6
     insp = d.inspect()
     d.check("confirm có nút và tiêu đề", insp["buttons"] and insp["confirmTitle"] == "Claude muốn chạy lệnh Bash", insp)
-    d.set_state("confirm", layer=2, request_id="r1", message="Nói “đồng ý” hoặc “huỷ”",
-                detail="rm -rf ~/tmp/islet-test")
+    d.check("thẻ không bị cắt", insp["card"]["h"] >= insp["cardNeed"] - 1, (insp["card"], insp["cardNeed"]))
+    # Như daemon thật: phát lại chỉ có request_id, message, detail (không kèm layer).
+    d.set_state("confirm", request_id="r1", message="Nói “đồng ý” hoặc “huỷ”", detail="rm -rf ~/tmp/islet-test")
     yield 0.4
     insp = d.inspect()
     d.check("confirm cập nhật lời nhắc, giữ tiêu đề",
             insp["confirmTitle"] == "Claude muốn chạy lệnh Bash" and insp["hint"] == "Nói “đồng ý” hoặc “huỷ”", insp)
+    d.check("phát lại thiếu layer vẫn hiện lệnh như mã, không như câu nói",
+            insp["detail"] == "rm -rf ~/tmp/islet-test" and insp["query"] == f"“{q}”", insp)
     d.snap("06-confirm")
     n = len(d.calls)
     d.check("bấm được nút Đồng ý", d.click("islet-button-primary"))
@@ -340,19 +350,76 @@ def scenario(d: Daemon):
     d.reply("\n\nĐã xong.")
     yield 0.3
     d.set_state("done", layer=2)
+    yield 0.4
+    d.check("rê chuột lên thẻ", d.hover("islet-card-frame"))
+    yield 0.4
     d.set_state("idle")
-    yield 1.2
-    d.check("câu trả lời còn hiện để đọc sau idle", d.inspect()["card"]["visible"])
+    yield 1.5
+    d.check("đang rê chuột thì giữ câu trả lời sau idle", d.inspect()["card"]["visible"])
     n = len(d.calls)
     d.key("escape")
     yield 0.6
     insp = d.inspect()
     d.check("Esc gửi Cancel", d.called("Cancel", n), d.calls[n:])
     d.check("Esc thu hòn đảo", not insp["pill"]["visible"] and not insp["card"]["visible"], insp)
+    # Daemon đã idle nên Cancel không phát gì; lượt mới ngay sau đó vẫn phải hiện.
+    d.set_state("executing", layer=1, intent="Time", icon="preferences-system-time-symbolic")
+    yield 0.5
+    d.check("đóng lúc daemon đã idle không chặn lượt mới", d.inspect()["pill"]["visible"])
+    d.set_state("done", layer=1, message="9 giờ 5 phút")
+    yield 0.3
+    d.set_state("idle")
+    yield 0.8
+    d.hover("away")
+    yield 0.3
     n = len(d.calls)
     d.key("escape")
     yield 0.4
     d.check("lúc ẩn không giữ Esc", not d.called("Cancel", n), d.calls[n:])
+
+    # Đang giữ câu trả lời cho người đọc, daemon mở lượt gõ mới (không qua listening): xoá chữ cũ.
+    d.set_state("answering", layer=2, transcript="câu A")
+    d.reply("Trả lời cho câu A")
+    yield 0.4
+    d.set_state("done", layer=2)
+    yield 0.3
+    d.hover("islet-card-frame")
+    yield 0.3
+    d.set_state("idle")
+    yield 1.0
+    d.set_state("executing", layer=1, intent="Screenshot", icon="camera-photo-symbolic", transcript="chụp màn hình")
+    yield 0.5
+    insp = d.inspect()
+    d.check("lượt gõ mới khi đang giữ kết quả xoá chữ cũ",
+            insp["pill"]["visible"] and insp["reply"] is None and insp["query"] is None, insp)
+    d.hover("away")
+    d.set_state("done", layer=1, message="Đã chụp")
+    yield 0.3
+    d.set_state("idle")
+    yield 0.8
+    d.check("lượt đó thu lại sau idle", not d.inspect()["pill"]["visible"])
+
+    # Câu gõ mới trong lúc Claude đang trả lời: daemon phát Transcript(B) rồi executing, không qua listening.
+    d.set_state("answering", layer=2, transcript="câu A")
+    d.reply("Trả lời cho câu A đang chảy")
+    yield 0.6
+    d.transcript("chụp màn hình", True)
+    d.set_state("executing", layer=1, intent="Screenshot", icon="camera-photo-symbolic", transcript="chụp màn hình")
+    yield 0.6
+    insp = d.inspect()
+    d.check("câu gõ mới lúc đang trả lời xoá chữ cũ",
+            insp["pill"]["visible"] and insp["reply"] is None and insp["query"] is None, insp)
+    # Như trên nhưng không có tín hiệu Transcript: nhận ra nhờ transcript trong data đổi.
+    d.set_state("answering", layer=2, transcript="câu C")
+    d.reply("Trả lời cho câu C")
+    yield 0.4
+    d.set_state("thinking", layer=2, transcript="câu D", message="Gửi Claude…")
+    yield 0.6
+    insp = d.inspect()
+    d.check("transcript trong data đổi thì là lượt mới", insp["query"] == "“câu D”" and insp["reply"] is None, insp)
+    d.set_state("done", layer=2, message="Chưa có lệnh này")
+    d.set_state("idle")
+    yield 0.8
 
     # Tín hiệu daemon gửi trễ ngay sau khi người dùng đóng không làm hòn đảo bật lại.
     d.set_state("answering", layer=2, transcript="câu cũ")
