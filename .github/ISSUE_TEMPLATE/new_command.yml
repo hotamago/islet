@@ -1,0 +1,32 @@
+name: Lệnh mới
+description: Đề xuất một câu lệnh lớp 1
+labels: ["intent"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Lệnh lớp 1 chạy ngay trên máy, không cần Claude. Thêm lệnh chỉ cần sửa YAML, xem `CONTRIBUTING.md`.
+  - type: textarea
+    id: sentences
+    attributes:
+      label: Câu nói mẫu
+      description: Mỗi dòng một cách nói. Càng nhiều cách nói càng tốt.
+      placeholder: |
+        chụp màn hình
+        chụp ảnh màn hình giúp tôi
+    validations:
+      required: true
+  - type: textarea
+    id: action
+    attributes:
+      label: Hành động mong muốn
+      description: Lệnh chạy hoặc việc extension làm khi khớp.
+    validations:
+      required: true
+  - type: textarea
+    id: not-match
+    attributes:
+      label: Câu không được bắt nhầm
+      description: Câu gần giống nhưng không phải lệnh này, phải rơi xuống lớp 2.
+    validations:
+      required: false

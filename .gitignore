@@ -3,3 +3,5 @@
 *.local.toml
 /extension/*.zip
 /extension/schemas/gschemas.compiled
+__pycache__/
+/dist/

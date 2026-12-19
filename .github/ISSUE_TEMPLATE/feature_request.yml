@@ -1,0 +1,28 @@
+name: Đề xuất tính năng
+description: Đề xuất một tính năng hoặc cải tiến
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Trước khi mở: tìm trong issue cũ xem đã có chưa.
+        Lỗ hổng bảo mật thì báo riêng, xem `SECURITY.md`.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Vấn đề
+      description: Bạn đang muốn làm gì mà Islet chưa làm được?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Cách làm mong muốn
+    validations:
+      required: false
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Cách khác đã nghĩ tới
+    validations:
+      required: false

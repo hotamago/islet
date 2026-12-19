@@ -1,0 +1,114 @@
+# Phát triển Islet
+
+Dựng từ mã nguồn, chạy thử, kiểm và phát hành. Cài đặt cho người dùng: xem `README.md`.
+
+## Gói cần cài
+
+Ubuntu/Debian:
+
+```sh
+sudo apt install libasound2-dev libpulse-dev pkg-config libglib2.0-bin python3
+```
+
+- `libasound2-dev`, `libpulse-dev`: `cpal` thu âm qua Pulse của PipeWire.
+- `pkg-config`: build script của sherpa-onnx.
+- `libglib2.0-bin`: có `glib-compile-schemas`, cần cho schema của extension.
+- `python3`: test của `islet-claude` chạy `fake_claude.py`; `scripts/make-fixtures.py` sinh file wav.
+
+Rust stable, bản 1.90 trở lên (edition 2024): `rustup toolchain install stable`.
+
+Lần build đầu cần mạng: build script của sherpa-onnx tự tải thư viện dựng sẵn. Các lần sau dùng cache trong `target/`.
+
+```sh
+cargo build --workspace          # bản debug
+cargo build --release -p islet   # bản release, như scripts/install.sh dùng
+```
+
+## Model
+
+```sh
+scripts/fetch-models.sh          # KWS, VAD, ASR tiếng Việt
+scripts/fetch-models.sh --dev    # thêm giọng TTS để sinh tests/fixtures
+```
+
+Model về `$ISLET_MODELS`, mặc định `/data/ai/islet/models`. Muốn để chỗ khác thì đặt biến này:
+
+```sh
+ISLET_MODELS=$HOME/islet-models scripts/fetch-models.sh
+ISLET_MODELS=$HOME/islet-models cargo test -p islet-audio
+```
+
+## Chạy thử không cài
+
+Daemon chạy thẳng từ `target/debug`, không cần systemd:
+
+```sh
+cargo run -p islet -- run --no-claude   # micro thật, lớp 2 tắt
+cargo run -p islet -- run --no-audio    # không mở micro, chỉ nhận lệnh qua D-Bus
+cargo run -p islet -- run --wav tests/fixtures/vi_chup_man_hinh_vais.wav   # âm thanh từ file wav
+```
+
+`--wav` và `--no-audio` loại trừ nhau. Daemon chạy ở terminal này; CLI chạy ở terminal khác:
+
+```sh
+cargo run -p islet -- say "chụp màn hình"   # gửi câu như vừa nói, bỏ qua micro
+cargo run -p islet -- state
+cargo run -p islet -- doctor
+```
+
+`islet nlu` thử khớp câu ở lớp 1, không cần daemon:
+
+```sh
+cargo run -p islet -- nlu "chụp màn hình"
+```
+
+Muốn cài thử vào máy thì dùng `scripts/install.sh` (xem `README.md`).
+
+## Bố cục crate
+
+| Crate | Thư mục | Việc |
+|---|---|---|
+| `islet-nlu` | `crates/islet-nlu` | Đọc thư viện câu mẫu YAML, chuẩn hoá tiếng Việt, khớp câu, trích slot, đọc `actions.yaml` |
+| `islet-audio` | `crates/islet-audio` | Thu âm, dò từ đánh thức, cắt câu bằng VAD, nhận dạng tiếng Việt qua sherpa-onnx |
+| `islet-claude` | `crates/islet-claude` | Giữ tiến trình `claude` stream-json, gửi câu, nhận chữ trả về từng phần, hỏi quyền, ngắt |
+| `islet` | `crates/islet` | Binary `islet`: daemon, CLI, máy trạng thái, D-Bus, thực thi hành động, SQLite, cấu hình |
+| extension | `extension/` | Extension GNOME Shell `islet@hotamago.github.io`: giao diện hòn đảo và hành động trong shell |
+
+Hợp đồng giữa các phần: `docs/design.md`.
+
+## Test
+
+```sh
+cargo test --workspace
+cargo test -p islet-nlu        # khớp câu trên thư viện thật trong data/
+cargo test -p islet-audio      # cần model
+cargo test -p islet-claude     # dùng fake_claude.py, không cần CLI thật
+```
+
+- Test `islet-audio` cần model. Thiếu model thì test in `bỏ qua: thiếu model …` và coi là đạt. Muốn chạy thật: tải model rồi đặt `ISLET_MODELS`.
+- Test `islet-claude` với CLI thật bị `#[ignore]`: `cargo test -p islet-claude --test client -- --ignored`. Chạy lại khi Claude Code CLI đổi bản.
+
+## Thử extension
+
+```sh
+tests/extension/run-headless.sh          # daemon giả
+tests/extension/run-headless.sh --real   # daemon thật, tự build
+```
+
+Script chạy GNOME Shell ẩn, không đụng phiên đang dùng. Công cụ chạy shell ẩn chưa nằm trong repo; script lấy đường dẫn từ `GNOME_HEADLESS_TEST`, mặc định `~/work/personal/tools/gnome-headless-test/gnome-headless-test.sh`. Kịch bản kiểm và kết quả: `docs/extension.md`.
+
+## Kiểm trước khi gửi PR
+
+```sh
+scripts/check.sh          # fmt, clippy -D warnings, test, schema, cú pháp JS, shellcheck, py_compile
+scripts/check.sh --quick  # bỏ clippy và test
+```
+
+Script dừng ở lỗi đầu tiên và in tiêu đề từng bước. CI chạy đúng script này.
+
+## Phát hành
+
+1. Sửa `version` trong `[workspace.package]` của `Cargo.toml`.
+2. Cập nhật `CHANGELOG.md`: chuyển mục `[Unreleased]` thành mục version mới kèm ngày.
+3. Commit, rồi đẩy tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
+4. Workflow `release.yml` chạy khi có tag `v*`: kiểm, đóng gói, tạo GitHub Release kèm file tải về.

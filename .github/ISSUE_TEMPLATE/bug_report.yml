@@ -1,0 +1,63 @@
+name: Báo lỗi
+description: Báo một lỗi để sửa
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Cảm ơn bạn báo lỗi. Điền càng đủ càng dễ sửa.
+        Xoá thông tin riêng trước khi dán: đường dẫn nhà, tên người, câu bạn đã nói, token.
+  - type: input
+    id: version
+    attributes:
+      label: Phiên bản Islet
+      description: Đầu ra của `islet --version`.
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: gnome
+    attributes:
+      label: Phiên bản GNOME Shell
+      description: Đầu ra của `gnome-shell --version`.
+      placeholder: GNOME Shell 50.0
+    validations:
+      required: true
+  - type: input
+    id: distro
+    attributes:
+      label: Bản phân phối
+      placeholder: Ubuntu 26.04
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Đầu ra `islet doctor`
+      description: Dán nguyên đầu ra.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log daemon
+      description: "`journalctl --user -u islet` trong lúc lỗi xảy ra. Xoá thông tin riêng trước khi dán."
+      render: text
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Các bước tái hiện
+      placeholder: |
+        1. Nói "chụp màn hình"
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Kết quả mong đợi
+    validations:
+      required: false

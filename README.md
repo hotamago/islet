@@ -1,5 +1,7 @@
 # Islet
 
+[![CI](https://github.com/hotamago/islet/actions/workflows/ci.yml/badge.svg)](https://github.com/hotamago/islet/actions/workflows/ci.yml)
+
 Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey xbot" hoặc phím tắt, một hòn đảo nhỏ thả
 xuống từ mép trên màn hình. Lớp 1 làm lệnh nhanh ngay trên máy. Lớp 2 chuyển câu không khớp cho một phiên Claude Code
 cố định.
@@ -145,7 +147,16 @@ Daemon chạy dưới systemd --user. Khởi động lại bằng `systemctl --u
 | `docs/intents.md` | Cú pháp câu mẫu, danh sách lệnh, cách thêm lệnh |
 | `docs/claude.md` | Cầu nối tới Claude Code và phiên ghim |
 | `docs/extension.md` | Extension GNOME Shell: giao diện, hành động, cách thử |
+| `docs/development.md` | Dựng từ mã nguồn, chạy thử, test, kiểm trước PR, phát hành |
+| `CONTRIBUTING.md` | Cách đóng góp, quy trình PR, cách thêm lệnh lớp 1 |
+| `SECURITY.md` | Báo lỗ hổng riêng, phạm vi bảo mật |
+| `CODE_OF_CONDUCT.md` | Quy tắc ứng xử |
+| `CHANGELOG.md` | Thay đổi theo phiên bản |
 | `AGENTS.md` | Bố cục repo, lệnh build/test, quy tắc cho người và agent sửa code |
+
+## Đóng góp
+
+Báo lỗi, thêm câu lệnh tiếng Việt, sửa code: xem `CONTRIBUTING.md`. Dựng và chạy thử: `docs/development.md`.
 
 ## Giấy phép
 
