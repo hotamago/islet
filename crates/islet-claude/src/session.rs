@@ -7,7 +7,7 @@
 //! file của tiến trình đã chết có thể còn sót, nên phải kiểm pid còn sống.
 
 use std::fs;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -219,6 +219,36 @@ pub fn is_session_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 64 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-')
 }
 
+/// Đọc tối đa chừng này byte cuối file phiên để tìm tin nhắn cuối.
+const TAIL_BYTES: u64 = 1 << 20;
+
+/// File phiên của `session`: đúng thư mục dự án của cwd trước, không có thì tìm ở mọi thư mục.
+pub fn locate_session_file(projects_dir: &Path, session: &SessionRef) -> Option<PathBuf> {
+    session_file(projects_dir, session).or_else(|| find_session(projects_dir, &session.id).map(|f| f.file))
+}
+
+/// `uuid` của tin nhắn cuối (`user` hoặc `assistant`) trong file phiên. Giá trị này đổi nghĩa là phiên vừa có thêm
+/// lượt; nếu lượt đó không phải của tiến trình mình thì lịch sử tiến trình mình đang giữ đã cũ.
+pub fn last_message_uuid(file: &Path) -> Option<String> {
+    let mut f = fs::File::open(file).ok()?;
+    let len = f.metadata().ok()?.len();
+    f.seek(SeekFrom::Start(len.saturating_sub(TAIL_BYTES))).ok()?;
+    let mut buf = Vec::new();
+    f.read_to_end(&mut buf).ok()?;
+    let text = String::from_utf8_lossy(&buf);
+    // Dòng đầu có thể bị cắt giữa chừng: không parse được thì bỏ qua.
+    text.lines().rev().find_map(|line| {
+        if !line.contains("\"uuid\"") {
+            return None;
+        }
+        let v: serde_json::Value = serde_json::from_str(line).ok()?;
+        match v.get("type")?.as_str()? {
+            "user" | "assistant" => v.get("uuid")?.as_str().map(str::to_owned),
+            _ => None,
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -303,5 +333,25 @@ mod tests {
         assert_eq!(h[0].entrypoint.as_deref(), Some("cli"));
         assert!(session_holders(tmp.path(), "s-1", &[me]).is_empty());
         assert!(session_holders(tmp.path(), "s-3", &[]).is_empty());
+    }
+
+    #[test]
+    fn last_message_uuid_skips_metadata_and_partial_lines() {
+        let dir = std::env::temp_dir().join(format!("islet-last-uuid-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("s.jsonl");
+        fs::write(
+            &file,
+            concat!(
+                "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"role\":\"user\",\"content\":\"hi\"}}\n",
+                "{\"type\":\"assistant\",\"uuid\":\"a1\",\"message\":{\"content\":[{\"type\":\"text\"}]}}\n",
+                "{\"type\":\"tools-used\",\"tools\":[\"Bash\"]}\n",
+                "{\"type\":\"summary\",\"uuid\":\"x\"}\n",
+            ),
+        )
+        .unwrap();
+        assert_eq!(last_message_uuid(&file).as_deref(), Some("a1"));
+        assert_eq!(last_message_uuid(&dir.join("missing.jsonl")), None);
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

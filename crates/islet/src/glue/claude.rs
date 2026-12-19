@@ -3,12 +3,17 @@
 //! Một task giữ `Client`, nhận lệnh từ lõi qua kênh, chuyển sự kiện của Claude thành `Input::Claude`.
 //! Phiên được chọn theo thứ tự: phiên đã ghim trong DB, phiên trong cấu hình (`claude.initial_session`), phiên mới.
 //! Phiên ghim không còn file thì tạo phiên mới và ghim nó.
+//!
+//! Tiến trình `claude` giữ lịch sử lúc nó mở. Phiên ghim còn được dùng ở terminal, nên trước mỗi câu hỏi task so tin
+//! nhắn cuối trong file phiên với lần cuối nó thấy: khác nghĩa là nơi khác vừa thêm lượt, thì mở lại tiến trình
+//! (`--resume`) để câu hỏi nối đúng sau lượt mới nhất thay vì rẽ nhánh từ lịch sử cũ.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use islet_claude::session::{find_session, session_holders, session_known};
+use islet_claude::session::{find_session, last_message_uuid, locate_session_file, session_holders, session_known};
 use islet_claude::{Client, ClaudeConfig as ProcConfig, Decision, Event, OpenMode, SessionRef, TurnOutcome};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
@@ -62,6 +67,8 @@ pub fn start(cfg: &Config, store: &Arc<Store>, inputs: UnboundedSender<Input>) -
                 client: None,
                 events: None,
                 available: available.clone(),
+                session: None,
+                seen: None,
             };
             tokio::spawn(worker.run(rx));
         }
@@ -79,6 +86,10 @@ struct Worker {
     client: Option<Client>,
     events: Option<UnboundedReceiver<Event>>,
     available: Arc<AtomicBool>,
+    /// Phiên đang mở. File phiên có thể chưa có ngay khi vừa tạo, nên tìm lại mỗi lần cần.
+    session: Option<SessionRef>,
+    /// Tin nhắn cuối trong file phiên lúc tiến trình của mình biết lịch sử mới nhất (lúc mở, lúc xong mỗi lượt).
+    seen: Option<String>,
 }
 
 impl Worker {
@@ -99,9 +110,7 @@ impl Worker {
                 },
             }
         }
-        if let Some(c) = self.client.take() {
-            c.shutdown().await;
-        }
+        self.close().await;
     }
 
     async fn on_cmd(&mut self, cmd: Cmd) {
@@ -111,6 +120,15 @@ impl Worker {
                     self.emit(ClaudeEvt::Error(format!("Không mở được phiên Claude: {e}")));
                     return;
                 }
+                if self.history_is_stale() {
+                    tracing::info!("phiên có lượt mới từ nơi khác, mở lại để nạp lịch sử");
+                    self.emit(ClaudeEvt::Notice("Nạp lại lịch sử phiên…".into()));
+                    self.close().await;
+                    if let Err(e) = self.ensure_open().await {
+                        self.emit(ClaudeEvt::Error(format!("Không mở lại được phiên Claude: {e}")));
+                        return;
+                    }
+                }
                 let Some(client) = self.client.as_ref() else { return };
                 let id = client.info().session.id.clone();
                 let holders = session_holders(&self.pc.sessions_dir(), &id, &client.pid().into_iter().collect::<Vec<_>>());
@@ -119,7 +137,10 @@ impl Worker {
                         Some("cli") => "một terminal",
                         _ => "một tiến trình Claude khác",
                     };
-                    self.emit(ClaudeEvt::Notice(format!("Phiên này đang mở ở {where_} (pid {}), lịch sử sẽ rẽ nhánh", h.pid)));
+                    self.emit(ClaudeEvt::Notice(format!(
+                        "Phiên cũng đang mở ở {where_} (pid {}): nơi đó không thấy lượt này, nói tiếp ở đó sẽ rẽ nhánh",
+                        h.pid
+                    )));
                 }
                 // Vừa ngắt lượt trước thì CLI có thể còn bận vài chục ms.
                 for attempt in 0..20 {
@@ -152,8 +173,32 @@ impl Worker {
         }
     }
 
+    /// Nơi khác đã thêm lượt vào phiên sau lần cuối tiến trình của mình thấy file.
+    fn history_is_stale(&self) -> bool {
+        let now = self.session_file().and_then(|f| last_message_uuid(&f));
+        now.is_some() && now != self.seen
+    }
+
+    fn remember_history(&mut self) {
+        self.seen = self.session_file().and_then(|f| last_message_uuid(&f));
+    }
+
+    fn session_file(&self) -> Option<PathBuf> {
+        locate_session_file(&self.pc.projects_dir(), self.session.as_ref()?)
+    }
+
+    async fn close(&mut self) {
+        if let Some(c) = self.client.take() {
+            c.shutdown().await;
+        }
+        self.events = None;
+    }
+
     /// Chuyển sự kiện của Claude sang lõi.
-    fn forward(&self, ev: Event) {
+    fn forward(&mut self, ev: Event) {
+        if matches!(ev, Event::TurnEnded(_)) {
+            self.remember_history();
+        }
         let evt = match ev {
             Event::TextDelta(t) => ClaudeEvt::Delta(t),
             Event::Thinking => ClaudeEvt::Notice("Đang suy nghĩ…".into()),
@@ -209,6 +254,8 @@ impl Worker {
                 tracing::info!(id = %session.id, created = client.info().created, "đã mở phiên Claude");
                 self.client = Some(client);
                 self.events = Some(events);
+                self.session = Some(session.clone());
+                self.remember_history();
                 self.available.store(true, Ordering::Relaxed);
                 Ok(())
             }

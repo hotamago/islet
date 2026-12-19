@@ -98,8 +98,13 @@ file nhưng không còn trong ngữ cảnh.
 
 Cách giảm:
 
-- Daemon gọi `session_holders(id, &[client.pid()])` trước khi gửi; có `entrypoint: "cli"` thì hòn đảo cảnh báo
-  "Phiên đang mở trong terminal".
+- Trước mỗi câu hỏi, daemon so `uuid` của tin nhắn cuối trong file phiên (`session::last_message_uuid`) với lần cuối
+  tiến trình của nó thấy (lúc mở và lúc xong mỗi lượt). Khác nghĩa là nơi khác vừa thêm lượt: daemon đóng tiến trình và
+  `--resume` lại, nên câu hỏi bằng giọng nối sau lượt mới nhất của terminal chứ không rẽ nhánh từ lịch sử cũ. Đã thử
+  2026-12-19: thêm một lượt bằng `claude -p --resume` rồi hỏi qua daemon, câu trả lời thấy lượt đó; câu sau không bị mở
+  lại thừa.
+- Daemon gọi `session_holders(id, &[client.pid()])` trước khi gửi; có `entrypoint: "cli"` thì hòn đảo cảnh báo rằng
+  terminal không thấy lượt giọng nói và nói tiếp ở terminal sẽ rẽ nhánh (terminal giữ lịch sử của nó trong bộ nhớ).
 - `idle_timeout_ms` đóng tiến trình của daemon khi rảnh, nên terminal mở phiên sau đó sẽ thấy các lượt giọng nói, và lần
   gọi giọng nói sau cũng thấy các lượt gõ trong terminal (mỗi lần mở lại đọc file mới nhất).
 - Không dùng cả hai cùng lúc trên một phiên. Muốn làm việc song song thì ghim phiên riêng cho giọng nói
