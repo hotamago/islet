@@ -5,8 +5,9 @@ từ giữa mép trên màn hình, nghe câu lệnh rồi làm ngay (lớp 1) ho
 
 ## Mục tiêu và giới hạn
 
-- **Nhẹ khi chờ:** lúc chờ từ đánh thức chỉ chạy một mô hình dò từ khoá nhỏ trên CPU. Mục tiêu dưới 2 % một nhân và
-  dưới 150 MB RAM cho cả daemon.
+- **Nhẹ khi chờ:** lúc chờ chỉ chạy VAD Silero; có tiếng nói mới chạy mô hình dò từ khoá. Model nhận dạng chỉ nạp khi
+  cần và bỏ khỏi RAM sau 5 phút không dùng. Đo ngày 2026-12-19 (`islet-audio` một mình, micro thật): khoảng 2 % một
+  nhân và 62 MB RAM lúc chờ, thêm khoảng 140 MB khi model nhận dạng đang nạp. Chi tiết: `docs/audio.md`.
 - **Lệnh nhanh không cần mạng:** nhận dạng tiếng nói và khớp câu chạy cục bộ. Chỉ lớp 2 gửi chữ lên Claude.
 - **Thư viện câu là dữ liệu:** thêm lệnh mới bằng cách sửa YAML, không sửa code, trừ khi cần một loại hành động mới.
 - **Huỷ được ở mọi trạng thái:** nói "huỷ", bấm Esc, bấm vào nút đóng, hoặc hết thời gian chờ.
@@ -44,12 +45,13 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
 
 ## Luồng một lần gọi
 
-1. **Chờ (idle):** audio chỉ chạy KWS. Hòn đảo ẩn.
+1. **Chờ (idle):** audio chạy VAD; khi có tiếng nói thì chạy thêm KWS. Hòn đảo ẩn.
 2. **Đánh thức:** KWS bắt từ khoá, hoặc extension gọi `Activate()` (phím tắt, bấm). Daemon phát `StateChanged("listening")`,
    hòn đảo thả xuống và hiện sóng âm theo tín hiệu `Level`.
 3. **Nghe:** VAD cắt câu. Hết câu khi im lặng `endpoint_silence_ms` (mặc định 700 ms), hoặc quá `max_utterance_ms`
    (mặc định 10 s), hoặc không nói gì trong `no_speech_timeout_ms` (mặc định 5 s, khi đó tự thu lại).
-4. **Nhận dạng:** ASR Zipformer tiếng Việt chạy trên đoạn vừa cắt. Daemon phát `Transcript(text, true)`.
+4. **Nhận dạng:** ASR Zipformer tiếng Việt chạy trên đoạn vừa cắt (model nạp lại lúc bước 2 nếu đã bỏ khỏi RAM, mất
+   khoảng 0,5 s trong lúc người dùng còn đang nói). Daemon phát `Transcript(text, true)`.
 5. **Lớp 1:** `islet-nlu` khớp câu. Khớp đủ điểm (`min_score`, mặc định 0.75) thì chạy hành động tương ứng, hòn đảo hiện
    kết quả ngắn rồi thu lại. Hành động có `confirm` thì hỏi lại trước ("Tắt máy nhé?"), trả lời bằng giọng hoặc bấm.
 6. **Lớp 2:** không khớp thì hòn đảo hiện câu sẽ gửi trong `claude_grace_ms` (mặc định 1200 ms) để còn kịp huỷ, rồi gửi
@@ -83,7 +85,7 @@ tạo interface `…2`.
 | `Activate()` | method | Bắt đầu nghe như vừa nghe từ đánh thức |
 | `Cancel()` | method | Huỷ việc đang làm ở mọi trạng thái, đưa về `idle` |
 | `Respond(s request_id, s choice)` | method | Trả lời câu hỏi đang chờ; `choice` là `allow` hoặc `deny` |
-| `SubmitText(s text)` | method | Đưa thẳng một câu vào bước 5, bỏ qua micro (gõ phím, kiểm thử) |
+| `SubmitText(s text)` | method | Đưa thẳng một câu vào bước 5, bỏ qua micro (gõ phím, kiểm thử). Đang bận thì câu huỷ huỷ việc đang làm, câu khác dừng việc đó rồi mở lượt mới (khác câu nói, lúc bận chỉ nhận câu huỷ) |
 | `State` | property `s` | Trạng thái hiện tại |
 | `StateChanged(s state, a{sv} data)` | signal | Đổi trạng thái. Khoá có thể có trong `data`: `transcript` (s), `intent` (s), `message` (s), `icon` (s, tên icon theme), `request_id` (s), `detail` (s), `layer` (u: 1 hoặc 2) |
 | `Level(d level)` | signal | Mức âm 0..1, khoảng 25 lần mỗi giây, chỉ phát khi `listening` |
@@ -168,7 +170,8 @@ expansion_rules:
 skip_words: ["ơi", "nhé", "nha", "đi", "giùm", "giúp"]
 ```
 
-- **List lúc chạy:** daemon gọi `Nlu::set_list_values("app", …)` với tên lấy từ `ListApps`. Giá trị lúc chạy là chữ
+- **List lúc chạy:** daemon gọi `Nlu::set_list_values("app", …)` với tên lấy từ `ListApps`, mỗi khi
+  `io.github.hotamago.Islet.Shell` xuất hiện trên bus và mỗi 10 phút (chỉ biên dịch lại khi danh sách đổi). Giá trị lúc chạy là chữ
   thường, không phải mẫu câu, nên tên có dấu ngoặc vẫn an toàn. `app` không dùng wildcard: tên app lạ rơi xuống lớp 2,
   để câu như "mở file báo cáo rồi tóm tắt" không bị nhận nhầm là mở app.
 - **Chuẩn hoá:** chữ thường, NFC, bỏ dấu câu, `%` thành "phần trăm", tách số khỏi chữ, gộp khoảng trắng. Hai cách đặt
@@ -181,8 +184,9 @@ skip_words: ["ơi", "nhé", "nha", "đi", "giùm", "giúp"]
   lệch một chữ cái 0.35 (chỉ với từ từ 4 chữ cái, cùng phụ âm đầu); từ đệm 0.01; mỗi từ wildcard nuốt 0.08. Daemon
   so với `min_score` (mặc định 0.75).
 - **Chọn kết quả:** điểm cao nhất; hoà thì mẫu có nhiều từ cố định hơn, rồi ít từ wildcard hơn, rồi mẫu khai báo trước.
-- **Khớp giới hạn:** `Nlu::recognize_among(câu, &["Cancel"])` cho chế độ chen ngang;
-  `&["Confirm", "Deny", "Cancel"]` khi chờ xác nhận.
+- **Khớp giới hạn:** chế độ chen ngang chỉ xét các intent có `builtin: cancel`; lúc chờ xác nhận chỉ xét intent có
+  `builtin` là `allow`, `deny` hoặc `cancel`. Daemon lấy danh sách intent theo builtin trong `actions.yaml`, nên đổi
+  tên intent không làm hỏng việc này.
 - **Hotwords cho ASR:** `Nlu::hotwords()` trả các cụm từ cố định trong mẫu câu và giá trị list.
 
 ## Hành động (`data/actions.yaml`)
@@ -256,7 +260,7 @@ Chi tiết giao thức đã kiểm trên CLI thật: `docs/claude.md`.
 | `~/.config/islet/config.toml` | Cấu hình người dùng; mẫu ở `data/config.example.toml` |
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi (câu nghe được, intent, điểm, lớp, độ trễ) |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR; tải bằng `scripts/fetch-models.sh` (đồ nặng để trên /data) |
-| `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Người dùng ghi đè bằng `~/.config/islet/intents/*.yaml` |
+| `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Người dùng thêm câu bằng `~/.config/islet/intents/*.yaml` và ghi đè hành động bằng `~/.config/islet/actions.yaml` (intent trùng tên thì bản người dùng thắng) |
 
 Nhật ký các câu rơi xuống lớp 2 là nguồn để bổ sung câu mẫu: `islet log unmatched` liệt kê chúng.
 
