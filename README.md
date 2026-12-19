@@ -146,3 +146,8 @@ Daemon chạy dưới systemd --user. Khởi động lại bằng `systemctl --u
 | `docs/claude.md` | Cầu nối tới Claude Code và phiên ghim |
 | `docs/extension.md` | Extension GNOME Shell: giao diện, hành động, cách thử |
 | `AGENTS.md` | Bố cục repo, lệnh build/test, quy tắc cho người và agent sửa code |
+
+## Giấy phép
+
+MIT, xem `LICENSE`. File âm thanh trong `tests/fixtures` sinh bằng giọng Piper `en_US-amy-low` (dữ liệu Mimic 3 của
+Mycroft) và `vi_VN-vais1000-medium` (bộ VAIS-1000, CC BY 4.0).

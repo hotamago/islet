@@ -4,7 +4,7 @@
 
 [nlu]
 # Thư mục chứa intents/<ngôn ngữ>/*.yaml và actions.yaml. Bỏ trống: bản đã cài ở ~/.local/share/islet/data.
-# data_dir = "~/work/personal/project/islet/data"
+# data_dir = "~/src/islet/data"
 language = "vi"
 # Điểm khớp tối thiểu để chạy lệnh lớp 1 (0..1). Thấp hơn thì câu chuyển sang Claude.
 min_score = 0.75
@@ -16,11 +16,11 @@ enabled = true
 grace_ms = 1200
 # Claude xin dùng tool mà không ai trả lời trong khoảng này (ms) thì từ chối và dừng lượt.
 confirm_timeout_ms = 20000
-# Thư mục làm việc khi phải tạo phiên mới.
-default_cwd = "~/work/personal"
+# Thư mục làm việc khi phải tạo phiên mới (mặc định là thư mục home).
+default_cwd = "~"
 # Phiên ghim lần đầu, khi cơ sở dữ liệu chưa ghim phiên nào. Sau đó đổi bằng `islet session pin <id>`.
 # Phiên này không còn thì Islet tạo phiên mới trong default_cwd và ghim phiên mới.
-# initial_session = { id = "00000000-0000-0000-0000-000000000000", cwd = "~/work/personal" }
+# initial_session = { id = "00000000-0000-0000-0000-000000000000", cwd = "~/my-workspace" }
 
 [claude.process]
 # Chương trình claude. Daemon chạy dưới systemd --user nên PATH thường không có ~/.local/bin: đặt rõ thì chắc hơn.

@@ -88,7 +88,7 @@ impl Default for ClaudeConfig {
             enabled: true,
             grace_ms: 1200,
             confirm_timeout_ms: 20_000,
-            default_cwd: home().join("work/personal"),
+            default_cwd: home(),
             initial_session: None,
             process: toml::Table::new(),
         }
