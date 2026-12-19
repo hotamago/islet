@@ -48,3 +48,36 @@ reply_hide_max_ms = 30000
 reply_ms_per_char = 60
 # Chờ "đồng ý" / "huỷ" cho lệnh cần xác nhận (tắt máy, đăng xuất…) bao lâu (ms).
 confirm_timeout_ms = 10000
+
+[audio]
+# Thư mục model (scripts/fetch-models.sh tải về đây). Chi tiết từng khoá: docs/audio.md
+models_dir = "/data/ai/islet/models"
+
+[audio.input]
+# Một phần tên micro (không phân biệt hoa thường). Bỏ trống: nguồn mặc định của PipeWire.
+# Xem tên: cargo run --release -p islet-audio --example listen -- --devices
+# device = "USB Audio"
+# Độ dài mỗi đoạn thu (ms): ngắn thì trễ ít hơn nhưng tốn CPU hơn.
+buffer_ms = 100
+
+[audio.wake]
+# Từ đánh thức, ghi bằng chữ. Vài cách viết thì bắt được nhiều cách đọc hơn.
+keywords = ["HEY X BOT", "HEY EX BOT", "HEY XBOT"]
+# Thấp: dễ bắt hơn và dễ bắt nhầm hơn. Bắt nhầm nhiều thì tăng lên 0.3–0.4.
+threshold = 0.25
+# Chỉ chạy dò từ đánh thức khi có tiếng nói (tiết kiệm CPU).
+vad_gate = true
+
+[audio.vad]
+# Im lặng bao lâu (ms) thì coi là nói xong câu.
+endpoint_silence_ms = 700
+# Gọi xong mà không nói gì trong khoảng này (ms) thì thu hòn đảo lại.
+no_speech_timeout_ms = 5000
+# Câu dài nhất (ms).
+max_utterance_ms = 10000
+
+[audio.asr]
+# Ưu tiên các cụm từ trong thư viện câu mẫu khi nhận dạng; 0 là tắt.
+hotwords_score = 1.5
+# Bỏ model nhận dạng khỏi RAM sau bao lâu (giây) không dùng; 0 là giữ luôn.
+unload_after_s = 300

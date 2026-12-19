@@ -1,6 +1,6 @@
 //! Nối các crate islet-nlu, islet-audio, islet-claude vào các cổng của lõi.
-//! Bản tạm cho âm thanh: cổng rỗng, thay bằng bản thật khi islet-audio xong.
 
+pub mod audio;
 pub mod claude;
 pub mod nlu;
 
@@ -9,12 +9,10 @@ pub use nlu::{Nlu, load_actions, load_nlu, watch_shell_apps};
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use anyhow::Result;
 use tokio::sync::mpsc::UnboundedSender;
 
-use crate::actions::Actions;
 use crate::config::Config;
-use crate::core::{AudioMode, AudioPort, ClaudePort, Input};
+use crate::core::{AudioEvt, AudioMode, AudioPort, ClaudePort, Input};
 use crate::store::Store;
 
 struct NoAudio;
@@ -26,14 +24,33 @@ pub fn no_audio() -> Box<dyn AudioPort> {
     Box::new(NoAudio)
 }
 
+/// Âm thanh không mở được (thiếu model, lỗi micro lúc khởi động): daemon vẫn chạy để dùng phím tắt và gõ chữ, còn
+/// mỗi lần cần nghe thì báo lỗi lên hòn đảo thay vì đứng chờ.
+struct BrokenAudio {
+    reason: String,
+    inputs: UnboundedSender<Input>,
+}
+impl AudioPort for BrokenAudio {
+    fn set_mode(&mut self, mode: AudioMode) {
+        if mode == AudioMode::Listen {
+            let _ = self.inputs.send(Input::Audio(AudioEvt::Error(self.reason.clone())));
+        }
+    }
+}
+
 pub fn start_audio(
-    _cfg: &Config,
-    _wav: Option<PathBuf>,
-    _actions: &Actions,
-    _nlu: &Arc<Nlu>,
-    _inputs: UnboundedSender<Input>,
-) -> Result<Box<dyn AudioPort>> {
-    Ok(no_audio())
+    cfg: &Config,
+    wav: Option<PathBuf>,
+    nlu: &Arc<Nlu>,
+    inputs: UnboundedSender<Input>,
+) -> Box<dyn AudioPort> {
+    match audio::start(cfg, wav, nlu, inputs.clone()) {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::error!("lớp âm thanh không chạy, chỉ dùng được phím tắt và gõ chữ: {e:#}");
+            Box::new(BrokenAudio { reason: format!("{e:#}"), inputs })
+        }
+    }
 }
 
 struct NoClaude;

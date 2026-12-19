@@ -1,0 +1,512 @@
+//! Engine âm thanh: một luồng riêng nhận âm thanh, chạy KWS / VAD / ASR theo chế độ và phát sự kiện.
+
+use std::collections::VecDeque;
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crossbeam_channel::{Receiver, Sender, select, unbounded};
+
+use std::path::PathBuf;
+
+use crate::asr::Transcriber;
+use crate::config::{AsrConfig, AudioConfig};
+use crate::level::LevelMeter;
+use crate::source::{Chunk, Input, Mic, mic_channel, spawn_file};
+use crate::vad::{Endpointer, GateChange, SpeechGate, VadEvent};
+use crate::wake::{WakeDetector, WakeHit};
+use crate::{AudioError, SAMPLE_RATE};
+
+/// Chế độ của engine. Engine tự chuyển `WaitWake -> Listen` khi nghe từ đánh thức và `Listen -> WaitWake`
+/// khi xong một câu hoặc hết giờ; mọi lần đổi đều phát `AudioEvent::ModeChanged`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mode {
+    /// Không xử lý gì; với micro thì dừng luồng thu.
+    Paused,
+    /// Chỉ dò từ đánh thức.
+    WaitWake,
+    /// Nghe một câu: VAD cắt, ASR nhận dạng, phát mức âm.
+    Listen,
+    /// Nghe chen ngang trong lúc làm việc khác (Claude đang trả lời): mọi câu nói được nhận dạng và gửi lên
+    /// để daemon xét có phải câu huỷ không. Vẫn dò từ đánh thức.
+    Barge,
+}
+
+/// Một câu đã nhận dạng.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Utterance {
+    /// Chữ thường, có dấu. Có thể rỗng nếu chỉ là tiếng ồn.
+    pub text: String,
+    /// Chế độ lúc nghe câu này (`Listen` hoặc `Barge`).
+    pub mode: Mode,
+    pub audio_ms: u32,
+    pub decode_ms: u32,
+}
+
+/// Sự kiện engine gửi cho daemon.
+#[derive(Clone, Debug, PartialEq)]
+pub enum AudioEvent {
+    /// Đã mở nguồn âm thanh (tên thiết bị hoặc file).
+    Ready { input: String },
+    /// Nghe thấy từ đánh thức (nhãn như `HEY_X_BOT`). Engine đã tự sang `Listen`.
+    Wake { keyword: String },
+    /// Mức âm 0..1, chỉ khi `Listen`.
+    Level(f32),
+    /// VAD thấy bắt đầu nói (chỉ khi `Listen`).
+    SpeechStart,
+    Utterance(Utterance),
+    /// Vào `Listen` mà không nói gì trước `no_speech_timeout_ms`. Engine đã về `WaitWake`.
+    NoSpeech,
+    ModeChanged(Mode),
+    /// Hết file (chỉ với `Input::File`).
+    InputEnded,
+    /// Lỗi không chặn engine (micro rút ra…); engine tự thử mở lại.
+    Error(String),
+}
+
+enum Command {
+    SetMode(Mode),
+    SetHotwords(Vec<String>),
+    Shutdown,
+}
+
+/// Tay cầm engine. Thả (drop) thì engine dừng.
+pub struct Engine {
+    cmd: Sender<Command>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Engine {
+    /// Nạp model (lỗi model báo ngay tại đây) rồi chạy engine ở luồng riêng, bắt đầu ở `WaitWake`.
+    pub fn start<F>(config: AudioConfig, input: Input, on_event: F) -> Result<Self, AudioError>
+    where
+        F: FnMut(AudioEvent) + Send + 'static,
+    {
+        Self::start_with(config, input, Mode::WaitWake, on_event)
+    }
+
+    /// Như [`Engine::start`] nhưng chọn chế độ ban đầu (chạy file ở `Listen` để thử ASR không cần từ đánh thức).
+    pub fn start_with<F>(
+        config: AudioConfig,
+        input: Input,
+        mode: Mode,
+        on_event: F,
+    ) -> Result<Self, AudioError>
+    where
+        F: FnMut(AudioEvent) + Send + 'static,
+    {
+        let mut core = Core::new(&config, Box::new(on_event))?;
+        core.mode = mode;
+        if matches!(mode, Mode::Listen | Mode::Barge) {
+            core.ensure_asr();
+        }
+        let (cmd_tx, cmd_rx) = unbounded();
+        let thread = thread::Builder::new()
+            .name("islet-audio".into())
+            .spawn(move || run(core, config, input, cmd_rx))
+            .map_err(|e| AudioError::Input(e.to_string()))?;
+        Ok(Self { cmd: cmd_tx, thread: Some(thread) })
+    }
+
+    pub fn set_mode(&self, mode: Mode) {
+        let _ = self.cmd.send(Command::SetMode(mode));
+    }
+
+    /// Cụm từ ưu tiên khi nhận dạng (từ vựng câu mẫu, tên app…).
+    pub fn set_hotwords(&self, phrases: Vec<String>) {
+        let _ = self.cmd.send(Command::SetHotwords(phrases));
+    }
+
+    /// Dừng engine và chờ luồng kết thúc.
+    pub fn shutdown(mut self) {
+        self.stop();
+    }
+
+    fn stop(&mut self) {
+        let _ = self.cmd.send(Command::Shutdown);
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+type Sink = Box<dyn FnMut(AudioEvent) + Send>;
+
+/// Phần xử lý không phụ thuộc nguồn âm thanh; thời gian tính bằng số mẫu nên chạy file nhanh vẫn đúng.
+struct Core {
+    wake: WakeDetector,
+    /// Cổng VAD trước KWS; `None` thì KWS chạy liên tục.
+    gate: Option<SpeechGate>,
+    vad: Endpointer,
+    asr: LazyAsr,
+    level: LevelMeter,
+    sink: Sink,
+    mode: Mode,
+    /// Số mẫu đã nhận từ lúc bắt đầu.
+    pos: u64,
+    /// Âm thanh gần nhất (để lấy phần sau từ đánh thức và phần đệm khi bắt đầu nghe).
+    ring: VecDeque<f32>,
+    ring_cap: usize,
+    listen_from: u64,
+    speech_seen: bool,
+    no_speech_samples: u64,
+    pre_roll: u64,
+}
+
+impl Core {
+    fn new(cfg: &AudioConfig, sink: Sink) -> Result<Self, AudioError> {
+        let t0 = Instant::now();
+        let wake = WakeDetector::new(&cfg.wake, &cfg.models_dir)?;
+        let gate = if cfg.wake.vad_gate {
+            Some(SpeechGate::new(&cfg.vad, &cfg.models_dir)?)
+        } else {
+            None
+        };
+        let vad = Endpointer::new(&cfg.vad, &cfg.models_dir)?;
+        let asr = LazyAsr::new(&cfg.asr, &cfg.models_dir)?;
+        tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp model âm thanh");
+        let ms = |v: u32| u64::from(SAMPLE_RATE) * u64::from(v) / 1000;
+        Ok(Self {
+            wake,
+            gate,
+            vad,
+            asr,
+            level: LevelMeter::new(SAMPLE_RATE, cfg.level_hz),
+            sink,
+            mode: Mode::WaitWake,
+            pos: 0,
+            ring: VecDeque::with_capacity(SAMPLE_RATE as usize * 3),
+            ring_cap: SAMPLE_RATE as usize * 3,
+            listen_from: 0,
+            speech_seen: false,
+            no_speech_samples: ms(cfg.vad.no_speech_timeout_ms),
+            pre_roll: ms(cfg.vad.pre_roll_ms),
+        })
+    }
+
+    fn emit(&mut self, e: AudioEvent) {
+        (self.sink)(e);
+    }
+
+    /// Nạp ASR nếu đang không có trong RAM; lỗi thì báo qua sự kiện.
+    fn ensure_asr(&mut self) {
+        if let Err(e) = self.asr.ensure(self.pos) {
+            self.emit(AudioEvent::Error(format!("ASR: {e}")));
+        }
+    }
+
+    fn set_mode(&mut self, mode: Mode) {
+        if mode == self.mode {
+            return;
+        }
+        let prev = self.mode;
+        self.mode = mode;
+        match mode {
+            Mode::Listen => self.begin_listen(None),
+            Mode::Barge => {
+                self.ensure_asr();
+                self.vad.reset();
+            }
+            Mode::WaitWake | Mode::Paused => {}
+        }
+        if prev == Mode::Paused {
+            self.wake.reset();
+            if let Some(g) = &mut self.gate {
+                g.reset();
+            }
+        }
+        self.emit(AudioEvent::ModeChanged(mode));
+    }
+
+    /// Bắt đầu nghe một câu. `from`: vị trí mẫu bắt đầu lấy (cuối từ đánh thức); không có thì lùi `pre_roll`.
+    fn begin_listen(&mut self, from: Option<u64>) {
+        // Nạp ASR (nếu đã bỏ khỏi RAM) trước khi cắt câu; âm thanh đến trong lúc nạp chờ trong hàng đợi.
+        self.ensure_asr();
+        self.vad.reset();
+        self.level.reset();
+        self.speech_seen = false;
+        self.listen_from = self.pos;
+        let oldest = self.pos - self.ring.len() as u64;
+        let from = from.unwrap_or(self.pos.saturating_sub(self.pre_roll)).clamp(oldest, self.pos);
+        let skip = (from - oldest) as usize;
+        let tail: Vec<f32> = self.ring.iter().skip(skip).copied().collect();
+        if !tail.is_empty() {
+            self.feed_vad(&tail);
+        }
+    }
+
+    fn process(&mut self, chunk: &[f32]) {
+        self.pos += chunk.len() as u64;
+        self.ring.extend(chunk.iter().copied());
+        let excess = self.ring.len().saturating_sub(self.ring_cap);
+        self.ring.drain(..excess);
+        if matches!(self.mode, Mode::Paused | Mode::WaitWake) {
+            self.asr.maybe_unload(self.pos);
+        }
+        if self.mode == Mode::Paused {
+            return;
+        }
+        if let Some(hit) = self.spot(chunk) {
+            tracing::debug!(keyword = %hit.keyword, end = hit.end_sample, pos = self.pos, "từ đánh thức");
+            self.emit(AudioEvent::Wake { keyword: hit.keyword });
+            let was = self.mode;
+            self.mode = Mode::Listen;
+            self.begin_listen(Some(hit.end_sample));
+            if was != Mode::Listen {
+                self.emit(AudioEvent::ModeChanged(Mode::Listen));
+            }
+            return;
+        }
+        if matches!(self.mode, Mode::Listen | Mode::Barge) {
+            self.feed_vad(chunk);
+        }
+    }
+
+    /// Đưa âm thanh qua cổng VAD (nếu bật) vào KWS.
+    fn spot(&mut self, chunk: &[f32]) -> Option<WakeHit> {
+        let Some(gate) = &mut self.gate else {
+            return self.wake.accept(chunk, self.pos);
+        };
+        match gate.accept(chunk) {
+            GateChange::Opened => {
+                tracing::trace!("cổng KWS mở");
+                // Đưa cả 1 s trước lúc mở cổng: VAD báo trễ, âm đầu từ đánh thức nằm trong đó.
+                let n = (GATE_BACKLOG as usize).min(self.ring.len());
+                let backlog: Vec<f32> = self.ring.iter().skip(self.ring.len() - n).copied().collect();
+                self.wake.accept(&backlog, self.pos)
+            }
+            GateChange::Closed => {
+                tracing::trace!("cổng KWS đóng");
+                self.wake.reset();
+                None
+            }
+            GateChange::Same if gate.is_open() => self.wake.accept(chunk, self.pos),
+            GateChange::Same => None,
+        }
+    }
+
+    fn feed_vad(&mut self, samples: &[f32]) {
+        if self.mode == Mode::Listen {
+            for l in self.level.push(samples) {
+                self.emit(AudioEvent::Level(l));
+            }
+        }
+        for ev in self.vad.accept(samples) {
+            match ev {
+                VadEvent::SpeechStart => {
+                    self.speech_seen = true;
+                    if self.mode == Mode::Listen {
+                        self.emit(AudioEvent::SpeechStart);
+                    }
+                }
+                VadEvent::Segment(seg) => {
+                    self.finish(&seg);
+                    if self.mode != Mode::Listen && self.mode != Mode::Barge {
+                        return;
+                    }
+                }
+            }
+        }
+        if self.mode == Mode::Listen
+            && !self.speech_seen
+            && !self.vad.speaking()
+            && self.pos - self.listen_from >= self.no_speech_samples
+        {
+            self.emit(AudioEvent::NoSpeech);
+            self.set_mode(Mode::WaitWake);
+        }
+    }
+
+    fn finish(&mut self, seg: &[f32]) {
+        let mode = self.mode;
+        let t = match self.asr.ensure(self.pos) {
+            Ok(asr) => asr.transcribe(seg),
+            Err(e) => {
+                self.emit(AudioEvent::Error(format!("ASR: {e}")));
+                return;
+            }
+        };
+        let audio_ms = (seg.len() as u64 * 1000 / u64::from(SAMPLE_RATE)) as u32;
+        tracing::debug!(audio_ms, decode_ms = t.decode_ms, empty = t.text.is_empty(), "xong một câu");
+        if mode == Mode::Listen && t.text.is_empty() {
+            // Chỉ là tiếng ồn: nghe tiếp, tính lại thời gian chờ.
+            self.speech_seen = false;
+            self.listen_from = self.pos;
+            return;
+        }
+        self.emit(AudioEvent::Utterance(Utterance { text: t.text, mode, audio_ms, decode_ms: t.decode_ms }));
+        if mode == Mode::Listen {
+            self.set_mode(Mode::WaitWake);
+        }
+    }
+
+    /// Hết file: câu đang nói dở thì kết thúc luôn.
+    fn end_of_input(&mut self) {
+        if matches!(self.mode, Mode::Listen | Mode::Barge)
+            && let Some(seg) = self.vad.flush()
+        {
+            self.finish(&seg);
+        }
+        self.emit(AudioEvent::InputEnded);
+    }
+}
+
+const REOPEN_EVERY: Duration = Duration::from_secs(2);
+/// Số mẫu đưa vào KWS khi cổng VAD vừa mở.
+const GATE_BACKLOG: u32 = SAMPLE_RATE;
+
+fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>) {
+    let mut mic: Option<Mic> = None;
+    let mut reopen_at: Option<Instant> = None;
+    let (mic_tx, mic_rx) = mic_channel();
+    let audio_rx = match &input {
+        Input::File { path, realtime } => match spawn_file(path, *realtime) {
+            Ok(rx) => {
+                core.emit(AudioEvent::Ready { input: path.display().to_string() });
+                rx
+            }
+            Err(e) => {
+                core.emit(AudioEvent::Error(e.to_string()));
+                return;
+            }
+        },
+        Input::Microphone => {
+            reopen_at = Some(Instant::now());
+            mic_rx
+        }
+    };
+
+    loop {
+        // Mở (lại) micro khi đến hạn.
+        if let Some(at) = reopen_at
+            && Instant::now() >= at
+            && core.mode != Mode::Paused
+        {
+            match Mic::open(&cfg.input, mic_tx.clone()) {
+                Ok(m) => {
+                    core.emit(AudioEvent::Ready { input: m.name.clone() });
+                    mic = Some(m);
+                    reopen_at = None;
+                }
+                Err(e) => {
+                    tracing::warn!("{e}");
+                    core.emit(AudioEvent::Error(e.to_string()));
+                    reopen_at = Some(Instant::now() + REOPEN_EVERY);
+                }
+            }
+        }
+        let timeout = reopen_at.map_or(Duration::from_secs(1), |at| {
+            at.saturating_duration_since(Instant::now()).max(Duration::from_millis(50))
+        });
+        select! {
+            recv(cmd_rx) -> cmd => match cmd {
+                Ok(Command::SetMode(m)) => {
+                    if let Some(mic) = &mic {
+                        mic.set_running(m != Mode::Paused);
+                    }
+                    core.set_mode(m);
+                }
+                Ok(Command::SetHotwords(h)) => core.asr.set_hotwords(h),
+                Ok(Command::Shutdown) | Err(_) => break,
+            },
+            recv(audio_rx) -> chunk => match chunk {
+                Ok(Chunk::Samples(s)) => core.process(&s),
+                Ok(Chunk::Error(e)) => {
+                    tracing::warn!("luồng thu lỗi: {e}");
+                    core.emit(AudioEvent::Error(format!("micro: {e}")));
+                    mic = None;
+                    // Bỏ các đoạn còn kẹt của luồng cũ.
+                    while audio_rx.try_recv().is_ok() {}
+                    reopen_at = Some(Instant::now() + REOPEN_EVERY);
+                }
+                Ok(Chunk::End) => {
+                    core.end_of_input();
+                    // Giữ engine sống để daemon còn ra lệnh; chỉ chờ lệnh.
+                    while let Ok(cmd) = cmd_rx.recv() {
+                        match cmd {
+                            Command::SetMode(m) => core.set_mode(m),
+                            Command::SetHotwords(h) => core.asr.set_hotwords(h),
+                            Command::Shutdown => break,
+                        }
+                    }
+                    break;
+                }
+                Err(_) => break,
+            },
+            default(timeout) => {}
+        }
+    }
+    drop(mic);
+}
+
+/// ASR nạp khi cần và bỏ khỏi RAM khi lâu không dùng.
+struct LazyAsr {
+    cfg: AsrConfig,
+    models_dir: PathBuf,
+    inner: Option<Transcriber>,
+    hotwords: Vec<String>,
+    last_use: u64,
+    /// Số mẫu không dùng thì bỏ; `None` là giữ luôn.
+    unload_after: Option<u64>,
+}
+
+impl LazyAsr {
+    fn new(cfg: &AsrConfig, models_dir: &std::path::Path) -> Result<Self, AudioError> {
+        let mut me = Self {
+            cfg: cfg.clone(),
+            models_dir: models_dir.to_path_buf(),
+            inner: None,
+            hotwords: Vec::new(),
+            last_use: 0,
+            unload_after: (cfg.unload_after_s > 0)
+                .then(|| u64::from(cfg.unload_after_s) * u64::from(SAMPLE_RATE)),
+        };
+        if me.unload_after.is_none() {
+            me.inner = Some(Transcriber::new(cfg, models_dir)?);
+        } else {
+            // Không nạp, nhưng báo lỗi thiếu file ngay lúc khởi động.
+            Transcriber::check(cfg, models_dir)?;
+        }
+        Ok(me)
+    }
+
+    fn ensure(&mut self, pos: u64) -> Result<&Transcriber, AudioError> {
+        self.last_use = pos;
+        if self.inner.is_none() {
+            let t0 = Instant::now();
+            let mut t = Transcriber::new(&self.cfg, &self.models_dir)?;
+            t.set_hotwords(&self.hotwords);
+            tracing::debug!(ms = t0.elapsed().as_millis() as u64, "đã nạp ASR");
+            self.inner = Some(t);
+        }
+        Ok(self.inner.as_ref().expect("vừa nạp"))
+    }
+
+    fn set_hotwords(&mut self, phrases: Vec<String>) {
+        if let Some(t) = &mut self.inner {
+            t.set_hotwords(&phrases);
+        }
+        self.hotwords = phrases;
+    }
+
+
+    fn maybe_unload(&mut self, pos: u64) {
+        if let Some(after) = self.unload_after
+            && self.inner.is_some()
+            && pos.saturating_sub(self.last_use) >= after
+        {
+            self.inner = None;
+            // Trả bộ nhớ ONNX Runtime vừa giải phóng về cho hệ điều hành (glibc giữ lại nếu không gọi).
+            // SAFETY: malloc_trim chỉ thu gọn heap của glibc, an toàn gọi bất cứ lúc nào.
+            unsafe {
+                libc::malloc_trim(0);
+            }
+            tracing::debug!("đã bỏ ASR khỏi RAM");
+        }
+    }
+}

@@ -97,15 +97,17 @@ enum LogCmd {
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    let cli = Cli::parse();
+    // Daemon log mức info; lệnh CLI chỉ in cảnh báo để không lẫn vào kết quả.
+    let default_level = if matches!(cli.cmd, Cmd::Run { .. }) { "info" } else { "warn" };
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_level)),
         )
         .with_target(false)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
-    let cli = Cli::parse();
     let cfg = Config::load(cli.config.as_deref())?;
     match cli.cmd {
         Cmd::Run { no_audio, wav, no_claude } => run(cfg, no_audio, wav, no_claude).await,
@@ -227,7 +229,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool)
     let audio = if no_audio {
         glue::no_audio()
     } else {
-        glue::start_audio(&cfg, wav, &actions, &nlu, in_tx.clone())?
+        glue::start_audio(&cfg, wav, &nlu, in_tx.clone())
     };
     let claude = if no_claude || !cfg.claude.enabled {
         glue::no_claude()

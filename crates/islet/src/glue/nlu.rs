@@ -20,6 +20,8 @@ const APPS_REFRESH: Duration = Duration::from_secs(600);
 /// Bộ khớp câu dùng chung giữa lõi và các tác vụ nền (nạp tên app).
 pub struct Nlu {
     inner: RwLock<islet_nlu::Nlu>,
+    /// Tăng mỗi lần thư viện đổi (nạp tên app), để ASR lấy hotword mới.
+    version: tokio::sync::watch::Sender<u64>,
 }
 
 impl Nlu {
@@ -35,6 +37,11 @@ impl Nlu {
     /// Cụm từ cố định trong mẫu câu và giá trị list, làm hotword cho ASR.
     pub fn hotwords(&self) -> Vec<String> {
         self.read().hotwords().to_vec()
+    }
+
+    /// Báo mỗi khi thư viện đổi.
+    pub fn subscribe(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.version.subscribe()
     }
 
     /// Intent không có hành động và ngược lại (rỗng là khớp).
@@ -54,8 +61,12 @@ impl Nlu {
             .filter(|(id, name)| !id.is_empty() && !name.trim().is_empty())
             .map(|(id, name)| ListValue { text: name.trim().to_owned(), value: id.clone() })
             .collect();
-        let mut n = self.inner.write().unwrap_or_else(|e| e.into_inner());
-        n.set_list_values(APP_LIST, values).context("không nạp được tên app vào thư viện câu")
+        {
+            let mut n = self.inner.write().unwrap_or_else(|e| e.into_inner());
+            n.set_list_values(APP_LIST, values).context("không nạp được tên app vào thư viện câu")?;
+        }
+        self.version.send_modify(|v| *v += 1);
+        Ok(())
     }
 }
 
@@ -81,7 +92,7 @@ pub fn load_nlu(cfg: &Config) -> Result<Nlu> {
         dirs.push(user);
     }
     let nlu = islet_nlu::Nlu::from_dirs(&dirs).with_context(|| format!("không nạp được thư viện câu {}", main.display()))?;
-    Ok(Nlu { inner: RwLock::new(nlu) })
+    Ok(Nlu { inner: RwLock::new(nlu), version: tokio::sync::watch::Sender::new(0) })
 }
 
 /// Nạp danh mục hành động: `data/actions.yaml` rồi `~/.config/islet/actions.yaml` nếu có (intent trùng thì bản người

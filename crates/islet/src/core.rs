@@ -718,8 +718,11 @@ pub(crate) mod fakes {
         }
     }
 
+    /// Một dòng bảng: (câu, intent, các slot (tên, giá trị)).
+    pub type Row = (&'static str, &'static str, Vec<(&'static str, &'static str)>);
+
     /// Khớp đúng nguyên câu theo bảng.
-    pub struct TableNlu(pub Vec<(&'static str, &'static str, Vec<(&'static str, &'static str)>)>);
+    pub struct TableNlu(pub Vec<Row>);
     impl NluPort for TableNlu {
         fn recognize(&self, text: &str, only: Option<&[String]>) -> Option<Match> {
             self.0

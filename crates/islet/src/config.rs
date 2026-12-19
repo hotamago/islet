@@ -210,5 +210,9 @@ mod tests {
         let c = Config::load(Some(&path)).unwrap();
         assert_eq!(c.claude.grace_ms, 1200);
         crate::glue::claude::proc_config(&c).unwrap();
+        let a = crate::glue::audio::audio_config(&c).unwrap();
+        let d = islet_audio::AudioConfig::default();
+        assert_eq!(a.vad.endpoint_silence_ms, d.vad.endpoint_silence_ms);
+        assert_eq!(a.asr.unload_after_s, d.asr.unload_after_s);
     }
 }

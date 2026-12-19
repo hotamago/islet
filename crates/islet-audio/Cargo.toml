@@ -1,0 +1,25 @@
+[package]
+name = "islet-audio"
+description = "Thu âm, dò từ đánh thức, cắt câu và nhận dạng tiếng Việt cho Islet (sherpa-onnx)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+# Bọc C API của sherpa-onnx; mặc định liên kết tĩnh, build script tự tải thư viện dựng sẵn.
+sherpa-onnx = "2.0.4"
+# Host "pulseaudio" là client thuần Rust nói giao thức Pulse với pipewire-pulse: xin đúng 16 kHz mono,
+# máy chủ tự đổi tần số, không chiếm thiết bị. ALSA là đường dự phòng.
+cpal = { version = "0.18.2", features = ["pulseaudio"] }
+crossbeam-channel = "0.5"
+libc = "0.2"
+unicode-normalization = "0.1"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tracing = "0.1"
+
+[dev-dependencies]
+anyhow = "1"
+toml = "1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

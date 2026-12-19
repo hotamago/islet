@@ -1,0 +1,62 @@
+# file	kind	voice	text
+en_wake_hey_x_bot_amy.wav	wake	amy	hey ex bot
+en_wake_hey_xbot_amy.wav	wake	amy	hey xbot
+en_neg_hey_robot_amy.wav	neg	amy	hey robot
+en_neg_hello_world_amy.wav	neg	amy	hello world
+en_neg_box_shop_amy.wav	neg	amy	the box shop is open
+en_neg_hey_bob_amy.wav	neg	amy	hey bob
+en_wake_hey_x_bot_ryan.wav	wake	ryan	hey ex bot
+en_wake_hey_xbot_ryan.wav	wake	ryan	hey xbot
+en_neg_hey_robot_ryan.wav	neg	ryan	hey robot
+en_neg_hello_world_ryan.wav	neg	ryan	hello world
+en_neg_box_shop_ryan.wav	neg	ryan	the box shop is open
+en_neg_hey_bob_ryan.wav	neg	ryan	hey bob
+vi_chup_man_hinh_vais.wav	vi	vais	chụp màn hình
+vi_tat_am_thanh_vais.wav	vi	vais	tắt âm thanh
+vi_bat_am_thanh_vais.wav	vi	vais	bật âm thanh
+vi_huy_vais.wav	vi	vais	hủy
+vi_huy_bo_vais.wav	vi	vais	hủy bỏ
+vi_dung_lai_vais.wav	vi	vais	dừng lại
+vi_thoi_dung_lai_vais.wav	vi	vais	thôi dừng lại
+vi_chuyen_cua_so_vais.wav	vi	vais	chuyển cửa sổ
+vi_dong_cua_so_vais.wav	vi	vais	đóng cửa sổ
+vi_mo_trinh_duyet_vais.wav	vi	vais	mở trình duyệt
+vi_tang_am_luong_vais.wav	vi	vais	tăng âm lượng
+vi_giam_am_luong_vais.wav	vi	vais	giảm âm lượng
+vi_khoa_man_hinh_vais.wav	vi	vais	khóa màn hình
+vi_dong_y_vais.wav	vi	vais	đồng ý
+vi_hoi_thoi_tiet_vais.wav	vi	vais	hôm nay thời tiết ở hà nội thế nào
+vi_chup_man_hinh_vaisslow.wav	vi	vaisslow	chụp màn hình
+vi_tat_am_thanh_vaisslow.wav	vi	vaisslow	tắt âm thanh
+vi_bat_am_thanh_vaisslow.wav	vi	vaisslow	bật âm thanh
+vi_huy_vaisslow.wav	vi	vaisslow	hủy
+vi_huy_bo_vaisslow.wav	vi	vaisslow	hủy bỏ
+vi_dung_lai_vaisslow.wav	vi	vaisslow	dừng lại
+vi_thoi_dung_lai_vaisslow.wav	vi	vaisslow	thôi dừng lại
+vi_chuyen_cua_so_vaisslow.wav	vi	vaisslow	chuyển cửa sổ
+vi_dong_cua_so_vaisslow.wav	vi	vaisslow	đóng cửa sổ
+vi_mo_trinh_duyet_vaisslow.wav	vi	vaisslow	mở trình duyệt
+vi_tang_am_luong_vaisslow.wav	vi	vaisslow	tăng âm lượng
+vi_giam_am_luong_vaisslow.wav	vi	vaisslow	giảm âm lượng
+vi_khoa_man_hinh_vaisslow.wav	vi	vaisslow	khóa màn hình
+vi_dong_y_vaisslow.wav	vi	vaisslow	đồng ý
+vi_hoi_thoi_tiet_vaisslow.wav	vi	vaisslow	hôm nay thời tiết ở hà nội thế nào
+vi_chup_man_hinh_vaisfast.wav	vi	vaisfast	chụp màn hình
+vi_tat_am_thanh_vaisfast.wav	vi	vaisfast	tắt âm thanh
+vi_bat_am_thanh_vaisfast.wav	vi	vaisfast	bật âm thanh
+vi_huy_vaisfast.wav	vi	vaisfast	hủy
+vi_huy_bo_vaisfast.wav	vi	vaisfast	hủy bỏ
+vi_dung_lai_vaisfast.wav	vi	vaisfast	dừng lại
+vi_thoi_dung_lai_vaisfast.wav	vi	vaisfast	thôi dừng lại
+vi_chuyen_cua_so_vaisfast.wav	vi	vaisfast	chuyển cửa sổ
+vi_dong_cua_so_vaisfast.wav	vi	vaisfast	đóng cửa sổ
+vi_mo_trinh_duyet_vaisfast.wav	vi	vaisfast	mở trình duyệt
+vi_tang_am_luong_vaisfast.wav	vi	vaisfast	tăng âm lượng
+vi_giam_am_luong_vaisfast.wav	vi	vaisfast	giảm âm lượng
+vi_khoa_man_hinh_vaisfast.wav	vi	vaisfast	khóa màn hình
+vi_dong_y_vaisfast.wav	vi	vaisfast	đồng ý
+vi_hoi_thoi_tiet_vaisfast.wav	vi	vaisfast	hôm nay thời tiết ở hà nội thế nào
+combo_amy_chup_man_hinh_vais.wav	combo	amy+chup_man_hinh_vais	chụp màn hình
+combo_amy_tat_am_thanh_vais.wav	combo	amy+tat_am_thanh_vais	tắt âm thanh
+combo_pause_amy_tat_am_thanh_vais.wav	combo	amy+tat_am_thanh_vais	tắt âm thanh
+combo_silent_amy.wav	silent	amy	

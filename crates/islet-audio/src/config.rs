@@ -1,0 +1,216 @@
+//! Cấu hình lớp âm thanh. Daemon đọc từ mục `[audio]` của `config.toml` (serde), mọi trường có mặc định.
+
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+/// Cấu hình chung.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AudioConfig {
+    /// Thư mục chứa model; tên model trong các mục dưới là thư mục con của nó (hoặc đường dẫn tuyệt đối).
+    pub models_dir: PathBuf,
+    pub input: InputConfig,
+    pub wake: WakeConfig,
+    pub vad: VadConfig,
+    pub asr: AsrConfig,
+    /// Số lần phát mức âm mỗi giây khi đang nghe.
+    pub level_hz: u32,
+}
+
+impl Default for AudioConfig {
+    fn default() -> Self {
+        Self {
+            models_dir: PathBuf::from("/data/ai/islet/models"),
+            input: InputConfig::default(),
+            wake: WakeConfig::default(),
+            vad: VadConfig::default(),
+            asr: AsrConfig::default(),
+            level_hz: 25,
+        }
+    }
+}
+
+/// Chọn micro.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct InputConfig {
+    /// Một phần tên thiết bị (không phân biệt hoa thường). Bỏ trống: nguồn mặc định của PipeWire/Pulse.
+    pub device: Option<String>,
+    /// `auto` (Pulse trước, ALSA sau), `pulseaudio` hoặc `alsa`.
+    pub host: HostChoice,
+    /// Độ dài mỗi đoạn thu. Đoạn dài thì ít lần thức hơn (100 ms: khoảng 2 % một nhân lúc chờ, 20 ms: 4 %),
+    /// đổi lại trễ thêm chừng đó.
+    pub buffer_ms: u32,
+}
+
+impl Default for InputConfig {
+    fn default() -> Self {
+        Self { device: None, host: HostChoice::Auto, buffer_ms: 100 }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HostChoice {
+    #[default]
+    Auto,
+    Pulseaudio,
+    Alsa,
+}
+
+/// Một từ đánh thức. Trong TOML ghi được dạng chuỗi (`"HEY X BOT"`) hoặc bảng có ngưỡng riêng.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Keyword {
+    Phrase(String),
+    Detailed {
+        /// Cụm từ, viết thường hay hoa đều được ("hey x bot").
+        phrase: String,
+        /// Chuỗi token viết sẵn, bỏ qua bước tách tự động (để thử cách phát âm lạ).
+        #[serde(default)]
+        tokens: Option<String>,
+        /// Ngưỡng kích hoạt riêng; thấp thì dễ bắt hơn nhưng dễ báo nhầm.
+        #[serde(default)]
+        threshold: Option<f32>,
+        /// Điểm cộng riêng cho đường giải mã chứa từ khoá.
+        #[serde(default)]
+        boost: Option<f32>,
+    },
+}
+
+impl Keyword {
+    pub fn phrase(&self) -> &str {
+        match self {
+            Self::Phrase(p) | Self::Detailed { phrase: p, .. } => p,
+        }
+    }
+}
+
+/// Dò từ đánh thức.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct WakeConfig {
+    pub model: String,
+    pub keywords: Vec<Keyword>,
+    /// Ngưỡng chung (0..1). Mặc định của sherpa-onnx là 0.25.
+    pub threshold: f32,
+    /// Điểm cộng chung.
+    pub boost: f32,
+    pub num_threads: i32,
+    /// Phần tên file để chọn biến thể model khi thư mục có nhiều bản (ví dụ "chunk-16").
+    pub variant: Option<String>,
+    /// Chỉ chạy KWS khi VAD thấy có tiếng nói (tiết kiệm CPU lúc phòng yên). Tắt nếu từ đánh thức hay bị lỡ âm đầu.
+    pub vad_gate: bool,
+}
+
+impl Default for WakeConfig {
+    fn default() -> Self {
+        // Ba cách viết của "hey xbot" tách ra ba chuỗi token khác nhau, bắt được nhiều cách đọc hơn.
+        Self {
+            model: "kws-gigaspeech-3.3M".into(),
+            keywords: ["HEY X BOT", "HEY EX BOT", "HEY XBOT"]
+                .into_iter()
+                .map(|p| Keyword::Phrase(p.into()))
+                .collect(),
+            threshold: 0.25,
+            boost: 1.0,
+            num_threads: 1,
+            variant: None,
+            vad_gate: true,
+        }
+    }
+}
+
+/// Cắt câu bằng VAD.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VadConfig {
+    pub model: String,
+    /// Xác suất có tiếng nói để tính là đang nói.
+    pub threshold: f32,
+    /// Im lặng bao lâu thì coi là nói xong.
+    pub endpoint_silence_ms: u32,
+    /// Đoạn ngắn hơn thế này bị bỏ (tiếng gõ phím, ho).
+    pub min_speech_ms: u32,
+    /// Câu dài nhất; quá thì cắt.
+    pub max_utterance_ms: u32,
+    /// Vào chế độ nghe mà không nói gì trong khoảng này thì báo hết giờ.
+    pub no_speech_timeout_ms: u32,
+    /// Lấy thêm âm thanh trước điểm VAD báo bắt đầu nói, để không mất phụ âm đầu.
+    pub pre_roll_ms: u32,
+}
+
+impl Default for VadConfig {
+    fn default() -> Self {
+        Self {
+            model: "vad-silero".into(),
+            threshold: 0.5,
+            endpoint_silence_ms: 700,
+            min_speech_ms: 200,
+            max_utterance_ms: 10_000,
+            no_speech_timeout_ms: 5_000,
+            pre_roll_ms: 200,
+        }
+    }
+}
+
+/// Nhận dạng tiếng Việt.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct AsrConfig {
+    pub model: String,
+    pub num_threads: i32,
+    /// Điểm cộng cho cụm từ trong danh sách hotword (từ vựng câu mẫu). 0 thì tắt hotword.
+    pub hotwords_score: f32,
+    /// Bỏ model ASR khỏi RAM sau chừng này giây không dùng (khoảng 140 MB); lần gọi sau nạp lại mất ~0,5 s,
+    /// làm trong lúc người dùng còn đang nói. 0 thì nạp sẵn lúc khởi động và giữ luôn.
+    pub unload_after_s: u32,
+}
+
+impl Default for AsrConfig {
+    fn default() -> Self {
+        Self {
+            model: "asr-vi-int8-2025-04-20".into(),
+            num_threads: 2,
+            hotwords_score: 1.5,
+            unload_after_s: 300,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn toml_section_with_mixed_keywords_parses() {
+        let cfg: AudioConfig = toml::from_str(
+            r#"
+            models_dir = "/tmp/m"
+            [input]
+            device = "USB Audio"
+            [wake]
+            keywords = ["HEY X BOT", { phrase = "hey ích bót", tokens = "▁HE Y ▁I CH ▁BO T", threshold = 0.2 }]
+            [asr]
+            unload_after_s = 0
+            "#,
+        )
+        .unwrap();
+        assert_eq!(cfg.input.device.as_deref(), Some("USB Audio"));
+        assert_eq!(cfg.input.buffer_ms, 100);
+        assert_eq!(cfg.wake.keywords[0], Keyword::Phrase("HEY X BOT".into()));
+        assert!(matches!(
+            &cfg.wake.keywords[1],
+            Keyword::Detailed { tokens: Some(t), threshold: Some(_), .. } if t.starts_with("▁HE")
+        ));
+        assert_eq!(cfg.wake.model, "kws-gigaspeech-3.3M");
+        assert_eq!(cfg.asr.unload_after_s, 0);
+        assert_eq!(cfg.vad.endpoint_silence_ms, 700);
+    }
+
+    #[test]
+    fn unknown_field_is_rejected() {
+        assert!(toml::from_str::<AudioConfig>("[wake]\nthreshhold = 0.3").is_err());
+    }
+}

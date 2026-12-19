@@ -46,6 +46,9 @@ pub async fn run(cfg: &Config, config_path: Option<&Path>) -> Result<()> {
     println!("Lớp 1");
     let actions = check_layer1(cfg, &mut r);
 
+    println!("Âm thanh");
+    check_audio(cfg, &mut r);
+
     println!("Lớp 2 (Claude)");
     check_claude(cfg, &mut r);
 
@@ -109,6 +112,45 @@ fn check_layer1(cfg: &Config, r: &mut Report) -> Option<crate::actions::Actions>
         }
     }
     actions
+}
+
+fn check_audio(cfg: &Config, r: &mut Report) {
+    let acfg = match crate::glue::audio::audio_config(cfg) {
+        Ok(a) => a,
+        Err(e) => return r.err("[audio]", format!("{e:#}")),
+    };
+    let dir = crate::config::expand_tilde(&acfg.models_dir);
+    if !dir.is_dir() {
+        return r.err("model", format!("không có {}; chạy scripts/fetch-models.sh", dir.display()));
+    }
+    match islet_audio::WakeDetector::new(&acfg.wake, &dir) {
+        Ok(_) => {
+            let words: Vec<&str> = acfg.wake.keywords.iter().map(|k| k.phrase()).collect();
+            r.ok("từ đánh thức", format!("{} ({})", acfg.wake.model, words.join(", ")));
+        }
+        Err(e) => r.err("từ đánh thức", e.to_string()),
+    }
+    let vad = dir.join(&acfg.vad.model);
+    if vad.exists() {
+        r.ok("cắt câu (VAD)", acfg.vad.model.clone());
+    } else {
+        r.err("cắt câu (VAD)", format!("không có {}", vad.display()));
+    }
+    match islet_audio::Transcriber::check(&acfg.asr, &dir) {
+        Ok(()) => r.ok("nhận dạng (ASR)", acfg.asr.model.clone()),
+        Err(e) => r.err("nhận dạng (ASR)", e.to_string()),
+    }
+    match islet_audio::list_input_devices(acfg.input.host) {
+        Ok(devices) if devices.is_empty() => r.err("micro", "không thấy thiết bị thu nào"),
+        Ok(devices) => match &acfg.input.device {
+            Some(want) => match devices.iter().find(|d| d.to_lowercase().contains(&want.to_lowercase())) {
+                Some(d) => r.ok("micro", d.clone()),
+                None => r.err("micro", format!("không thấy \"{want}\"; có: {}", devices.join(", "))),
+            },
+            None => r.ok("micro", format!("nguồn mặc định ({} thiết bị)", devices.len())),
+        },
+        Err(e) => r.err("micro", e.to_string()),
+    }
 }
 
 fn check_claude(cfg: &Config, r: &mut Report) {
