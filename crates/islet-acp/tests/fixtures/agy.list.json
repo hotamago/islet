@@ -1,0 +1,1 @@
+{"jsonrpc": "2.0", "result": {"sessions": [{"sessionId": "5ff0c3ef-db04-4f5c-aa7b-38851e78d878", "cwd": "/home/user/project", "title": "Create Hello.txt File", "updatedAt": "2026-12-19T08:09:33Z"}, {"sessionId": "22050c2c-d943-41a2-82e1-6ab9ab231c0b", "cwd": "/home/user/project", "title": "Fixing Writing Grading Error", "updatedAt": "2026-12-10T08:18:43Z"}]}, "id": 2}

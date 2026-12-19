@@ -3,6 +3,7 @@
 //! Mục `[audio]` và `[claude.process]` được chuyển nguyên cho crate tương ứng, nên daemon không phải biết
 //! hết khoá của chúng.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
@@ -13,10 +14,72 @@ use serde::Deserialize;
 pub struct Config {
     pub nlu: NluConfig,
     pub claude: ClaudeConfig,
+    pub agent: AgentConfig,
     pub ui: UiConfig,
     pub speech: SpeechConfig,
     /// Chuyển nguyên cho `islet-audio`.
     pub audio: toml::Table,
+}
+
+/// Lớp 2 chạy agent nào, và các agent ACP khai thêm.
+#[derive(Debug, Clone)]
+pub struct AgentConfig {
+    /// Agent mặc định khi bảng `setting` chưa có khoá `agent`.
+    pub default: String,
+    /// Agent ACP theo id: `omp`, `agy` có sẵn, người dùng khai thêm hoặc ghi đè.
+    pub acp: HashMap<String, AcpAgentConfig>,
+}
+
+/// Một agent ACP: lệnh chạy, tên hiển thị, biến môi trường.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcpAgentConfig {
+    pub command: Vec<String>,
+    pub label: String,
+    #[serde(default)]
+    pub env: HashMap<String, String>,
+}
+
+impl Default for AgentConfig {
+    fn default() -> Self {
+        let mut acp = HashMap::new();
+        acp.insert(
+            "omp".to_owned(),
+            AcpAgentConfig { command: vec!["omp".into(), "acp".into()], label: "omp".into(), env: HashMap::new() },
+        );
+        acp.insert(
+            "agy".to_owned(),
+            AcpAgentConfig {
+                command: vec!["agy".into(), "acp".into()],
+                label: "Antigravity".into(),
+                env: HashMap::new(),
+            },
+        );
+        Self { default: "claude".into(), acp }
+    }
+}
+
+impl<'de> Deserialize<'de> for AgentConfig {
+    fn deserialize<D>(deserializer: D) -> std::result::Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        #[derive(Deserialize, Default)]
+        #[serde(default, deny_unknown_fields)]
+        struct Raw {
+            default: Option<String>,
+            acp: Option<HashMap<String, AcpAgentConfig>>,
+        }
+        let raw = Raw::deserialize(deserializer)?;
+        let mut out = AgentConfig::default();
+        if let Some(default) = raw.default {
+            out.default = default;
+        }
+        if let Some(acp) = raw.acp {
+            out.acp.extend(acp);
+        }
+        Ok(out)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -100,6 +163,7 @@ impl Default for Config {
         Self {
             nlu: NluConfig::default(),
             claude: ClaudeConfig::default(),
+            agent: AgentConfig::default(),
             ui: UiConfig::default(),
             speech: SpeechConfig::default(),
             audio: toml::Table::new(),
@@ -224,6 +288,37 @@ mod tests {
         assert_eq!(c.claude.initial_session.unwrap().id, "abc");
         assert_eq!(c.claude.process["model"].as_str(), Some("haiku"));
         assert_eq!(c.audio["device"].as_str(), Some("USB"));
+    }
+
+    #[test]
+    fn agent_defaults_and_user_override() {
+        let c: Config = toml::from_str("").unwrap();
+        assert_eq!(c.agent.default, "claude");
+        assert_eq!(c.agent.acp["omp"].command, ["omp", "acp"]);
+        assert_eq!(c.agent.acp["agy"].label, "Antigravity");
+
+        let c: Config = toml::from_str(
+            r#"
+            [agent]
+            default = "omp"
+            [agent.acp.omp]
+            command = ["/opt/omp", "acp"]
+            label = "omp riêng"
+            [agent.acp.omp.env]
+            OMP_MODE = "yolo"
+            [agent.acp.mine]
+            command = ["mine", "acp"]
+            label = "Mine"
+            "#,
+        )
+        .unwrap();
+        assert_eq!(c.agent.default, "omp");
+        assert_eq!(c.agent.acp["omp"].command, ["/opt/omp", "acp"]);
+        assert_eq!(c.agent.acp["omp"].label, "omp riêng");
+        assert_eq!(c.agent.acp["omp"].env["OMP_MODE"], "yolo");
+        assert_eq!(c.agent.acp["mine"].label, "Mine");
+        // Agent có sẵn không bị ghi đè thì giữ nguyên.
+        assert_eq!(c.agent.acp["agy"].command, ["agy", "acp"]);
     }
 
     #[test]

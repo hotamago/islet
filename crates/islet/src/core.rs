@@ -35,7 +35,7 @@ pub enum AudioEvt {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-pub enum ClaudeEvt {
+pub enum AgentEvt {
     Delta(String),
     Tool {
         name: String,
@@ -46,7 +46,7 @@ pub enum ClaudeEvt {
         tool: String,
         detail: String,
     },
-    /// Claude rút lại một lần xin quyền (ví dụ lượt bị ngắt).
+    /// Agent rút lại một lần xin quyền (ví dụ lượt bị ngắt).
     PermissionCancelled(String),
     /// Thông báo ngắn hiện trên hòn đảo, không đổi trạng thái (cảnh báo, "đang suy nghĩ").
     Notice(String),
@@ -70,7 +70,7 @@ pub enum SpeechEvt {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerKind {
     Hide,
-    ClaudeGrace,
+    AgentGrace,
     ConfirmTimeout,
 }
 
@@ -81,7 +81,7 @@ pub enum Input {
     Respond { request_id: String, allow: bool },
     SubmitText(String),
     Audio(AudioEvt),
-    Claude(ClaudeEvt),
+    Agent(AgentEvt),
     Speech(SpeechEvt),
     ActionDone { epoch: u64, outcome: Outcome },
     Timer { epoch: u64, kind: TimerKind },
@@ -91,9 +91,11 @@ pub trait AudioPort: Send {
     fn set_mode(&mut self, mode: AudioMode);
 }
 
-pub trait ClaudePort: Send {
+pub trait AgentPort: Send {
     /// Có dùng được lớp 2 không (đã cấu hình và mở được phiên).
     fn available(&self) -> bool;
+    /// Tên hiển thị của agent đang dùng ("Claude", "omp", "Antigravity"…).
+    fn label(&self) -> String;
     fn send(&mut self, text: String);
     fn respond(&mut self, id: String, allow: bool);
     fn interrupt(&mut self);
@@ -119,7 +121,7 @@ pub trait NluPort: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct CoreConfig {
     pub min_score: f32,
-    pub claude_enabled: bool,
+    pub agent_enabled: bool,
     pub grace: Duration,
     pub permission_timeout: Duration,
     pub confirm_timeout: Duration,
@@ -142,7 +144,7 @@ impl CoreConfig {
     pub fn from_config(c: &crate::config::Config) -> Self {
         Self {
             min_score: c.nlu.min_score,
-            claude_enabled: c.claude.enabled,
+            agent_enabled: c.claude.enabled,
             grace: Duration::from_millis(c.claude.grace_ms),
             permission_timeout: Duration::from_millis(c.claude.confirm_timeout_ms),
             confirm_timeout: Duration::from_millis(c.ui.confirm_timeout_ms),
@@ -168,7 +170,7 @@ const B_REPEAT: &str = "repeat";
 #[derive(Debug, Clone, PartialEq)]
 enum Pending {
     Action { action: RenderedAction },
-    Permission { claude_id: String },
+    Permission { agent_id: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -224,7 +226,7 @@ struct Turn {
 
 pub struct Ports {
     pub audio: Box<dyn AudioPort>,
-    pub claude: Box<dyn ClaudePort>,
+    pub agent: Box<dyn AgentPort>,
     pub speech: Box<dyn SpeechPort>,
     pub nlu: Arc<dyn NluPort>,
     pub exec: Arc<dyn Executor>,
@@ -337,7 +339,7 @@ impl Core {
                     self.show_error(format!("Micro lỗi: {e}"));
                 }
             }
-            Input::Claude(evt) => self.on_claude(evt),
+            Input::Agent(evt) => self.on_agent(evt),
             Input::Speech(evt) => self.on_speech(evt),
             Input::ActionDone { epoch, outcome } => {
                 if epoch == self.epoch && self.st == St::Executing {
@@ -379,7 +381,7 @@ impl Core {
 
     fn start_listening(&mut self, source: &'static str) {
         // Đang chờ Claude hay đang hỏi quyền thì dừng việc đó trước.
-        self.abort_claude_work();
+        self.abort_agent_work();
         self.begin_turn(source);
         self.set_state(St::Listening, vec![]);
     }
@@ -401,7 +403,7 @@ impl Core {
                     if self.is_cancel(&text) {
                         return self.cancel(true);
                     }
-                    self.abort_claude_work();
+                    self.abort_agent_work();
                 }
                 self.begin_turn("text");
                 self.on_utterance(text);
@@ -422,7 +424,7 @@ impl Core {
         let m =
             self.p.nlu.recognize(&text, None).filter(|m| m.score >= self.cfg.min_score && self.actions.has(&m.intent));
         let Some(m) = m else {
-            return self.send_to_claude(text);
+            return self.send_to_agent(text);
         };
         if let Some(t) = self.turn.as_mut() {
             t.layer = Some(1);
@@ -489,30 +491,31 @@ impl Core {
         });
     }
 
-    fn send_to_claude(&mut self, text: String) {
+    fn send_to_agent(&mut self, text: String) {
         if let Some(t) = self.turn.as_mut() {
             t.layer = Some(2);
         }
-        if !self.cfg.claude_enabled || !self.p.claude.available() {
+        if !self.cfg.agent_enabled || !self.p.agent.available() {
             self.finish("no_match");
             return self.say_done("Chưa có lệnh này", 2);
         }
+        let label = self.p.agent.label();
         self.set_state(
             St::Grace { text: text.clone() },
             vec![
                 ("transcript", UiVal::Str(text)),
                 ("layer", UiVal::U32(2)),
-                ("message", UiVal::Str("Gửi Claude…".into())),
+                ("message", UiVal::Str(format!("Gửi {label}…"))),
             ],
         );
-        self.arm(TimerKind::ClaudeGrace, self.cfg.grace);
+        self.arm(TimerKind::AgentGrace, self.cfg.grace);
     }
 
-    fn on_claude(&mut self, evt: ClaudeEvt) {
+    fn on_agent(&mut self, evt: AgentEvt) {
         let waiting_permission = matches!(&self.st, St::Confirm { pending: Pending::Permission { .. }, .. });
         let busy = matches!(self.st, St::Thinking | St::Answering) || waiting_permission;
         match evt {
-            ClaudeEvt::Delta(t) if busy => {
+            AgentEvt::Delta(t) if busy => {
                 if self.st == St::Thinking {
                     self.set_state(St::Answering, vec![("layer", UiVal::U32(2))]);
                 }
@@ -520,35 +523,36 @@ impl Core {
                 self.feed_speech(Some(&t));
                 self.ui(UiMsg::ReplyDelta(t));
             }
-            ClaudeEvt::Tool { name, summary } if busy && !waiting_permission => {
+            AgentEvt::Tool { name, summary } if busy && !waiting_permission => {
                 let message = if summary.is_empty() { format!("Đang dùng {name}") } else { summary };
                 self.update_message(message);
             }
-            ClaudeEvt::Notice(message) if busy && !waiting_permission => self.update_message(message),
-            ClaudeEvt::Permission { id, tool, detail } => {
+            AgentEvt::Notice(message) if busy && !waiting_permission => self.update_message(message),
+            AgentEvt::Permission { id, tool, detail } => {
                 if !busy {
                     // Lượt đã bị huỷ: không ai trả lời nên từ chối luôn.
-                    self.p.claude.respond(id, false);
+                    self.p.agent.respond(id, false);
                     return;
                 }
+                let label = self.p.agent.label();
                 let st = St::Confirm {
                     request_id: format!("p{}-{id}", self.epoch),
-                    pending: Pending::Permission { claude_id: id },
-                    message: format!("Claude muốn dùng {tool}"),
+                    pending: Pending::Permission { agent_id: id },
+                    message: format!("{label} muốn dùng {tool}"),
                     detail,
                 };
                 self.set_state(st, vec![]);
                 self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
-                self.speak(&format!("Claude xin dùng {tool}."));
+                self.speak(&format!("{label} xin dùng {tool}."));
             }
-            ClaudeEvt::PermissionCancelled(id) => {
-                if matches!(&self.st, St::Confirm { pending: Pending::Permission { claude_id }, .. } if *claude_id == id)
+            AgentEvt::PermissionCancelled(id) => {
+                if matches!(&self.st, St::Confirm { pending: Pending::Permission { agent_id }, .. } if *agent_id == id)
                 {
                     let next = if self.reply_chars > 0 { St::Answering } else { St::Thinking };
                     self.set_state(next, vec![("layer", UiVal::U32(2))]);
                 }
             }
-            ClaudeEvt::Done { text } if busy => {
+            AgentEvt::Done { text } if busy => {
                 if self.reply_chars == 0 && !text.is_empty() {
                     self.reply_chars = text.chars().count();
                     self.feed_speech(Some(&text));
@@ -560,8 +564,8 @@ impl Core {
                     .clamp(self.cfg.reply_hide_min, self.cfg.reply_hide_max);
                 self.show_done(String::new(), 2, hide);
             }
-            ClaudeEvt::Error(e) if busy => {
-                self.finish("claude_error");
+            AgentEvt::Error(e) if busy => {
+                self.finish("agent_error");
                 self.show_error(e.clone());
                 self.speak(&spoken_error(&e));
             }
@@ -604,8 +608,8 @@ impl Core {
                     self.show_done("Đã huỷ".into(), 1, self.cfg.cancel_hide);
                 }
             }
-            Pending::Permission { claude_id } => {
-                self.p.claude.respond(claude_id, allow);
+            Pending::Permission { agent_id } => {
+                self.p.agent.respond(agent_id, allow);
                 let next = if self.reply_chars > 0 { St::Answering } else { St::Thinking };
                 let msg = if allow { "Đã cho phép" } else { "Đã từ chối" };
                 self.set_state(next, vec![("layer", UiVal::U32(2)), ("message", UiVal::Str(msg.into()))]);
@@ -619,7 +623,7 @@ impl Core {
         if self.st == St::Idle && self.turn.is_none() {
             return;
         }
-        self.abort_claude_work();
+        self.abort_agent_work();
         self.stop_speaking();
         self.finish("cancelled");
         // Epoch mới để hẹn giờ và kết quả hành động của việc vừa huỷ không còn tác dụng.
@@ -632,13 +636,13 @@ impl Core {
     }
 
     /// Dừng phần việc của Claude đang dở (đang chạy hoặc đang chờ trả lời quyền).
-    fn abort_claude_work(&mut self) {
+    fn abort_agent_work(&mut self) {
         match &self.st {
-            St::Thinking | St::Answering => self.p.claude.interrupt(),
-            St::Confirm { pending: Pending::Permission { claude_id }, .. } => {
-                let id = claude_id.clone();
-                self.p.claude.respond(id, false);
-                self.p.claude.interrupt();
+            St::Thinking | St::Answering => self.p.agent.interrupt(),
+            St::Confirm { pending: Pending::Permission { agent_id }, .. } => {
+                let id = agent_id.clone();
+                self.p.agent.respond(id, false);
+                self.p.agent.interrupt();
             }
             _ => {}
         }
@@ -657,9 +661,9 @@ impl Core {
                     }
                 }
             }
-            TimerKind::ClaudeGrace => {
+            TimerKind::AgentGrace => {
                 if let St::Grace { text } = self.st.clone() {
-                    self.p.claude.send(text.clone());
+                    self.p.agent.send(text.clone());
                     self.set_state(St::Thinking, vec![("transcript", UiVal::Str(text)), ("layer", UiVal::U32(2))]);
                 }
             }
@@ -667,7 +671,7 @@ impl Core {
                 let St::Confirm { pending, .. } = &self.st else { return };
                 if matches!(pending, Pending::Permission { .. }) {
                     // Không ai trả lời quyền: từ chối và dừng luôn lượt Claude.
-                    self.abort_claude_work();
+                    self.abort_agent_work();
                     self.finish("permission_timeout");
                     self.show_done("Hết giờ, đã từ chối".into(), 2, self.cfg.done_hide);
                 } else {
@@ -961,19 +965,26 @@ pub(crate) mod fakes {
         }
     }
 
-    pub struct FakeClaude(pub Log, pub bool);
-    impl ClaudePort for FakeClaude {
+    pub struct FakeAgent {
+        pub log: Log,
+        pub available: bool,
+        pub label: &'static str,
+    }
+    impl AgentPort for FakeAgent {
         fn available(&self) -> bool {
-            self.1
+            self.available
+        }
+        fn label(&self) -> String {
+            self.label.into()
         }
         fn send(&mut self, text: String) {
-            self.0.push(format!("claude:send:{text}"));
+            self.log.push(format!("agent:send:{text}"));
         }
         fn respond(&mut self, id: String, allow: bool) {
-            self.0.push(format!("claude:respond:{id}:{allow}"));
+            self.log.push(format!("agent:respond:{id}:{allow}"));
         }
         fn interrupt(&mut self) {
-            self.0.push("claude:interrupt".into());
+            self.log.push("agent:interrupt".into());
         }
     }
 
@@ -1045,16 +1056,16 @@ Again: { builtin: repeat }
     }
 
     impl H {
-        fn new(claude_ok: bool) -> Self {
-            Self::build(claude_ok, false)
+        fn new(agent_ok: bool) -> Self {
+            Self::build(agent_ok, false, "Claude")
         }
 
         /// Có bộ đọc thành tiếng.
         fn speaking() -> Self {
-            Self::build(true, true)
+            Self::build(true, true, "Claude")
         }
 
-        fn build(claude_ok: bool, speak: bool) -> Self {
+        fn build(agent_ok: bool, speak: bool, label: &'static str) -> Self {
             let log = Log::default();
             let (ui_tx, ui) = mpsc::unbounded_channel();
             let (in_tx, inputs) = mpsc::unbounded_channel();
@@ -1068,7 +1079,7 @@ Again: { builtin: repeat }
             ]);
             let cfg = CoreConfig {
                 min_score: 0.75,
-                claude_enabled: true,
+                agent_enabled: true,
                 grace: Duration::from_millis(5),
                 permission_timeout: Duration::from_millis(50),
                 confirm_timeout: Duration::from_millis(50),
@@ -1084,7 +1095,7 @@ Again: { builtin: repeat }
             };
             let ports = Ports {
                 audio: Box::new(FakeAudio(log.clone())),
-                claude: Box::new(FakeClaude(log.clone(), claude_ok)),
+                agent: Box::new(FakeAgent { log: log.clone(), available: agent_ok, label }),
                 speech: Box::new(FakeSpeech(log.clone(), speak)),
                 nlu: Arc::new(nlu),
                 exec: Arc::new(FakeExec(log.clone())),
@@ -1206,19 +1217,19 @@ Again: { builtin: repeat }
     }
 
     #[tokio::test]
-    async fn claude_reply_reads_the_first_paragraph_sentence_by_sentence() {
+    async fn agent_reply_reads_the_first_paragraph_sentence_by_sentence() {
         let mut h = H::speaking();
         h.core.handle(Input::Activate);
         h.say("viết một bài thơ");
         h.pump(20).await;
         assert_eq!(h.core.state(), "thinking");
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("Đây là **bài thơ**. Nó".into())));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Đây là **bài thơ**. Nó".into())));
         let id = h.core.speech_seq;
         assert_eq!(h.logged("speech:say"), [format!("speech:say:{id}:Đây là bài thơ.")]);
         // Đang đọc thì không nghe chen "huỷ" bằng ASR (chỉ còn từ đánh thức).
         assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
-        h.core.handle(Input::Claude(ClaudeEvt::Delta(" ngắn thôi.\n\n## Bài thơ\nTrăng sáng.".into())));
-        h.core.handle(Input::Claude(ClaudeEvt::Done { text: String::new() }));
+        h.core.handle(Input::Agent(AgentEvt::Delta(" ngắn thôi.\n\n## Bài thơ\nTrăng sáng.".into())));
+        h.core.handle(Input::Agent(AgentEvt::Done { text: String::new() }));
         assert_eq!(
             h.logged("speech:say"),
             [format!("speech:say:{id}:Đây là bài thơ."), format!("speech:say:{}:Nó ngắn thôi.", id + 1)]
@@ -1259,9 +1270,9 @@ Again: { builtin: repeat }
         h.core.handle(Input::Activate);
         h.say("viết một bài thơ");
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("Câu một. ".into())));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Câu một. ".into())));
         let first = h.core.speech_seq;
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("Câu hai. ".into())));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Câu hai. ".into())));
         // Báo xong của câu A đến sau khi câu B đã vào hàng đọc: vẫn còn đang đọc, micro chỉ dò từ đánh thức.
         h.core.handle(Input::Speech(SpeechEvt::Finished(first)));
         assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
@@ -1301,10 +1312,10 @@ Again: { builtin: repeat }
         h.say("viết một bài thơ");
         assert_eq!(h.core.state(), "thinking");
         h.pump(20).await;
-        assert!(h.log.take().contains(&"claude:send:viết một bài thơ".to_string()));
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("Mây".into())));
+        assert!(h.log.take().contains(&"agent:send:viết một bài thơ".to_string()));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Mây".into())));
         assert_eq!(h.core.state(), "answering");
-        h.core.handle(Input::Claude(ClaudeEvt::Done { text: "Mây".into() }));
+        h.core.handle(Input::Agent(AgentEvt::Done { text: "Mây".into() }));
         h.pump(30).await;
         assert_eq!(h.core.state(), "idle");
     }
@@ -1316,7 +1327,7 @@ Again: { builtin: repeat }
         h.say("viết một bài thơ");
         h.core.handle(Input::Cancel);
         h.pump(20).await;
-        assert!(!h.log.take().iter().any(|l| l.starts_with("claude:send")));
+        assert!(!h.log.take().iter().any(|l| l.starts_with("agent:send")));
         assert_eq!(h.core.state(), "idle");
     }
 
@@ -1328,7 +1339,7 @@ Again: { builtin: repeat }
         h.core.handle(Input::SubmitText("kể chuyện cười".into()));
         h.pump(30).await;
         let log = h.log.take();
-        assert!(log.contains(&"claude:send:kể chuyện cười".to_string()), "{log:?}");
+        assert!(log.contains(&"agent:send:kể chuyện cười".to_string()), "{log:?}");
         assert!(!log.iter().any(|l| l.contains("bài thơ")), "{log:?}");
     }
 
@@ -1337,12 +1348,12 @@ Again: { builtin: repeat }
         let mut h = H::new(true);
         h.core.handle(Input::SubmitText("kể chuyện".into()));
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("Ngày xưa".into())));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Ngày xưa".into())));
         h.log.take();
         h.core.handle(Input::SubmitText("chụp màn hình".into()));
         h.pump(20).await;
         let log = h.log.take();
-        assert!(log.contains(&"claude:interrupt".to_string()), "{log:?}");
+        assert!(log.contains(&"agent:interrupt".to_string()), "{log:?}");
         assert!(log.iter().any(|l| l.starts_with("exec:Shell")), "{log:?}");
     }
 
@@ -1353,7 +1364,7 @@ Again: { builtin: repeat }
         h.pump(20).await;
         h.log.take();
         h.core.handle(Input::SubmitText("huỷ".into()));
-        assert!(h.log.take().contains(&"claude:interrupt".to_string()));
+        assert!(h.log.take().contains(&"agent:interrupt".to_string()));
         assert_eq!(h.core.state(), "done");
     }
 
@@ -1394,7 +1405,7 @@ Again: { builtin: repeat }
         h.say("giải thích lượng tử");
         h.pump(20).await;
         h.say("huỷ");
-        assert!(h.log.take().contains(&"claude:interrupt".to_string()));
+        assert!(h.log.take().contains(&"agent:interrupt".to_string()));
         h.pump(20).await;
         assert_eq!(h.core.state(), "idle");
     }
@@ -1408,7 +1419,7 @@ Again: { builtin: repeat }
         h.log.take();
         h.say("chụp màn hình");
         assert_eq!(h.core.state(), "thinking");
-        assert!(h.log.take().iter().all(|l| !l.starts_with("exec") && l != "claude:interrupt"));
+        assert!(h.log.take().iter().all(|l| !l.starts_with("exec") && l != "agent:interrupt"));
     }
 
     #[tokio::test]
@@ -1454,30 +1465,49 @@ Again: { builtin: repeat }
         h.core.handle(Input::Activate);
         h.say("dọn thư mục tải về");
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Permission {
-            id: "t1".into(),
-            tool: "Bash".into(),
-            detail: "rm".into(),
-        }));
+        h.core.handle(Input::Agent(AgentEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: "rm".into() }));
         assert_eq!(h.core.state(), "confirm");
         h.say("đồng ý");
-        assert!(h.log.take().contains(&"claude:respond:t1:true".to_string()));
+        assert!(h.log.take().contains(&"agent:respond:t1:true".to_string()));
         assert_eq!(h.core.state(), "thinking");
-        h.core.handle(Input::Claude(ClaudeEvt::Permission {
-            id: "t2".into(),
-            tool: "Bash".into(),
-            detail: "rm".into(),
-        }));
+        h.core.handle(Input::Agent(AgentEvt::Permission { id: "t2".into(), tool: "Bash".into(), detail: "rm".into() }));
         h.core.handle(Input::Cancel);
         let log = h.log.take();
-        assert!(log.contains(&"claude:respond:t2:false".to_string()) && log.contains(&"claude:interrupt".to_string()));
+        assert!(log.contains(&"agent:respond:t2:false".to_string()) && log.contains(&"agent:interrupt".to_string()));
         // Quyền đến khi lượt đã huỷ thì tự từ chối.
-        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+        h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t3".into(),
             tool: "Bash".into(),
             detail: String::new(),
         }));
-        assert!(h.log.take().contains(&"claude:respond:t3:false".to_string()));
+        assert!(h.log.take().contains(&"agent:respond:t3:false".to_string()));
+    }
+
+    #[tokio::test]
+    async fn permission_message_uses_agent_label() {
+        let mut h = H::build(true, true, "omp");
+        h.core.handle(Input::Activate);
+        h.say("dọn thư mục tải về");
+        h.pump(20).await;
+        h.core.handle(Input::Agent(AgentEvt::Permission {
+            id: "t1".into(),
+            tool: "Bash".into(),
+            detail: String::new(),
+        }));
+        assert_eq!(h.core.state(), "confirm");
+        let confirm = std::iter::from_fn(|| h.ui.try_recv().ok())
+            .find_map(|m| match m {
+                UiMsg::State { state: "confirm", data } => Some(data),
+                _ => None,
+            })
+            .unwrap();
+        let message = confirm.iter().find(|(k, _)| *k == "message").map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(message, UiVal::Str("omp muốn dùng Bash".into()));
+        assert!(
+            h.logged("speech:say").iter().any(|l| l.ends_with(":omp xin dùng Bash.")),
+            "{:?}",
+            h.logged("speech:say")
+        );
     }
 
     #[tokio::test]
@@ -1485,7 +1515,7 @@ Again: { builtin: repeat }
         let mut h = H::new(true);
         h.core.handle(Input::SubmitText("xoá file tạm".into()));
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+        h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t1".into(),
             tool: "Bash".into(),
             detail: String::new(),
@@ -1494,7 +1524,7 @@ Again: { builtin: repeat }
         h.pump(120).await;
         let log = h.log.take();
         assert!(
-            log.contains(&"claude:respond:t1:false".to_string()) && log.contains(&"claude:interrupt".to_string()),
+            log.contains(&"agent:respond:t1:false".to_string()) && log.contains(&"agent:interrupt".to_string()),
             "{log:?}"
         );
         assert_eq!(h.core.state(), "idle");
@@ -1505,12 +1535,12 @@ Again: { builtin: repeat }
         let mut h = H::new(true);
         h.core.handle(Input::SubmitText("xoá file tạm".into()));
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+        h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t1".into(),
             tool: "Bash".into(),
             detail: String::new(),
         }));
-        h.core.handle(Input::Claude(ClaudeEvt::PermissionCancelled("t1".into())));
+        h.core.handle(Input::Agent(AgentEvt::PermissionCancelled("t1".into())));
         assert_eq!(h.core.state(), "thinking");
     }
 
@@ -1520,17 +1550,17 @@ Again: { builtin: repeat }
         h.core.handle(Input::Activate);
         h.say("kể chuyện");
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("Ngày xưa".into())));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Ngày xưa".into())));
         h.core.handle(Input::Audio(AudioEvt::Wake));
-        assert!(h.log.take().contains(&"claude:interrupt".to_string()));
+        assert!(h.log.take().contains(&"agent:interrupt".to_string()));
         assert_eq!(h.core.state(), "listening");
         // Chữ đến muộn của lượt cũ không làm đổi trạng thái.
-        h.core.handle(Input::Claude(ClaudeEvt::Delta("muộn".into())));
+        h.core.handle(Input::Agent(AgentEvt::Delta("muộn".into())));
         assert_eq!(h.core.state(), "listening");
     }
 
     #[tokio::test]
-    async fn no_claude_means_short_notice() {
+    async fn no_agent_means_short_notice() {
         let mut h = H::new(false);
         h.core.handle(Input::Activate);
         h.say("viết thơ");

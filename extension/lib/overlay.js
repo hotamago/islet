@@ -1,4 +1,4 @@
-// Giao diện Islet: viên thuốc ở giữa mép trên (quả cầu, chữ trạng thái, dải cực quang) và thẻ trả lời
+// Giao diện Islet: viên thuốc ở giữa mép trên (quả cầu, chữ trạng thái, viền sáng) và thẻ trả lời
 // riêng bên dưới (câu trả lời của Claude, câu hỏi xác nhận). Nhận trạng thái từ daemon, không tự quyết logic.
 // Kích thước, màu, khoảng cách đọc từ stylesheet.css (các thuộc tính -islet-*), chỉnh ở đó.
 
@@ -13,7 +13,7 @@ import St from 'gi://St';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
-import {Animator, Aurora, Mode, Orb} from './effects.js';
+import {Animator, Glow, Mode, Orb} from './effects.js';
 import {markdownToPango} from './markdown.js';
 
 const LAYER2_STATES = new Set(['thinking', 'answering']);
@@ -60,21 +60,32 @@ class IsletRevealBin extends St.Widget {
         super._init({clip_to_allocation: true, ...params});
         this.childWidth = -1;
         this.fillHeight = false;
+        // Con nội dung (bố trí theo childWidth); các con khác phủ cả khung, vẽ dưới nội dung.
+        this.contentChild = null;
     }
 
     vfunc_allocate(box) {
         this.set_allocation(box);
-        const child = this.get_first_child();
-        if (!child)
-            return;
         const inner = this.get_theme_node().get_content_box(box);
         const availW = inner.x2 - inner.x1;
+        const content = this.contentChild ?? this.get_first_child();
+        if (!content)
+            return;
+        for (const child of this.get_children()) {
+            if (child === content)
+                continue;
+            // Toạ độ của con tính từ góc của khung này, không phải toạ độ của khung trong cha.
+            const full = new Clutter.ActorBox();
+            full.set_origin(0, 0);
+            full.set_size(box.x2 - box.x1, box.y2 - box.y1);
+            child.allocate(full);
+        }
         const w = this.childWidth > 0 ? this.childWidth : availW;
-        const h = this.fillHeight ? inner.y2 - inner.y1 : child.get_preferred_height(w)[1];
+        const h = this.fillHeight ? inner.y2 - inner.y1 : content.get_preferred_height(w)[1];
         const childBox = new Clutter.ActorBox();
         childBox.set_origin(inner.x1 + Math.round((availW - w) / 2), inner.y1);
         childBox.set_size(w, h);
-        child.allocate(childBox);
+        content.allocate(childBox);
     }
 });
 
@@ -137,7 +148,7 @@ export class Overlay extends Signals.EventEmitter {
 
         this._buildPill();
         this._buildCard();
-        this._animator = new Animator(this._pill, [this._orb, this._aurora]);
+        this._animator = new Animator(this._pill, [this._orb, this._glow]);
 
         for (const actor of [this._card, this._pill])
             Main.layoutManager.addTopChrome(actor, {trackFullscreen: false});
@@ -158,12 +169,14 @@ export class Overlay extends Signals.EventEmitter {
         });
         this._pill.fillHeight = true;
 
+        // Viền sáng phủ cả viên thuốc, vẽ dưới nội dung.
+        this._glow = new Glow();
+        this._pill.add_child(this._glow);
+
         const inner = new St.Widget({
             style_class: 'islet-pill-inner',
             layout_manager: new Clutter.BinLayout(),
         });
-        this._aurora = new Aurora();
-        inner.add_child(this._aurora);
 
         this._pillRow = new St.BoxLayout({style_class: 'islet-pill-row', x_expand: true, y_expand: true});
         this._orb = new Orb();
@@ -197,6 +210,7 @@ export class Overlay extends Signals.EventEmitter {
         inner.add_child(this._pillRow);
         this._pill.add_child(inner);
         this._pillInner = inner;
+        this._pill.contentChild = inner;
     }
 
     _buildCard() {
@@ -487,8 +501,11 @@ export class Overlay extends Signals.EventEmitter {
         if (icon)
             this._statusIcon.icon_name = icon;
         this._pill.remove_style_class_name('islet-error');
-        if (s === 'error')
+        this._glow.remove_style_class_name('islet-error');
+        if (s === 'error') {
             this._pill.add_style_class_name('islet-error');
+            this._glow.add_style_class_name('islet-error');
+        }
         this._animator.mode = this._speaking ? Mode.LISTEN : MODE_OF[s] ?? Mode.CALM;
 
         // Thẻ

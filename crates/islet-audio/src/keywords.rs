@@ -7,7 +7,8 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use crate::AudioError;
-use crate::config::Keyword;
+use crate::config::{Keyword, WakeConfig};
+use crate::models::{model_dir, require, token_set};
 use crate::spm::SpmModel;
 
 /// Giới hạn số tổ hợp phát âm cho một từ khoá.
@@ -88,6 +89,37 @@ pub fn label(phrase: &str) -> String {
     phrase.split_whitespace().map(str::to_uppercase).collect::<Vec<_>>().join("_")
 }
 
+/// Các cách viết token của một từ khoá, cùng ngưỡng và boost riêng nếu có.
+struct Variants {
+    tokens: Vec<Vec<String>>,
+    threshold: Option<f32>,
+    boost: Option<f32>,
+}
+
+fn variants_of(tok: &Tokenizer, kw: &Keyword) -> Result<Variants, AudioError> {
+    Ok(match kw {
+        Keyword::Phrase(p) => Variants { tokens: tok.tokenize(p)?, threshold: None, boost: None },
+        Keyword::Detailed { tokens: Some(t), threshold, boost, .. } => Variants {
+            tokens: vec![t.split_whitespace().map(str::to_owned).collect()],
+            threshold: *threshold,
+            boost: *boost,
+        },
+        Keyword::Detailed { phrase, tokens: None, threshold, boost } => {
+            Variants { tokens: tok.tokenize(phrase)?, threshold: *threshold, boost: *boost }
+        }
+    })
+}
+
+/// Lý do một chuỗi token không dùng được làm từ đánh thức: có token ngoài `tokens.txt`, hoặc `<unk>` (chữ mà
+/// model không biết, ví dụ chữ có dấu; model BPE tách được nhưng không bao giờ nghe ra nó).
+fn bad_token(tokens: &[String], known: &HashSet<String>) -> Option<String> {
+    if tokens.iter().any(|t| t == "<unk>") {
+        return Some("có chữ model không biết; chỉ dùng chữ A–Z không dấu".into());
+    }
+    let bad = tokens.iter().find(|t| !known.contains(*t))?;
+    Some(format!("token \"{bad}\" không có trong tokens.txt của model"))
+}
+
 /// Ghép nội dung "keywords file" cho KWS: mỗi dòng `tokens :boost #threshold @NHÃN`.
 pub(crate) fn keywords_buf(
     tok: &Tokenizer,
@@ -100,19 +132,10 @@ pub(crate) fn keywords_buf(
     let mut lines: Vec<String> = Vec::new();
     for kw in keywords {
         let phrase = kw.phrase();
-        let (variants, threshold, boost) = match kw {
-            Keyword::Phrase(p) => (tok.tokenize(p)?, None, None),
-            Keyword::Detailed { tokens: Some(t), threshold, boost, .. } => {
-                (vec![t.split_whitespace().map(str::to_owned).collect()], *threshold, *boost)
-            }
-            Keyword::Detailed { phrase, tokens: None, threshold, boost } => (tok.tokenize(phrase)?, *threshold, *boost),
-        };
+        let Variants { tokens: variants, threshold, boost } = variants_of(tok, kw)?;
         for v in variants {
-            if let Some(bad) = v.iter().find(|t| !tokens.contains(*t)) {
-                return Err(AudioError::Keyword {
-                    phrase: phrase.to_owned(),
-                    reason: format!("token \"{bad}\" không có trong tokens.txt của model"),
-                });
+            if let Some(reason) = bad_token(&v, tokens) {
+                return Err(AudioError::Keyword { phrase: phrase.to_owned(), reason });
             }
             let mut line = v.join(" ");
             if let Some(b) = boost {
@@ -128,6 +151,46 @@ pub(crate) fn keywords_buf(
         }
     }
     Ok(lines.join("\n"))
+}
+
+/// Kết quả kiểm một cách viết từ đánh thức.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeywordCheck {
+    pub phrase: String,
+    /// `Ok` là chuỗi token cách nhau bởi dấu cách (nhiều cách phát âm nối bằng ` | `), `Err` là câu báo lỗi tiếng Việt.
+    pub result: Result<String, String>,
+}
+
+/// Kiểm từng cách viết như [`keywords_buf`] nhưng báo hết mọi cách viết thay vì dừng ở lỗi đầu.
+/// Lỗi chung (thiếu model, thiếu `tokens.txt`) mới trả `Err`.
+pub fn check_keywords(
+    wake: &WakeConfig,
+    models_dir: &Path,
+    keywords: &[Keyword],
+) -> Result<Vec<KeywordCheck>, AudioError> {
+    let dir = model_dir(models_dir, &wake.model)?;
+    let tokens = require(&dir, "tokens.txt")?;
+    let tok = Tokenizer::for_model_dir(&dir)?;
+    let known = token_set(&tokens)?;
+    Ok(keywords
+        .iter()
+        .map(|kw| {
+            let phrase = kw.phrase().to_owned();
+            let result = variants_of(&tok, kw)
+                .and_then(|variants| {
+                    let mut out = Vec::with_capacity(variants.tokens.len());
+                    for v in variants.tokens {
+                        if let Some(reason) = bad_token(&v, &known) {
+                            return Err(AudioError::Keyword { phrase: phrase.clone(), reason });
+                        }
+                        out.push(v.join(" "));
+                    }
+                    Ok(out.join(" | "))
+                })
+                .map_err(|e| e.to_string());
+            KeywordCheck { phrase, result }
+        })
+        .collect())
 }
 
 /// Dòng hotword cho ASR: tách từng cụm theo BPE của model ASR, viết hoa như token của model.

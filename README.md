@@ -22,10 +22,13 @@
 ## Tính năng
 
 - ⚡ **Lệnh nhanh cục bộ:** nhận dạng tiếng Việt, khớp câu mẫu và đọc thành tiếng chạy ngay trên máy, không cần mạng.
-- 🤖 **Claude Code lớp 2:** câu không khớp lớp 1 được chuyển cho một phiên Claude Code cố định.
+- ⚙️ **Cửa sổ cài đặt:** chọn agent lớp 2 (Claude Code, omp hoặc Antigravity), model, effort và phiên; sửa từ đánh thức và nghe thử ngay trong đó.
+- 🤖 **Lớp 2 chọn được agent:** câu không khớp lớp 1 được chuyển cho phiên cố định của Claude Code, omp, Antigravity hoặc agent ACP khai trong cấu hình.
+- 🎙️ **Nghe thử từ đánh thức:** thấy chữ model đánh thức nghe được để chỉnh cách viết.
+- ✨ **Viền sáng theo giọng:** viền sáng chạy quanh viên thuốc, sáng và dày lên theo mức âm.
 - 🔊 **Đọc thành tiếng:** kết quả lớp 1, câu hỏi lại và đoạn đầu câu trả lời được đọc bằng giọng chạy cục bộ.
 - 🛑 **Huỷ mọi lúc:** nói "huỷ", bấm Esc hay nút đóng. Đang đọc thì nói "hey neko" để cắt lời.
-- 🔒 **Riêng tư:** âm thanh xử lý cục bộ, chỉ câu rơi xuống lớp 2 mới được gửi lên Claude.
+- 🔒 **Riêng tư:** âm thanh xử lý cục bộ, chỉ câu rơi xuống lớp 2 mới được gửi lên agent.
 
 ## Ảnh chụp
 
@@ -35,11 +38,15 @@
     <td align="center"><img src="docs/assets/shot-done.png" width="420" alt="Kết quả lớp 1"><br><b>Kết quả lớp 1:</b> "Đã chụp màn hình".</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/shot-answer.png" width="420" alt="Claude trả lời"><br><b>Claude trả lời:</b> chữ chảy dần vào hòn đảo.</td>
+    <td align="center"><img src="docs/assets/shot-answer.png" width="420" alt="Lớp 2 trả lời"><br><b>Lớp 2 trả lời:</b> chữ chảy dần vào hòn đảo.</td>
     <td align="center"><img src="docs/assets/shot-confirm.png" width="420" alt="Hỏi lại"><br><b>Hỏi lại:</b> lệnh nguy hiểm hỏi trước khi làm.</td>
   </tr>
   <tr>
     <td align="center"><img src="docs/assets/shot-light.png" width="420" alt="Chủ đề sáng"><br><b>Chủ đề sáng:</b> giao diện theo màu hệ thống.</td>
+    <td align="center"><img src="docs/assets/prefs-agent.png" width="420" alt="Cài đặt Trợ lý"><br><b>Cài đặt Trợ lý:</b> chọn agent, model, effort và phiên.</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/prefs-wake.png" width="420" alt="Cài đặt Từ đánh thức"><br><b>Cài đặt Từ đánh thức:</b> nghe thử, thấy chữ model nghe được.</td>
     <td></td>
   </tr>
 </table>
@@ -55,7 +62,7 @@ flowchart TD
     asr --> match["Khớp câu mẫu (lớp 1)"]
     match -->|"khớp"| layer1["Chạy hành động, hiện và đọc kết quả ngắn"]
     match -->|"không khớp"| grace["Hiện câu 1,2 s cho kịp huỷ"]
-    grace --> layer2["Gửi phiên Claude (lớp 2)"]
+    grace --> layer2["Gửi agent lớp 2"]
     layer2 --> answer["Chữ trả về chảy dần vào hòn đảo, đoạn đầu được đọc lên"]
     layer1 --> hide["Thu hòn đảo"]
     answer --> hide
@@ -76,14 +83,17 @@ flowchart LR
         audio["islet-audio: KWS, VAD, ASR, TTS"]
         nlu["islet-nlu: khớp câu mẫu"]
         claude["islet-claude: phiên Claude Code"]
+        acp["islet-acp: omp, agy (ACP)"]
         core --- audio
         core --- nlu
         core --- claude
+        core --- acp
     end
     mic["Micro (PipeWire)"] --> core
     core <-->|"D-Bus"| ext["Extension GNOME Shell: hòn đảo, phím tắt, hành động"]
     core --> speaker["Loa (giọng đọc cục bộ)"]
     core --> cli["claude CLI (stream-json)"]
+    core --> acpcli["omp acp, agy acp (ACP)"]
 ```
 
 ## Cần gì
@@ -93,7 +103,7 @@ flowchart LR
 - Rust để build.
 - `libespeak-ng1` cho giọng đọc, cần espeak-ng 1.53 trở lên hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5
   (Ubuntu 25.10 trở lên có bản vá; 24.04 có 1.51 nên không đọc được). Không có thì Islet chỉ không đọc.
-- Claude Code CLI cho lớp 2. Không có thì lớp 1 vẫn chạy.
+- Claude Code CLI, omp hoặc agy cho lớp 2 (chọn trong cửa sổ cài đặt). Không có thì lớp 1 vẫn chạy.
 
 ## Cài đặt
 
@@ -126,6 +136,10 @@ flowchart LR
 
 ## Dùng
 
+Mở cửa sổ cài đặt bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions: trang Trợ lý chọn
+agent lớp 2, model, effort và phiên; trang Từ đánh thức sửa cách viết, ngưỡng và nghe thử; trang Giao diện chỉnh màu,
+vị trí và phím tắt.
+
 Gọi bằng "hey neko" (hay "hi neko", "ok neko") hoặc phím tắt. Phím tắt mặc định là Super+Alt+Space, đổi trong cài đặt extension.
 
 Nói câu lệnh. Vài ví dụ lớp 1:
@@ -144,8 +158,8 @@ dùng được khi không đọc.
 
 Câu không khớp lớp 1 thì sang lớp 2. Hòn đảo hiện câu sẽ gửi trong 1,2 s. Huỷ trong lúc đó thì câu không được gửi.
 
-Lượt gọi bằng giọng nói được đọc thành tiếng: kết quả lớp 1, câu hỏi lại, và đoạn đầu câu trả lời của Claude (thẻ vẫn
-hiện đủ). Lượt gõ chữ thì không đọc. Nói "hey neko", bấm Esc hay nút đóng để cắt lời đọc. Tắt hẳn bằng
+Lượt gọi bằng giọng nói được đọc thành tiếng: kết quả lớp 1, câu hỏi lại, và đoạn đầu câu trả lời của agent lớp 2 (thẻ
+vẫn hiện đủ). Lượt gõ chữ thì không đọc. Nói "hey neko", bấm Esc hay nút đóng để cắt lời đọc. Tắt hẳn bằng
 `[speech] enabled = false` trong cấu hình.
 
 ## Lệnh CLI
@@ -162,9 +176,9 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 | `islet respond <request_id> <choice>` | Trả lời câu hỏi xác nhận đang chờ; `choice` là `allow` hoặc `deny` |
 | `islet nlu <câu>` | Thử khớp câu ở lớp 1, không cần daemon |
 | `islet speak [--out <file.wav>] <câu>` | Đọc thử một câu bằng giọng đã cấu hình, không cần daemon |
-| `islet session show` | In phiên đang ghim |
-| `islet session pin <id> [--cwd <dir>]` | Ghim một phiên Claude Code có sẵn |
-| `islet session new` | Bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới |
+| `islet session show [--agent <id>]` | In phiên đang ghim của agent (mặc định `claude`) |
+| `islet session pin <id> [--cwd <dir>] [--agent <id>]` | Ghim một phiên có sẵn cho agent |
+| `islet session new [--agent <id>]` | Bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới |
 | `islet log unmatched [--limit <n>]` | Các câu rơi xuống lớp 2, nhiều nhất trước: ứng viên để thêm câu mẫu |
 | `islet doctor` | Kiểm cấu hình, dữ liệu, model và kết nối |
 
@@ -173,7 +187,7 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 | Đường dẫn | Là gì |
 |---|---|
 | `~/.config/islet/config.toml` | Cấu hình người dùng. Mẫu ở `data/config.example.toml` |
-| `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi |
+| `~/.local/share/islet/islet.db` | SQLite: phiên ghim theo agent, cài đặt chỉnh trong cửa sổ cài đặt, nhật ký các lần gọi |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc |
 | `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng; xoá file này rồi đăng nhập lại để gỡ |
 | `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu |
@@ -185,13 +199,20 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 Thêm câu mẫu vào `data/intents/vi/*.yaml` và hành động vào `data/actions.yaml`. Không cần sửa Rust, trừ khi cần một
 loại hành động mới. Chi tiết ở `docs/intents.md`.
 
-## Phiên Claude (lớp 2)
+## Lớp 2: chọn agent
 
-Islet giữ một phiên Claude Code cố định, chạy trong một thư mục làm việc. Câu lớp 2 gửi vào phiên đó.
+Islet giữ một phiên cố định cho agent lớp 2, chạy trong một thư mục làm việc. Câu lớp 2 gửi vào phiên đó. Agent chọn
+trong cửa sổ cài đặt (trang Trợ lý) hoặc bằng `[agent] default` trong cấu hình: Claude Code, omp, Antigravity (`agy`),
+hoặc agent ACP khai trong `[agent.acp.<id>]`. Model, effort và phiên đổi được lúc daemon đang chạy, không phải khởi
+động lại. Phiên ghim theo từng agent:
 
-- `islet session show`: xem phiên đang ghim.
-- `islet session pin <id> [--cwd <dir>]`: ghim một phiên có sẵn.
-- `islet session new`: bỏ ghim, lần sau tạo phiên mới.
+- `islet session show [--agent <id>]`: xem phiên đang ghim.
+- `islet session pin <id> [--cwd <dir>] [--agent <id>]`: ghim một phiên có sẵn.
+- `islet session new [--agent <id>]`: bỏ ghim, lần sau tạo phiên mới.
+
+Quyền: Claude xin quyền dùng tool qua hòn đảo. omp và agy tự quyết có xin quyền hay không theo cài đặt của chính
+chúng, nên Islet chỉ hiện câu xin quyền khi agent gửi lên. Hợp đồng chi tiết ở `docs/design.md`, mục "Lớp 2: chọn
+agent".
 
 Đừng dùng cùng phiên trong terminal lúc Islet đang trả lời. Hai tiến trình cùng ghi một phiên thì lịch sử rẽ nhánh.
 Islet cảnh báo khi thấy tiến trình khác đang giữ phiên.
@@ -199,7 +220,7 @@ Islet cảnh báo khi thấy tiến trình khác đang giữ phiên.
 ## Riêng tư
 
 Âm thanh xử lý cục bộ: dò từ đánh thức, cắt câu, nhận dạng, đọc thành tiếng đều chạy trên máy. Chỉ câu rơi xuống lớp 2
-mới được gửi lên Claude.
+mới được gửi lên agent lớp 2.
 
 ## Gỡ lỗi
 

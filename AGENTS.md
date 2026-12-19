@@ -10,8 +10,9 @@ D-Bus. Đọc `docs/design.md` trước khi sửa: nó là hợp đồng giữa 
 | `crates/islet-nlu` | Khớp câu mẫu (cú pháp hassil) và chuẩn hoá tiếng Việt. Thuần Rust, không I/O ngoài đọc file |
 | `crates/islet-audio` | Thu âm, KWS, VAD, ASR, đọc thành tiếng qua sherpa-onnx; âm vị qua libespeak-ng |
 | `crates/islet-claude` | Giữ tiến trình `claude` stream-json, ghim phiên |
+| `crates/islet-acp` | Client Agent Client Protocol: giữ tiến trình `omp acp`, `agy acp` hoặc agent ACP khác |
 | `crates/islet` | Binary `islet`: daemon (`islet run`) và CLI điều khiển |
-| `extension/` | Extension GNOME Shell `islet@hotamago.github.io`: giao diện và hành động trong shell |
+| `extension/` | Extension GNOME Shell `islet@hotamago.github.io`: giao diện, hành động trong shell và cửa sổ cài đặt (`prefs.js`, `prefs/`) |
 | `data/` | Thư viện câu `intents/vi`, `actions.yaml`, cấu hình mẫu |
 | `packaging/` | Unit systemd --user, module khử vọng PipeWire |
 | `scripts/` | Tải model, cài đặt, chạy thử |

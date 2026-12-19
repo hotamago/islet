@@ -6,6 +6,7 @@ mod config;
 mod core;
 mod doctor;
 mod glue;
+mod settings;
 mod speech;
 mod store;
 
@@ -17,9 +18,10 @@ use clap::{Parser, Subcommand};
 use tokio::sync::mpsc;
 
 use crate::actions::RealExecutor;
-use crate::bus::{BUS_NAME, IsletIface, IsletIfaceProxy, OBJECT_PATH, ShellProxy};
+use crate::bus::{BUS_NAME, IsletIface, IsletIfaceProxy, OBJECT_PATH, SettingsIface, ShellProxy};
 use crate::config::Config;
 use crate::core::{Core, CoreConfig, Ports};
+use crate::settings::SettingsService;
 use crate::store::Store;
 
 #[derive(Parser)]
@@ -85,16 +87,27 @@ enum Cmd {
 #[derive(Subcommand)]
 enum SessionCmd {
     /// In phiên đang ghim.
-    Show,
+    Show {
+        /// Agent lớp 2 (mặc định claude).
+        #[arg(long, default_value = "claude")]
+        agent: String,
+    },
     /// Ghim một phiên Claude Code có sẵn.
     Pin {
         id: String,
         /// Thư mục làm việc của phiên (mặc định: cwd ghi trong file phiên).
         #[arg(long)]
         cwd: Option<PathBuf>,
+        /// Agent lớp 2 (mặc định claude).
+        #[arg(long, default_value = "claude")]
+        agent: String,
     },
     /// Bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới.
-    New,
+    New {
+        /// Agent lớp 2 (mặc định claude).
+        #[arg(long, default_value = "claude")]
+        agent: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -164,7 +177,7 @@ fn nlu_try(cfg: &Config, text: &str) -> Result<()> {
     println!("thư viện: {intents} intent, {templates} mẫu câu, {states} trạng thái");
     println!("chuẩn hoá: {}", islet_nlu::normalize(text));
     let Some(best) = ranked.first() else {
-        println!("không khớp: lớp 2 (Claude)");
+        println!("không khớp: lớp 2 (agent)");
         println!("thời gian khớp: {took:?}");
         return Ok(());
     };
@@ -181,7 +194,7 @@ fn nlu_try(cfg: &Config, text: &str) -> Result<()> {
             Err(e) => println!("lớp 1 nhưng không điền được hành động: {e:#}"),
         }
     } else {
-        println!("lớp 2 (Claude): điểm dưới {} hoặc intent chưa có hành động", cfg.nlu.min_score);
+        println!("lớp 2 (agent): điểm dưới {} hoặc intent chưa có hành động", cfg.nlu.min_score);
     }
     println!("thời gian khớp: {took:?}");
     Ok(())
@@ -190,11 +203,11 @@ fn nlu_try(cfg: &Config, text: &str) -> Result<()> {
 fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
     let store = open_store()?;
     match cmd {
-        SessionCmd::Show => match store.pinned_session()? {
+        SessionCmd::Show { agent } => match store.pinned_session(&agent)? {
             Some(p) => {
                 let exists = glue::claude::exists(cfg, &p.id, &p.cwd);
                 println!(
-                    "id:     {}\ncwd:    {}\nghim:   {}\ncòn:    {}",
+                    "agent:  {agent}\nid:     {}\ncwd:    {}\nghim:   {}\ncòn:    {}",
                     p.id,
                     p.cwd.display(),
                     p.pinned_at,
@@ -206,7 +219,7 @@ fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
                 None => println!("chưa ghim; lần đầu sẽ tạo phiên mới trong {}", cfg.claude.default_cwd.display()),
             },
         },
-        SessionCmd::Pin { id, cwd } => {
+        SessionCmd::Pin { id, cwd, agent } => {
             let Some(recorded) = glue::claude::find(cfg, &id) else {
                 bail!("không thấy phiên {id} trong ~/.claude/projects");
             };
@@ -216,12 +229,15 @@ fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
                 (None, Some(c)) => c,
                 (None, None) => std::env::current_dir()?,
             };
-            store.pin_session(&id, &cwd)?;
-            println!("đã ghim {id}; khởi động lại daemon để dùng: systemctl --user restart islet");
+            store.pin_session(&agent, &id, &cwd)?;
+            println!("đã ghim {id} cho {agent}; khởi động lại daemon để dùng: systemctl --user restart islet");
         }
-        SessionCmd::New => {
-            store.unpin_session()?;
-            println!("đã bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới trong {}", cfg.claude.default_cwd.display());
+        SessionCmd::New { agent } => {
+            store.unpin_session(&agent)?;
+            println!(
+                "đã bỏ ghim {agent}; lần gọi lớp 2 tiếp theo tạo phiên mới trong {}",
+                cfg.claude.default_cwd.display()
+            );
         }
     }
     Ok(())
@@ -263,31 +279,37 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     let (ui_tx, ui_rx) = mpsc::unbounded_channel();
     let state_name = Arc::new(Mutex::new("idle".to_string()));
 
+    // Cấu hình từ đánh thức hiệu lực (cài đặt trong cửa sổ cài đặt đè config.toml) cho engine và dịch vụ cài đặt.
+    let wake_cfg = settings::wake_settings(&cfg, Some(&store));
+    let (audio, wake) = if no_audio {
+        (glue::no_audio(), Arc::new(glue::WakeControl::disabled(wake_cfg.base.clone(), wake_cfg.models_dir.clone())))
+    } else {
+        glue::start_audio(&cfg, wav, &nlu, in_tx.clone(), ui_tx.clone(), &wake_cfg.effective)
+    };
+
+    let service = Arc::new(SettingsService::new(cfg.clone(), store.clone(), wake, state_name.clone()));
+    let (agent, agent_control) =
+        glue::start_agent(&cfg, &store, in_tx.clone(), ui_tx.clone(), !no_claude && cfg.claude.enabled);
     let conn = zbus::connection::Builder::session()
         .name(BUS_NAME)
         .serve_at(OBJECT_PATH, IsletIface::new(in_tx.clone(), state_name.clone()))
+        .serve_at(OBJECT_PATH, SettingsIface::new(service, agent_control))
         .build()
         .await
         .context("không giữ được tên D-Bus (daemon khác đang chạy?)")?;
     let iface = conn.object_server().interface::<_, IsletIface>(OBJECT_PATH).await?;
-    tokio::spawn(bus::run_emitter(iface, ui_rx));
+    let settings_iface = conn.object_server().interface::<_, SettingsIface>(OBJECT_PATH).await?;
+    tokio::spawn(bus::run_emitter(iface, settings_iface, ui_rx));
 
     // Proxy tới extension; extension chưa chạy thì lời gọi báo lỗi lúc chạy hành động, không chặn khởi động.
     let shell = ShellProxy::builder(&conn).cache_properties(zbus::proxy::CacheProperties::No).build().await.ok();
     glue::watch_shell_apps(conn.clone(), nlu.clone());
 
-    let audio = if no_audio { glue::no_audio() } else { glue::start_audio(&cfg, wav, &nlu, in_tx.clone()) };
-    let claude = if no_claude || !cfg.claude.enabled {
-        glue::no_claude()
-    } else {
-        glue::start_claude(&cfg, &store, in_tx.clone())
-    };
-
     let speech = if no_speech { glue::no_speech() } else { glue::start_speech(&cfg, in_tx.clone()) };
 
     let ports = Ports {
         audio,
-        claude,
+        agent,
         speech,
         nlu,
         exec: Arc::new(RealExecutor { shell, conn: Some(conn.clone()), help: actions.titles() }),

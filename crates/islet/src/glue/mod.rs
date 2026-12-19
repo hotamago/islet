@@ -1,5 +1,7 @@
-//! Nối các crate islet-nlu, islet-audio, islet-claude vào các cổng của lõi.
+//! Nối các crate islet-nlu, islet-audio, islet-claude, islet-acp vào các cổng của lõi.
 
+pub mod acp;
+pub mod agent;
 pub mod audio;
 pub mod claude;
 pub mod nlu;
@@ -10,11 +12,16 @@ pub use nlu::{Nlu, load_actions, load_nlu, watch_shell_apps};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use islet_audio::WakeConfig;
 use tokio::sync::mpsc::UnboundedSender;
 
+use crate::bus::UiMsg;
 use crate::config::Config;
-use crate::core::{AudioEvt, AudioMode, AudioPort, ClaudePort, Input, SpeechPort};
+use crate::core::{AgentPort, AudioEvt, AudioMode, AudioPort, Input, SpeechPort};
 use crate::store::Store;
+
+pub use agent::AgentControl;
+pub use audio::WakeControl;
 
 struct NoAudio;
 impl AudioPort for NoAudio {
@@ -44,32 +51,30 @@ pub fn start_audio(
     wav: Option<PathBuf>,
     nlu: &Arc<Nlu>,
     inputs: UnboundedSender<Input>,
-) -> Box<dyn AudioPort> {
-    match audio::start(cfg, wav, nlu, inputs.clone()) {
-        Ok(a) => a,
+    ui: UnboundedSender<UiMsg>,
+    wake: &WakeConfig,
+) -> (Box<dyn AudioPort>, Arc<WakeControl>) {
+    match audio::start(cfg, wav, nlu, inputs.clone(), ui, wake) {
+        Ok((a, w)) => (a, w),
         Err(e) => {
             tracing::error!("lớp âm thanh không chạy, chỉ dùng được phím tắt và gõ chữ: {e:#}");
-            Box::new(BrokenAudio { reason: format!("{e:#}"), inputs })
+            let (base, models_dir) = audio::wake_base(cfg);
+            (
+                Box::new(BrokenAudio { reason: format!("{e:#}"), inputs }),
+                Arc::new(WakeControl::disabled(base, models_dir)),
+            )
         }
     }
 }
 
-struct NoClaude;
-impl ClaudePort for NoClaude {
-    fn available(&self) -> bool {
-        false
-    }
-    fn send(&mut self, _text: String) {}
-    fn respond(&mut self, _id: String, _allow: bool) {}
-    fn interrupt(&mut self) {}
-}
-
-pub fn no_claude() -> Box<dyn ClaudePort> {
-    Box::new(NoClaude)
-}
-
-pub fn start_claude(cfg: &Config, store: &Arc<Store>, inputs: UnboundedSender<Input>) -> Box<dyn ClaudePort> {
-    claude::start(cfg, store, inputs)
+pub fn start_agent(
+    cfg: &Config,
+    store: &Arc<Store>,
+    inputs: UnboundedSender<Input>,
+    ui: UnboundedSender<UiMsg>,
+    enabled: bool,
+) -> (Box<dyn AgentPort>, AgentControl) {
+    agent::start(cfg, store, inputs, ui, enabled)
 }
 
 pub use speech::no_speech;

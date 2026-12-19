@@ -1,16 +1,18 @@
 //! Engine âm thanh: một luồng riêng nhận âm thanh, chạy KWS / VAD / ASR theo chế độ và phát sự kiện.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::{Receiver, Sender, select, unbounded};
+use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 
 use std::path::PathBuf;
 
 use crate::asr::Transcriber;
-use crate::config::{AsrConfig, AudioConfig};
+use crate::config::{AsrConfig, AudioConfig, WakeConfig};
+use crate::keywords::label;
 use crate::level::LevelMeter;
+use crate::probe::WakeProbe;
 use crate::source::{Chunk, Input, Mic, mic_channel, spawn_file};
 use crate::vad::{Endpointer, GateChange, SpeechGate, VadEvent};
 use crate::wake::{WakeDetector, WakeHit};
@@ -42,6 +44,17 @@ pub struct Utterance {
     pub decode_ms: u32,
 }
 
+/// Sự kiện của chế độ nghe thử từ đánh thức.
+#[derive(Clone, Debug, PartialEq)]
+pub enum WakeTestEvent {
+    /// Model KWS giải mã như bộ nhận dạng thường: chữ đổi trong lúc nói, rồi lần cuối khi hết câu.
+    Heard { text: String, tokens: String, is_final: bool },
+    /// Bắt được từ đánh thức: nhãn KWS (`HEY_NEKO`) và cách viết gốc (`HEY NEKO`).
+    Hit { keyword: String, phrase: String },
+    /// Mức âm 0..1, khoảng `level_hz` lần mỗi giây.
+    Level(f32),
+}
+
 /// Sự kiện engine gửi cho daemon.
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioEvent {
@@ -65,11 +78,16 @@ pub enum AudioEvent {
     InputEnded,
     /// Lỗi không chặn engine (micro rút ra…); engine tự thử mở lại.
     Error(String),
+    /// Sự kiện của chế độ nghe thử từ đánh thức.
+    WakeTest(WakeTestEvent),
 }
 
 enum Command {
     SetMode(Mode),
     SetHotwords(Vec<String>),
+    SetWake(WakeConfig, Sender<Result<(), AudioError>>),
+    StartWakeTest(WakeConfig, Sender<Result<(), AudioError>>),
+    StopWakeTest,
     Shutdown,
 }
 
@@ -115,6 +133,29 @@ impl Engine {
         let _ = self.cmd.send(Command::SetHotwords(phrases));
     }
 
+    /// Thay bộ dò từ đánh thức khi engine đang chạy. Lỗi thì giữ bộ dò cũ.
+    pub fn set_wake(&self, wake: WakeConfig) -> Result<(), AudioError> {
+        self.request(|reply| Command::SetWake(wake, reply))
+    }
+
+    /// Bắt đầu nghe thử bằng bộ dò tạo từ `wake` (để thử cách viết chưa lưu).
+    pub fn start_wake_test(&self, wake: WakeConfig) -> Result<(), AudioError> {
+        self.request(|reply| Command::StartWakeTest(wake, reply))
+    }
+
+    /// Dừng nghe thử, về chế độ chờ từ đánh thức với bộ dò thường.
+    pub fn stop_wake_test(&self) {
+        let _ = self.cmd.send(Command::StopWakeTest);
+    }
+
+    /// Gửi một lệnh cần engine trả lời, chờ tối đa 10 s.
+    fn request(&self, cmd: impl FnOnce(Sender<Result<(), AudioError>>) -> Command) -> Result<(), AudioError> {
+        let (tx, rx) = bounded(1);
+        self.cmd.send(cmd(tx)).map_err(|_| AudioError::Config("engine đã dừng".into()))?;
+        rx.recv_timeout(Duration::from_secs(10))
+            .map_err(|_| AudioError::Config("engine không trả lời trong 10 s".into()))?
+    }
+
     /// Dừng engine và chờ luồng kết thúc.
     pub fn shutdown(mut self) {
         self.stop();
@@ -136,9 +177,22 @@ impl Drop for Engine {
 
 type Sink = Box<dyn FnMut(AudioEvent) + Send>;
 
+/// Trạng thái chế độ nghe thử: bộ dò tạo từ cấu hình đưa vào, probe giải mã, và chế độ chờ áp lại khi dừng.
+struct TestState {
+    wake: WakeDetector,
+    probe: WakeProbe,
+    /// Nhãn KWS -> cách viết gốc.
+    phrases: HashMap<String, String>,
+    /// `set_mode` đến trong lúc thử được lưu lại, áp khi dừng.
+    pending_mode: Option<Mode>,
+}
+
 /// Phần xử lý không phụ thuộc nguồn âm thanh; thời gian tính bằng số mẫu nên chạy file nhanh vẫn đúng.
 struct Core {
     wake: WakeDetector,
+    models_dir: PathBuf,
+    /// Chế độ nghe thử đang chạy, nếu có.
+    test: Option<TestState>,
     /// Cổng VAD trước KWS; `None` thì KWS chạy liên tục.
     gate: Option<SpeechGate>,
     vad: Endpointer,
@@ -168,6 +222,8 @@ impl Core {
         let ms = |v: u32| u64::from(SAMPLE_RATE) * u64::from(v) / 1000;
         Ok(Self {
             wake,
+            models_dir: cfg.models_dir.clone(),
+            test: None,
             gate,
             vad,
             asr,
@@ -196,6 +252,19 @@ impl Core {
     }
 
     fn set_mode(&mut self, mode: Mode) {
+        if self.test.is_some() {
+            if mode == Mode::Paused {
+                // Dừng thử luôn; chế độ đã lưu trước đó bị bỏ.
+                if let Some(t) = &mut self.test {
+                    t.pending_mode = None;
+                }
+                self.stop_wake_test();
+                self.set_mode(mode);
+            } else if let Some(t) = &mut self.test {
+                t.pending_mode = Some(mode);
+            }
+            return;
+        }
         if mode == self.mode {
             return;
         }
@@ -246,6 +315,10 @@ impl Core {
         if self.mode == Mode::Paused {
             return;
         }
+        if self.test.is_some() {
+            self.process_test(chunk);
+            return;
+        }
         if let Some(hit) = self.spot(chunk) {
             tracing::debug!(keyword = %hit.keyword, end = hit.end_sample, pos = self.pos, "từ đánh thức");
             self.emit(AudioEvent::Wake { keyword: hit.keyword });
@@ -282,6 +355,90 @@ impl Core {
             }
             GateChange::Same if gate.is_open() => self.wake.accept(chunk, self.pos),
             GateChange::Same => None,
+        }
+    }
+
+    /// Thay bộ dò từ đánh thức; lỗi thì giữ bộ dò cũ.
+    fn set_wake(&mut self, wake: WakeConfig) -> Result<(), AudioError> {
+        let det = WakeDetector::new(&wake, &self.models_dir)?;
+        self.wake = det;
+        if let Some(g) = &mut self.gate {
+            g.reset();
+        }
+        Ok(())
+    }
+
+    /// Bắt đầu nghe thử: tạo bộ dò và probe từ `wake`, không đổi chế độ.
+    fn start_wake_test(&mut self, wake: WakeConfig) -> Result<(), AudioError> {
+        let det = WakeDetector::new(&wake, &self.models_dir)?;
+        let probe = WakeProbe::new(&wake, &self.models_dir)?;
+        let phrases = wake.keywords.iter().map(|k| (label(k.phrase()), k.phrase().to_owned())).collect();
+        self.test = Some(TestState { wake: det, probe, phrases, pending_mode: None });
+        self.level.reset();
+        if let Some(g) = &mut self.gate {
+            g.reset();
+        }
+        Ok(())
+    }
+
+    /// Dừng nghe thử: bỏ bộ dò thử và probe, áp chế độ đã lưu, reset bộ dò thường.
+    fn stop_wake_test(&mut self) {
+        let Some(t) = self.test.take() else { return };
+        self.wake.reset();
+        if let Some(g) = &mut self.gate {
+            g.reset();
+        }
+        self.level.reset();
+        if let Some(m) = t.pending_mode {
+            self.set_mode(m);
+        }
+    }
+
+    /// Một đoạn âm thanh trong lúc nghe thử: mức âm, cổng VAD, bộ dò thử và probe.
+    fn process_test(&mut self, chunk: &[f32]) {
+        for l in self.level.push(chunk) {
+            self.emit(AudioEvent::WakeTest(WakeTestEvent::Level(l)));
+        }
+        if self.gate.is_none() {
+            self.test_feed(chunk);
+            return;
+        }
+        let change = self.gate.as_mut().expect("vừa kiểm").accept(chunk);
+        match change {
+            GateChange::Opened => {
+                // Đưa cả 1 s trước lúc mở cổng như `spot()`.
+                let n = (GATE_BACKLOG as usize).min(self.ring.len());
+                let backlog: Vec<f32> = self.ring.iter().skip(self.ring.len() - n).copied().collect();
+                self.test_feed(&backlog);
+            }
+            GateChange::Closed => self.test_close(),
+            GateChange::Same if self.gate.as_ref().is_some_and(|g| g.is_open()) => self.test_feed(chunk),
+            GateChange::Same => {}
+        }
+    }
+
+    fn test_feed(&mut self, samples: &[f32]) {
+        let mut events = Vec::new();
+        if let Some(t) = &mut self.test {
+            if let Some(hit) = t.wake.accept(samples, self.pos) {
+                let phrase = t.phrases.get(&hit.keyword).cloned().unwrap_or_else(|| hit.keyword.clone());
+                events.push(WakeTestEvent::Hit { keyword: hit.keyword, phrase });
+            }
+            events.extend(t.probe.accept(samples));
+        }
+        for e in events {
+            self.emit(AudioEvent::WakeTest(e));
+        }
+    }
+
+    fn test_close(&mut self) {
+        let mut events = Vec::new();
+        if let Some(t) = &mut self.test {
+            t.wake.reset();
+            events.extend(t.probe.finish());
+        }
+        for e in events {
+            self.emit(AudioEvent::WakeTest(e));
         }
     }
 
@@ -342,7 +499,10 @@ impl Core {
 
     /// Hết file: câu đang nói dở thì kết thúc luôn.
     fn end_of_input(&mut self) {
-        if matches!(self.mode, Mode::Listen | Mode::Barge)
+        if self.test.is_some() {
+            // Nghe thử: phát lần cuối của probe trước khi báo hết file.
+            self.test_close();
+        } else if matches!(self.mode, Mode::Listen | Mode::Barge)
             && let Some(seg) = self.vad.flush()
         {
             self.finish(&seg);
@@ -407,6 +567,13 @@ fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>
                     core.set_mode(m);
                 }
                 Ok(Command::SetHotwords(h)) => core.asr.set_hotwords(h),
+                Ok(Command::SetWake(w, reply)) => {
+                    let _ = reply.send(core.set_wake(w));
+                }
+                Ok(Command::StartWakeTest(w, reply)) => {
+                    let _ = reply.send(core.start_wake_test(w));
+                }
+                Ok(Command::StopWakeTest) => core.stop_wake_test(),
                 Ok(Command::Shutdown) | Err(_) => break,
             },
             recv(audio_rx) -> chunk => match chunk {
@@ -426,6 +593,13 @@ fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>
                         match cmd {
                             Command::SetMode(m) => core.set_mode(m),
                             Command::SetHotwords(h) => core.asr.set_hotwords(h),
+                            Command::SetWake(w, reply) => {
+                                let _ = reply.send(core.set_wake(w));
+                            }
+                            Command::StartWakeTest(w, reply) => {
+                                let _ = reply.send(core.start_wake_test(w));
+                            }
+                            Command::StopWakeTest => core.stop_wake_test(),
                             Command::Shutdown => break,
                         }
                     }

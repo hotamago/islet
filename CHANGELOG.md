@@ -12,12 +12,21 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 - Module khử vọng PipeWire `packaging/pipewire/islet-echo-cancel.conf`, `scripts/install.sh` cài sẵn (`--no-aec` để bỏ); daemon tự dùng nguồn "Islet echo-cancel" khi có.
 - Lệnh `islet speak`, cờ `islet run --no-speech`, mục giọng đọc, loa và khử vọng trong `islet doctor`.
 - Mục cấu hình `[speech]`, `[audio.tts]`, `[audio.input] prefer_aec`.
+- Cửa sổ cài đặt của extension (GTK4/libadwaita) ba trang: Trợ lý (agent, model, effort, phiên), Từ đánh thức (cách viết, ngưỡng, nghe thử), Giao diện. Nói chuyện với daemon qua interface `io.github.hotamago.Islet1.Settings`; mở bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions.
+- Lớp 2 chọn được agent: Claude Code, omp, Antigravity (`agy`) hoặc agent ACP khai trong `[agent.acp.<id>]`; model, effort và phiên đổi lúc daemon đang chạy, không phải khởi động lại.
+- Agent ACP tự thử gọi model lại (omp gửi `_omp/retry/start`) thì hòn đảo hiện "omp thử lại 2/10: <lỗi>" thay vì đứng mãi ở "đang nghĩ".
+- Nghe thử từ đánh thức trong cửa sổ cài đặt: thấy chữ model đánh thức nghe được, bấm Thêm để ghi thành cách viết; ví dụ `wake_probe` thử trên file wav.
+- Viền sáng chạy quanh viên thuốc thay dải sáng ở mép dưới: màu trôi vòng theo đường viền bo tròn, dày và sáng lên theo mức âm, vệt chạy vòng lúc chờ, tông đỏ khi lỗi.
+- Bộ kiểm: `run-headless.sh --prefs` cho cửa sổ cài đặt, `glow_shots.py` cho viền sáng, test `islet-acp` với agent giả.
 
 ### Đổi
 
 - Từ đánh thức đổi từ "hey xbot" sang "hey neko" (cả "hi neko", "ok neko"). Model KWS tiếng Anh gần như không bắt được "hey xbot" đọc giọng Việt (0/14 đoạn giọng thật). Mặc định khai thêm các cách model nghe "nê cô" (NECK, NEGO, NICK, NECO, NAKO) ghép với HEY, HI, HIGH, OKAY, OK, ngưỡng 0,3: giọng thật bắt 14/15, không bắt nhầm trên các mẫu âm. Thư viện câu nhận "neko", "nê cô", "neco" làm lời gọi. Cấu hình cũ còn ghi `keywords` thì phải sửa tay (`data/config.example.toml`).
 - Trong lúc đọc, micro chỉ dò từ đánh thức; hòn đảo chờ đọc xong mới thu. "hey neko", huỷ, Esc hay câu gõ mới cắt lời đọc ngay.
 - `scripts/fetch-models.sh` tải cả giọng đọc trong bộ mặc định. Giọng đọc cần `libespeak-ng1` lúc chạy.
+- Cách viết từ đánh thức chỉ dùng chữ A–Z không dấu; cách viết có chữ có dấu bị từ chối vì model không nghe ra.
+- Lớp 2 không còn chỉ Claude: câu chữ người dùng thấy dùng tên agent đang dùng ("Gửi omp…", "omp xin dùng …").
+- Bảng `claude_session` chuyển thành `agent_session` (mỗi agent một phiên ghim); `islet session show|pin|new` nhận `--agent <id>`.
 
 ## [0.1.0] - 2026-12-19
 

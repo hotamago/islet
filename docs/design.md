@@ -150,6 +150,33 @@ tạo interface `…2`.
 | `ReplyDelta(s text)` | signal | Phần chữ Claude vừa trả thêm |
 | `Speaking(b speaking)` | signal | Bắt đầu (`true`) hoặc thôi (`false`) đọc thành tiếng. Giữa hai lần, `Level` là mức giọng đọc; giao diện cho quả cầu nhịp theo nó |
 
+### Daemon: cài đặt, interface `io.github.hotamago.Islet1.Settings` (cùng tên bus và object)
+
+Cửa sổ cài đặt của extension (`prefs.js`) chỉ đọc và ghi cài đặt qua interface này; daemon là nơi duy nhất giữ cài đặt
+(xem "Cài đặt và thứ tự ưu tiên"). Lỗi trả bằng lỗi D-Bus, câu báo tiếng Việt để hiện thẳng lên:
+`org.freedesktop.DBus.Error.InvalidArgs` khi giá trị sai, `io.github.hotamago.Islet.Error.Busy` khi đang có lượt
+chạy, `org.freedesktop.DBus.Error.Failed` cho lỗi khác.
+
+| Thành viên | Chữ ký | Ý nghĩa |
+|---|---|---|
+| `ListAgents() -> a(ssbs)` | method | Các agent lớp 2: (`id`, tên hiển thị, dùng được không, chi tiết). `id` là `claude`, `omp`, `agy` hoặc agent ACP khai thêm trong cấu hình. Chi tiết là đường dẫn chương trình, hoặc lý do không dùng được |
+| `GetAgent() -> a{sv}` | method | Agent đang dùng, gồm `agent` (s), `label` (s), `model` (s, trống là mặc định của CLI), `effort` (s, trống là mặc định), `session` (s, id phiên đang ghim, trống nếu chưa có), `cwd` (s), `ready` (b, đã mở được phiên), `error` (s, lỗi mở phiên gần nhất, trống nếu không lỗi) |
+| `AgentOptions() -> a{sv}` | method | Lựa chọn của agent đang dùng: `models` và `efforts` (a(ss), từng cặp giá trị và tên hiển thị), `model` và `effort` (s, giá trị hiện tại), `custom_model` (b, true thì nhận cả tên model gõ tay). Agent ACP lấy từ `configOptions` của phiên đang mở, nên chưa mở thì daemon mở trước (chờ tối đa 30 s) |
+| `ListSessions() -> a(ssss)` | method | Phiên của agent đang dùng, mới nhất trước, tối đa 50: (`id`, tiêu đề, `cwd`, thời điểm cập nhật ISO 8601). Tiêu đề có thể trống |
+| `SetAgent(a{sv} changes) -> a{sv}` | method | Mọi khoá đều tuỳ chọn: `agent` (s), `model` (s, trống là mặc định), `effort` (s), `session` (s, id có trong `ListSessions`, hoặc `new` để mở phiên mới ở `default_cwd`). Daemon kiểm, lưu, áp ngay rồi trả về như `GetAgent`. Đổi agent thì đóng tiến trình cũ và mở phiên đã ghim của agent mới. Đang có lượt lớp 2 thì báo `Busy` |
+| `AgentChanged(a{sv} agent)` | signal | Như `GetAgent`, phát sau mỗi thay đổi, kể cả khi mở phiên xong hay lỗi |
+| `GetWake() -> a{sv}` | method | `keywords` (as), `threshold` (d), `default_keywords` (as), `default_threshold` (d), `custom` (b, true khi đã chỉnh trong cửa sổ cài đặt) |
+| `CheckKeywords(as keywords) -> a(sbs)` | method | Kiểm từng cách viết: (cách viết, được không, chuỗi token như `▁HE Y ▁NE K O` hoặc câu báo lỗi) |
+| `SetWake(a{sv} changes) -> a{sv}` | method | `keywords` (as), `threshold` (d, 0,05–0,95), `reset` (b, true thì bỏ phần đã chỉnh, về `config.toml` hoặc mặc định). Kiểm hết rồi mới lưu, áp ngay không cần khởi động lại; trả về như `GetWake` |
+| `StartWakeTest(a{sv} options)` | method | Bắt đầu nghe thử. `keywords` (as) và `threshold` (d) tuỳ chọn, để thử cách viết chưa lưu; bỏ trống thì dùng cài đặt hiện tại. Trong lúc thử, bắt được từ đánh thức không mở lượt và hòn đảo không hiện. Đang có lượt thì báo `Busy`. Thử dừng khi gọi `StopWakeTest`, sau 120 s, hoặc khi tiến trình đã gọi rời bus |
+| `StopWakeTest()` | method | Dừng nghe thử, về chế độ chờ từ đánh thức với cài đặt đã lưu |
+| `WakeTestHeard(s text, s tokens, b final)` | signal | Model đánh thức giải mã như một bộ nhận dạng thường: `text` là chữ (`HEY NECK O`), `tokens` là token (`▁HE Y ▁NE CK ▁O`). Phát nhiều lần với `final = false` trong lúc nói, rồi một lần `final = true` khi VAD thấy hết câu |
+| `WakeTestHit(s keyword, s phrase)` | signal | Bắt được: nhãn KWS (`HEY_NECK`) và cách viết gốc (`HEY NECK`) |
+| `WakeTestLevel(d level)` | signal | Mức micro 0..1, khoảng 25 lần mỗi giây, chỉ trong lúc thử |
+| `WakeTestStopped(s reason)` | signal | Đã dừng thử: trống khi dừng bình thường, `timeout`, hoặc câu báo lỗi |
+
+Chữ nghe được trong lúc thử chỉ đi qua tín hiệu, không ghi log ở mức info.
+
 ### Extension: `io.github.hotamago.Islet.Shell`, object `/io/github/hotamago/Islet/Shell`, interface `io.github.hotamago.Islet.Shell1`
 
 Extension sở hữu tên này trên bus phiên. Chỉ nhận lệnh từ tiến trình đang giữ tên `io.github.hotamago.Islet`
@@ -310,6 +337,54 @@ Chi tiết giao thức đã kiểm trên CLI thật: `docs/claude.md`.
 - **Huỷ khi Claude đang chạy:** gửi `control_request` `interrupt`; CLI rút lại các lần xin quyền đang chờ và kết thúc lượt
   ngay. Không kết thúc trong `interrupt_timeout_ms` (mặc định 2 s) thì giết cả nhóm tiến trình, lần sau mở lại bằng
   `--resume`.
+
+## Lớp 2: chọn agent
+
+Lớp 2 chạy một trong các agent sau; chọn trong cửa sổ cài đặt hoặc `[agent] default` trong `config.toml`.
+
+| `id` | Chương trình | Cách nối |
+|---|---|---|
+| `claude` | Claude Code | `islet-claude` (stream-json), như mục trên. Model qua `--model`, effort qua `--effort`; đổi một trong hai thì mở lại tiến trình bằng `--resume` |
+| `omp` | `omp acp` | `islet-acp` (Agent Client Protocol qua stdio) |
+| `agy` | `agy acp` | `islet-acp` |
+| khác | `[agent.acp.<id>] command = [...]` | `islet-acp`, cho agent ACP bất kỳ |
+
+Những điều đã kiểm trên omp 19.8 và agy 1.6 (2026-12-19):
+
+- **Model và effort** nằm trong `configOptions` của phiên, tìm theo `category`: `model` và `thought_level`. `id` của lựa
+  chọn khác nhau giữa các agent (omp `thinking`, agy `thought_level`), nên không so theo `id`. Đổi bằng
+  `session/set_config_option`, có hiệu lực ngay, không phải mở lại phiên. Trường `models` riêng của agy gộp effort vào
+  tên model, không dùng.
+- **Phiên:** `session/list` trả id, cwd, thời điểm cập nhật, agy có thêm tiêu đề. `session/load` phát lại toàn bộ lịch sử
+  bằng `session/update` trước khi trả lời; client bỏ qua các tin đó. Có `session/resume` thì dùng nó, không phát lại.
+- **Lượt:** chữ về bằng `agent_message_chunk`, suy nghĩ bằng `agent_thought_chunk`, tool bằng `tool_call` và
+  `tool_call_update`. `session/cancel` kết thúc lượt với `stopReason: cancelled`.
+- **Thử lại:** model lỗi thì omp không trả lỗi mà tự thử lại, mỗi lần gửi notification mở rộng `_omp/retry/start`
+  (`sessionId`, `attempt`, `maxAttempts`, `errorMessage`). Client nhận mọi `_<agent>/retry/start` của phiên mình và hòn
+  đảo hiện "omp thử lại 2/10: <lỗi>", để người dùng thấy và huỷ thay vì chờ mãi ở "đang nghĩ".
+- **Quyền:** `session/request_permission` đưa lên hòn đảo như câu xin quyền của Claude. Đồng ý chọn lựa chọn
+  `allow_once`, từ chối chọn `reject_once`; huỷ lượt thì trả `cancelled` cho mọi câu đang chờ. Agent có tự xin quyền hay
+  không là do cài đặt của chính nó: omp để `tools.approvalMode = yolo` và agy mặc định đều ghi file không hỏi.
+- **Lời dặn giọng nói:** `omp acp` không nhận cờ thêm system prompt, nên lần gửi đầu tiên sau mỗi lần mở tiến trình có
+  thêm một khối chữ chứa `voice_prompt` trước câu hỏi.
+- **Client không khai** `fs` hay `terminal`: agent tự đọc ghi file và chạy lệnh.
+
+**Ghim phiên theo agent:** bảng `agent_session` (`agent`, `id`, `cwd`, `pinned_at`) thay bảng `claude_session`; dòng cũ
+chuyển thành dòng của `claude`. Agent chưa có phiên ghim thì mở phiên mới ở `default_cwd` và ghim nó.
+
+## Cài đặt và thứ tự ưu tiên
+
+Cài đặt chỉnh trong cửa sổ cài đặt nằm trong bảng `setting` (khoá, giá trị JSON) của SQLite và đè lên `config.toml`.
+Daemon không viết vào `config.toml`.
+
+| Khoá | Đè lên |
+|---|---|
+| `agent` | `[agent] default` |
+| `agent.<id>.model`, `agent.<id>.effort` | `[claude.process] model` với Claude; mặc định của CLI với agent khác |
+| `wake.keywords`, `wake.threshold` | `[audio.wake] keywords`, `threshold` |
+
+Giá trị đã lưu mà không dùng được nữa (agent bị gỡ, cách viết có token lạ sau khi đổi model) thì daemon ghi cảnh báo và
+dùng giá trị từ `config.toml`, không dừng.
 
 ## Lưu trữ và cấu hình
 

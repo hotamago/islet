@@ -1,0 +1,299 @@
+"""Daemon Islet giả cho bộ kiểm cửa sổ cài đặt (tests/extension/prefs_test.js).
+
+Giữ tên io.github.hotamago.Islet và phục vụ interface io.github.hotamago.Islet1.Settings với dữ liệu giả.
+Ghi mọi lời gọi vào OUT/settings-calls.jsonl để test đọc. Chạy bởi prefs_test.js, không chạy tay.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from datetime import datetime, timedelta, timezone
+
+import gi
+
+gi.require_version("Gio", "2.0")
+from gi.repository import Gio, GLib  # noqa: E402
+
+OUT = sys.argv[1]
+NAME = "io.github.hotamago.Islet"
+PATH = "/io/github/hotamago/Islet"
+IFACE = "io.github.hotamago.Islet1.Settings"
+CALLS = os.path.join(OUT, "settings-calls.jsonl")
+
+XML = """
+<node>
+  <interface name="io.github.hotamago.Islet1.Settings">
+    <method name="ListAgents"><arg type="a(ssbs)" name="agents" direction="out"/></method>
+    <method name="GetAgent"><arg type="a{sv}" name="agent" direction="out"/></method>
+    <method name="AgentOptions"><arg type="a{sv}" name="options" direction="out"/></method>
+    <method name="ListSessions"><arg type="a(ssss)" name="sessions" direction="out"/></method>
+    <method name="SetAgent">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="agent" direction="out"/>
+    </method>
+    <signal name="AgentChanged"><arg type="a{sv}" name="agent"/></signal>
+    <method name="GetWake"><arg type="a{sv}" name="wake" direction="out"/></method>
+    <method name="CheckKeywords">
+      <arg type="as" name="keywords" direction="in"/>
+      <arg type="a(sbs)" name="results" direction="out"/>
+    </method>
+    <method name="SetWake">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="wake" direction="out"/>
+    </method>
+    <method name="StartWakeTest"><arg type="a{sv}" name="options" direction="in"/></method>
+    <method name="StopWakeTest"/>
+    <signal name="WakeTestHeard">
+      <arg type="s" name="text"/>
+      <arg type="s" name="tokens"/>
+      <arg type="b" name="final"/>
+    </signal>
+    <signal name="WakeTestHit">
+      <arg type="s" name="keyword"/>
+      <arg type="s" name="phrase"/>
+    </signal>
+    <signal name="WakeTestLevel"><arg type="d" name="level"/></signal>
+    <signal name="WakeTestStopped"><arg type="s" name="reason"/></signal>
+  </interface>
+</node>
+"""
+
+AGENTS = [
+    ("claude", "Claude Code", True, "/usr/bin/claude"),
+    ("omp", "omp", True, "/usr/bin/omp"),
+    ("agy", "agy", False, "Không tìm thấy agy trong PATH"),
+]
+
+MODELS = [("sonnet", "Sonnet 4.5"), ("opus", "Opus 4.5"), ("haiku", "Haiku 4.5")]
+EFFORTS = [("low", "Thấp"), ("medium", "Trung bình"), ("high", "Cao")]
+
+CALL_WORDS = ["HEY", "HI", "HIGH", "OKAY", "OK"]
+NEKO_WORDS = ["NEKO", "NECK", "NEGO", "NECO", "NICK", "NICKO", "NAKO"]
+DEFAULT_KEYWORDS = [f"{call} {neko}" for call in CALL_WORDS for neko in NEKO_WORDS]
+DEFAULT_THRESHOLD = 0.3
+
+VALID_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ "
+
+
+def iso_minutes_ago(minutes: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(minutes=minutes)).isoformat()
+
+
+SESSIONS = []
+for i in range(18):
+    title = "" if i % 3 == 1 else f"Phiên thử {i + 1}"
+    cwd = "/home/user/notes" if i % 2 == 0 else "/home/user/code/islet"
+    SESSIONS.append((f"a1b2c3d4-{i + 1:04d}", title, cwd, iso_minutes_ago(5 + i * 37)))
+
+
+def fake_tokens(keyword: str) -> str:
+    """Chuỗi token giả kiểu SentencePiece: ▁HE Y ▁NE K O."""
+    parts = []
+    for word in keyword.split():
+        if len(word) <= 2:
+            parts.append("▁" + word)
+        else:
+            parts.append("▁" + word[:2] + " " + " ".join(word[2:]))
+    return " ".join(parts)
+
+
+def keyword_ok(keyword: str) -> bool:
+    return bool(keyword) and all(char in VALID_CHARS for char in keyword)
+
+
+class Daemon:
+    def __init__(self) -> None:
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        self.agent = "claude"
+        self.model = ""
+        self.effort = ""
+        self.session = SESSIONS[0][0]
+        self.keywords = list(DEFAULT_KEYWORDS)
+        self.threshold = DEFAULT_THRESHOLD
+        self.custom = False
+        self.test_sources: list[int] = []
+        node = Gio.DBusNodeInfo.new_for_xml(XML)
+        self.bus.register_object(PATH, node.interfaces[0], self._on_call, None, None)
+        self.name_id = Gio.bus_own_name_on_connection(self.bus, NAME, Gio.BusNameOwnerFlags.NONE, None, None)
+
+    # --- D-Bus ---
+    def _on_call(self, _conn, _sender, _path, _iface, method, params, invocation) -> None:
+        args = params.unpack()
+        self._log(method, args)
+        try:
+            result = self._dispatch(method, args)
+        except ValueError as e:
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.InvalidArgs", str(e))
+            return
+        except Exception as e:  # noqa: BLE001 - daemon giả, báo mọi lỗi còn lại
+            invocation.return_dbus_error("org.freedesktop.DBus.Error.Failed", str(e))
+            return
+        if result is None:
+            invocation.return_value(None)
+        else:
+            signature, value = result
+            invocation.return_value(GLib.Variant(signature, value))
+
+    def _log(self, method: str, args: object) -> None:
+        with open(CALLS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"method": method, "args": args}, ensure_ascii=False) + "\n")
+
+    def _emit(self, signal: str, signature: str, *args) -> None:
+        self.bus.emit_signal(None, PATH, IFACE, signal, GLib.Variant(signature, args))
+
+    def _dispatch(self, method: str, args: list):
+        if method == "ListAgents":
+            return "(a(ssbs))", [[list(agent) for agent in AGENTS]]
+        if method == "GetAgent":
+            return "(a{sv})", [self._agent_dict()]
+        if method == "AgentOptions":
+            return "(a{sv})", [self._options_dict()]
+        if method == "ListSessions":
+            return "(a(ssss))", [[list(session) for session in SESSIONS]]
+        if method == "SetAgent":
+            return "(a{sv})", [self._set_agent(args[0])]
+        if method == "GetWake":
+            return "(a{sv})", [self._wake_dict()]
+        if method == "CheckKeywords":
+            return "(a(sbs))", [self._check_keywords(args[0])]
+        if method == "SetWake":
+            return "(a{sv})", [self._set_wake(args[0])]
+        if method == "StartWakeTest":
+            self._start_wake_test(args[0])
+            return None
+        if method == "StopWakeTest":
+            self._stop_wake_test()
+            return None
+        raise ValueError(f"method lạ: {method}")
+
+    # --- dữ liệu ---
+    def _agent_dict(self) -> dict:
+        label = next((agent[1] for agent in AGENTS if agent[0] == self.agent), self.agent)
+        return {
+            "agent": GLib.Variant("s", self.agent),
+            "label": GLib.Variant("s", label),
+            "model": GLib.Variant("s", self.model),
+            "effort": GLib.Variant("s", self.effort),
+            "session": GLib.Variant("s", self.session),
+            "cwd": GLib.Variant("s", SESSIONS[0][2]),
+            "ready": GLib.Variant("b", True),
+            "error": GLib.Variant("s", ""),
+        }
+
+    def _options_dict(self) -> dict:
+        return {
+            "models": GLib.Variant("a(ss)", [list(model) for model in MODELS]),
+            "efforts": GLib.Variant("a(ss)", [list(effort) for effort in EFFORTS]),
+            "model": GLib.Variant("s", self.model),
+            "effort": GLib.Variant("s", self.effort),
+            "custom_model": GLib.Variant("b", self.agent == "claude"),
+        }
+
+    def _wake_dict(self) -> dict:
+        return {
+            "keywords": GLib.Variant("as", self.keywords),
+            "threshold": GLib.Variant("d", self.threshold),
+            "default_keywords": GLib.Variant("as", DEFAULT_KEYWORDS),
+            "default_threshold": GLib.Variant("d", DEFAULT_THRESHOLD),
+            "custom": GLib.Variant("b", self.custom),
+        }
+
+    def _set_agent(self, changes: dict) -> dict:
+        if "agent" in changes:
+            agent = changes["agent"]
+            found = next((item for item in AGENTS if item[0] == agent), None)
+            if found is None:
+                raise ValueError(f"Agent không có: {agent}")
+            if not found[2]:
+                raise ValueError(f"Agent không dùng được: {found[3]}")
+            self.agent = agent
+        if "model" in changes:
+            model = changes["model"]
+            if model and model not in [item[0] for item in MODELS]:
+                raise ValueError(f"Model không có: {model}")
+            self.model = model
+        if "effort" in changes:
+            effort = changes["effort"]
+            if effort and effort not in [item[0] for item in EFFORTS]:
+                raise ValueError(f"Effort không có: {effort}")
+            self.effort = effort
+        if "session" in changes:
+            session = changes["session"]
+            if session != "new" and session not in [item[0] for item in SESSIONS]:
+                raise ValueError(f"Phiên không có: {session}")
+            self.session = session
+        self._emit("AgentChanged", "(a{sv})", self._agent_dict())
+        return self._agent_dict()
+
+    def _check_keywords(self, keywords: list[str]) -> list[list]:
+        results = []
+        for keyword in keywords:
+            if keyword_ok(keyword):
+                results.append([keyword, True, fake_tokens(keyword)])
+            else:
+                results.append([keyword, False, "Chỉ dùng chữ A–Z và dấu cách"])
+        return results
+
+    def _set_wake(self, changes: dict) -> dict:
+        if changes.get("reset"):
+            self.keywords = list(DEFAULT_KEYWORDS)
+            self.threshold = DEFAULT_THRESHOLD
+            self.custom = False
+            return self._wake_dict()
+        if "keywords" in changes:
+            keywords = changes["keywords"]
+            for keyword in keywords:
+                if not keyword_ok(keyword):
+                    raise ValueError(f"Cách viết không hợp lệ: {keyword}")
+            self.keywords = list(keywords)
+        if "threshold" in changes:
+            threshold = changes["threshold"]
+            if not 0.05 <= threshold <= 0.95:
+                raise ValueError("Ngưỡng phải trong khoảng 0,05–0,95")
+            self.threshold = threshold
+        self.custom = True
+        return self._wake_dict()
+
+    # --- nghe thử ---
+    def _start_wake_test(self, options: dict) -> None:
+        self._stop_wake_test(emit=False)
+        steps = [
+            (0, lambda: self._emit("WakeTestLevel", "(d)", 0.2)),
+            (100, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NE", "▁HE Y ▁NE", False)),
+            (200, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NECK", "▁HE Y ▁NE CK", False)),
+            (300, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NECK O", "▁HE Y ▁NE CK ▁O", True)),
+            (400, lambda: self._emit("WakeTestHit", "(ss)", "HEY_NECK", "HEY NECK")),
+            (500, lambda: self._emit("WakeTestLevel", "(d)", 0.1)),
+        ]
+        for delay, fn in steps:
+            self._schedule(delay, fn)
+
+    def _schedule(self, delay: int, fn) -> None:
+        holder: dict = {}
+
+        def run() -> bool:
+            holder["done"] = True
+            fn()
+            return GLib.SOURCE_REMOVE
+
+        holder["id"] = GLib.timeout_add(delay, run)
+        self.test_sources.append(holder)
+
+    def _stop_wake_test(self, emit: bool = True) -> None:
+        for holder in self.test_sources:
+            if not holder.get("done"):
+                GLib.source_remove(holder["id"])
+        self.test_sources = []
+        if emit:
+            self._emit("WakeTestStopped", "(s)", "")
+
+
+def main() -> None:
+    daemon = Daemon()  # noqa: F841 - giữ tham chiếu trong lúc chạy
+    GLib.MainLoop().run()
+
+
+if __name__ == "__main__":
+    main()

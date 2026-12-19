@@ -4,16 +4,18 @@
 sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được. Mọi quyết định nằm ở daemon. Hợp đồng D-Bus:
 `docs/design.md`.
 
-![Thẻ trả lời của Claude](images/extension-answer.png)
+![Thẻ trả lời của agent lớp 2](images/extension-answer.png)
 
 ## Bố cục mã
 
 | File | Việc |
 |---|---|
 | `extension.js` | Nối các phần: phím tắt, Esc, chủ đề sáng/tối, chặn thông báo khi hòn đảo hiện |
+| `prefs.js` | Cửa sổ cài đặt: lớp `ExtensionPreferences` mỏng, dựng ba trang trong `prefs/` |
+| `prefs/` | Các trang của cửa sổ cài đặt: `client.js` (D-Bus Settings), `agentPage.js`, `wakePage.js`, `appearancePage.js` |
 | `lib/overlay.js` | Viên thuốc và thẻ trả lời: dựng widget, hiện theo trạng thái, hiệu ứng, tự thu |
-| `lib/effects.js` | Quả cầu kiểu Siri và dải cực quang, vẽ bằng Cairo theo mức âm |
-| `lib/markdown.js` | Đổi Markdown của Claude (đậm, nghiêng, mã, gạch đầu dòng) sang Pango markup |
+| `lib/effects.js` | Quả cầu kiểu Siri và viền sáng chạy quanh viên thuốc, vẽ bằng Cairo theo mức âm |
+| `lib/markdown.js` | Đổi Markdown của agent lớp 2 (đậm, nghiêng, mã, gạch đầu dòng) sang Pango markup |
 | `lib/daemon.js` | Theo dõi daemon trên bus, proxy tới `io.github.hotamago.Islet1` |
 | `lib/shellService.js` | Dịch vụ `io.github.hotamago.Islet.Shell1`, chặn mọi người gọi trừ daemon |
 | `lib/actions.js` | Các hành động: chụp màn hình, chuyển cửa sổ, thao tác cửa sổ, workspace, Overview, mở app |
@@ -24,11 +26,13 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
 ## Giao diện
 
 - **Viên thuốc** ở giữa, ngay dưới thanh trên cùng (khi thanh ẩn vì cửa sổ toàn màn hình thì tính từ mép màn hình).
-  Bên trái là quả cầu, giữa là chữ trạng thái hoặc câu đang nghe, phải là icon kết quả và nút đóng. Dải cực quang dọc
-  mép dưới sáng và rộng ra theo mức âm khi đang nghe.
-- **Thẻ trả lời** nằm riêng bên dưới, hiện khi có chữ của Claude, khi chờ Claude (câu hỏi kèm ba chấm), khi hỏi xác nhận
-  (tiêu đề, chi tiết, lời nhắc, nút Huỷ/Đồng ý) và khi lỗi có chi tiết. Cao quá giới hạn thì cuộn, tự bám đáy khi chữ
-  đang chảy trừ lúc người dùng đã cuộn lên.
+  Bên trái là quả cầu, giữa là chữ trạng thái hoặc câu đang nghe, phải là icon kết quả và nút đóng.
+- **Viền sáng** chạy theo đúng đường viền bo tròn của viên thuốc: màu trôi vòng quanh viền, dày và sáng lên theo mức
+  âm khi đang nghe. Lúc chờ (nhận dạng, chạy lệnh, chờ agent) một vệt sáng chạy vòng; lúc xác nhận, xong hay lỗi thì
+  mỏng, mờ, trôi chậm, và lỗi chuyển sang tông đỏ. Vẽ 30 khung mỗi giây.
+- **Thẻ trả lời** nằm riêng bên dưới, hiện khi có chữ của agent lớp 2, khi chờ agent (câu hỏi kèm ba chấm), khi hỏi
+  xác nhận (tiêu đề, chi tiết, lời nhắc, nút Huỷ/Đồng ý) và khi lỗi có chi tiết. Cao quá giới hạn thì cuộn, tự bám
+  đáy khi chữ đang chảy trừ lúc người dùng đã cuộn lên.
 - **Hiệu ứng:** hiện lên là một chấm tròn rơi xuống có nảy nhẹ rồi nở thành viên thuốc; thu lại thì co về chấm và bay lên.
   Chiều cao thẻ đổi mượt khi chữ chảy thêm.
 - **Lớp 1** chỉ dùng viên thuốc: icon và câu kết quả. Lệnh cần hỏi lại (tắt máy…) mở thẻ với câu đã nói, câu hỏi và
@@ -38,7 +42,7 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
   viên thuốc hoặc thẻ thì giữ tới khi rời chuột. Daemon kẹt không gửi `idle` thì 2 phút sau tự thu.
 - **Lượt mới** (bắt đầu nghe, hoặc đang hiện kết quả mà daemon chuyển sang việc khác) xoá chữ của lượt trước. `done`
   không kèm `icon` thì dùng icon daemon gửi lúc `executing`.
-- **Cập nhật cùng trạng thái** (ví dụ `message` khi Claude đang chạy tool, lời nhắc trong `confirm`) chỉ đổi nội dung,
+- **Cập nhật cùng trạng thái** (ví dụ `message` khi agent đang chạy tool, lời nhắc trong `confirm`) chỉ đổi nội dung,
   không xoá chữ trả lời, không chạy lại hiệu ứng.
 - Viên thuốc luôn tối như một "hòn đảo". Thẻ theo chủ đề: `theme` = `auto` (theo `color-scheme` của hệ thống),
   `dark` hoặc `light`.
@@ -53,7 +57,7 @@ Màu, cỡ chữ, kích thước, khoảng cách chỉnh trong `stylesheet.css`.
 | `-islet-card-gap` | 115px | Khoảng cách từ đáy viên thuốc tới thẻ |
 | `-islet-card-max-height`, `-islet-card-max-fraction-height` | 640px, 0.8 | Giới hạn cao của thẻ |
 | `-islet-orb-color-1..6` | | Màu quả cầu |
-| `-islet-aurora-color-1..4` | | Màu dải cực quang |
+| `-islet-glow-color-1..5` | | Màu viền sáng; `.islet-glow.islet-error` đổi sang tông đỏ |
 
 ## Hành vi với phần còn lại của shell
 
@@ -86,11 +90,30 @@ gsettings --schemadir $S set org.gnome.shell.extensions.islet theme dark      # 
 gsettings --schemadir $S set org.gnome.shell.extensions.islet top-offset 12
 ```
 
+## Cửa sổ cài đặt
+
+`prefs.js` là lớp `ExtensionPreferences` mỏng; ba trang nằm trong `prefs/`:
+
+| File | Trang |
+|---|---|
+| `prefs/client.js` | `SettingsClient`: bọc interface `io.github.hotamago.Islet1.Settings` bằng `Gio.DBusProxy`, chỉ gọi async, theo dõi daemon có chạy không |
+| `prefs/agentPage.js` | Trợ lý: agent lớp 2, model, effort, phiên |
+| `prefs/wakePage.js` | Từ đánh thức: cách viết, ngưỡng, nghe thử |
+| `prefs/appearancePage.js` | Giao diện: màu, vị trí, phím tắt (GSettings) |
+
+Cửa sổ chỉ đọc và ghi cài đặt qua daemon (interface Settings); daemon là nơi duy nhất giữ cài đặt và áp ngay, không
+phải khởi động lại. Riêng trang Giao diện ghi thẳng GSettings của extension. Cửa sổ chạy trong tiến trình riêng của
+`gnome-extensions prefs`, nên không dùng `St`, `Clutter`, `Shell` hay file trong `lib/` có dùng chúng.
+
+Mở bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions. Daemon không chạy thì banner báo và
+các nhóm bị khoá; daemon lên lại thì tự tải.
+
 ## Kiểm thử
 
 ```sh
 tests/extension/run-headless.sh                               # daemon giả, shell ẩn, chỉ Islet
 tests/extension/run-headless.sh --real                        # daemon thật (tự build), không daemon giả
+tests/extension/run-headless.sh --prefs                       # cửa sổ cài đặt, daemon giả Settings
 ISLET_TEST_WITH_USER_EXTS=1 tests/extension/run-headless.sh   # kèm các extension đang bật ở phiên thật
 ```
 

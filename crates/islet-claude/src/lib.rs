@@ -20,5 +20,5 @@ mod summary;
 pub use client::{Client, Decision, Event, SessionInfo, TurnOutcome, TurnSummary};
 pub use config::{ClaudeConfig, expand_tilde};
 pub use error::Error;
-pub use session::{OpenMode, SessionRef};
+pub use session::{OpenMode, SessionRef, SessionSummary, list_sessions};
 pub use summary::summarize_tool;

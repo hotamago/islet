@@ -49,8 +49,8 @@ pub async fn run(cfg: &Config, config_path: Option<&Path>) -> Result<()> {
     println!("Âm thanh");
     check_audio(cfg, &mut r);
 
-    println!("Lớp 2 (Claude)");
-    check_claude(cfg, &mut r);
+    println!("Lớp 2 (agent)");
+    check_agent(cfg, &mut r);
 
     println!("GNOME Shell");
     check_shell(&mut r).await;
@@ -115,10 +115,17 @@ fn check_layer1(cfg: &Config, r: &mut Report) -> Option<crate::actions::Actions>
 }
 
 fn check_audio(cfg: &Config, r: &mut Report) {
-    let acfg = match crate::glue::audio::audio_config(cfg) {
+    let mut acfg = match crate::glue::audio::audio_config(cfg) {
         Ok(a) => a,
         Err(e) => return r.err("[audio]", format!("{e:#}")),
     };
+    // Cài đặt trong cửa sổ cài đặt đè `[audio.wake]`; giá trị đã lưu bị bỏ vì lỗi thì báo ở đây.
+    let store = Store::open(&default_db_path()).ok();
+    let ws = crate::settings::wake_settings(cfg, store.as_ref());
+    for warning in &ws.warnings {
+        r.warn("từ đánh thức", warning);
+    }
+    acfg.wake = ws.effective.clone();
     let dir = crate::config::expand_tilde(&acfg.models_dir);
     if !dir.is_dir() {
         return r.err("model", format!("không có {}; chạy scripts/fetch-models.sh", dir.display()));
@@ -126,7 +133,8 @@ fn check_audio(cfg: &Config, r: &mut Report) {
     match islet_audio::WakeDetector::new(&acfg.wake, &dir) {
         Ok(_) => {
             let words: Vec<&str> = acfg.wake.keywords.iter().map(|k| k.phrase()).collect();
-            r.ok("từ đánh thức", format!("{} ({})", acfg.wake.model, words.join(", ")));
+            let source = if ws.custom { "cửa sổ cài đặt" } else { "config.toml" };
+            r.ok("từ đánh thức", format!("{} ({}) — cách viết của {source}", acfg.wake.model, words.join(", ")));
         }
         Err(e) => r.err("từ đánh thức", e.to_string()),
     }
@@ -191,17 +199,23 @@ fn check_speech(cfg: &Config, acfg: &islet_audio::AudioConfig, dir: &std::path::
     }
 }
 
-fn check_claude(cfg: &Config, r: &mut Report) {
-    if !cfg.claude.enabled {
-        r.warn("Claude", "đã tắt trong cấu hình ([claude] enabled = false)");
-        return;
+fn check_agent(cfg: &Config, r: &mut Report) {
+    let store = Store::open(&default_db_path()).ok();
+    let current = store
+        .as_ref()
+        .and_then(|s| s.setting(crate::settings::AGENT).ok().flatten())
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(|| cfg.agent.default.clone());
+    let catalog = crate::glue::agent::catalog(cfg, cfg.claude.enabled);
+    match catalog.iter().find(|e| e.id == current) {
+        Some(e) if e.usable => r.ok("agent", format!("{} ({}) — {}", e.label, e.id, e.detail)),
+        Some(e) => r.warn("agent", format!("{} ({}) không dùng được: {}", e.label, e.id, e.detail)),
+        None => r.err("agent", format!("{current} không có trong cấu hình")),
     }
-    let pc = match crate::glue::claude::proc_config(cfg) {
-        Ok(pc) => pc,
-        Err(e) => return r.err("[claude.process]", format!("{e:#}")),
-    };
-    match pc.resolve_program() {
-        Some(p) => {
+    if current == crate::settings::AGENT_CLAUDE
+        && let Ok(pc) = crate::glue::claude::proc_config(cfg)
+    {
+        if let Some(p) = pc.resolve_program() {
             let version = std::process::Command::new(&p)
                 .arg("--version")
                 .stdin(std::process::Stdio::null())
@@ -214,27 +228,29 @@ fn check_claude(cfg: &Config, r: &mut Report) {
                 None => r.err("chương trình claude", format!("{} không chạy được --version", p.display())),
             }
         }
-        None => r.err("chương trình claude", "không thấy; đặt [claude.process] bin = \"~/.local/bin/claude\""),
-    }
-    for arg in pc.expanded_extra_args() {
-        let p = PathBuf::from(&arg);
-        if p.is_absolute() && !p.exists() {
-            r.warn("extra_args", format!("không thấy file {}", p.display()));
-        }
-    }
-    match Store::open(&default_db_path()).and_then(|s| s.pinned_session()) {
-        Ok(Some(p)) => {
-            if crate::glue::claude::exists(cfg, &p.id, &p.cwd) {
-                r.ok("phiên ghim", format!("{} ({})", p.id, p.cwd.display()));
-            } else {
-                r.warn("phiên ghim", format!("{} không còn; lần gọi lớp 2 tới sẽ tạo phiên mới và ghim", p.id));
+        for arg in pc.expanded_extra_args() {
+            let p = PathBuf::from(&arg);
+            if p.is_absolute() && !p.exists() {
+                r.warn("extra_args", format!("không thấy file {}", p.display()));
             }
         }
-        Ok(None) => match &cfg.claude.initial_session {
-            Some(s) => r.ok("phiên ghim", format!("chưa ghim; lần đầu sẽ ghim {} từ cấu hình", s.id)),
-            None => r.ok("phiên ghim", "chưa ghim; lần đầu sẽ tạo phiên mới"),
+    }
+    match store.as_ref().map(|s| s.pinned_session(&current)) {
+        Some(Ok(Some(p))) => {
+            if current == crate::settings::AGENT_CLAUDE && !crate::glue::claude::exists(cfg, &p.id, &p.cwd) {
+                r.warn("phiên ghim", format!("{} không còn; lần gọi lớp 2 tới sẽ tạo phiên mới và ghim", p.id));
+            } else {
+                r.ok("phiên ghim", format!("{} ({})", p.id, p.cwd.display()));
+            }
+        }
+        Some(Ok(None)) => match &cfg.claude.initial_session {
+            Some(s) if current == crate::settings::AGENT_CLAUDE => {
+                r.ok("phiên ghim", format!("chưa ghim; lần đầu sẽ ghim {} từ cấu hình", s.id))
+            }
+            _ => r.ok("phiên ghim", "chưa ghim; lần đầu sẽ tạo phiên mới"),
         },
-        Err(e) => r.err("cơ sở dữ liệu", format!("{}: {e:#}", default_db_path().display())),
+        Some(Err(e)) => r.err("cơ sở dữ liệu", format!("{}: {e:#}", default_db_path().display())),
+        None => r.err("cơ sở dữ liệu", format!("{}: không mở được", default_db_path().display())),
     }
 }
 

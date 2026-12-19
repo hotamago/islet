@@ -1,4 +1,4 @@
-//! SQLite: phiên Claude đang ghim và nhật ký các lần gọi.
+//! SQLite: phiên ghim theo agent, cài đặt chỉnh trong cửa sổ cài đặt, và nhật ký các lần gọi.
 //!
 //! Nhật ký là nguồn để bổ sung câu mẫu: câu nào rơi xuống lớp 2 nhiều thì nên thành lệnh lớp 1.
 
@@ -28,6 +28,20 @@ const MIGRATIONS: &[&str] = &[
          latency_ms INTEGER
      );
      CREATE INDEX interaction_ts ON interaction (ts);",
+    // 2: phiên ghim theo từng agent, cài đặt (giá trị JSON) đè lên config.toml
+    "CREATE TABLE agent_session (
+         agent     TEXT PRIMARY KEY,
+         id        TEXT NOT NULL,
+         cwd       TEXT NOT NULL,
+         pinned_at TEXT NOT NULL
+     );
+     INSERT INTO agent_session (agent, id, cwd, pinned_at)
+         SELECT 'claude', id, cwd, pinned_at FROM claude_session;
+     DROP TABLE claude_session;
+     CREATE TABLE setting (
+         key   TEXT PRIMARY KEY,
+         value TEXT NOT NULL
+     );",
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -94,26 +108,50 @@ impl Store {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn pinned_session(&self) -> Result<Option<PinnedSession>> {
+    pub fn pinned_session(&self, agent: &str) -> Result<Option<PinnedSession>> {
         Ok(self
             .conn()
-            .query_row("SELECT id, cwd, pinned_at FROM claude_session WHERE slot = 1", [], |r| {
+            .query_row("SELECT id, cwd, pinned_at FROM agent_session WHERE agent = ?1", [agent], |r| {
                 Ok(PinnedSession { id: r.get(0)?, cwd: PathBuf::from(r.get::<_, String>(1)?), pinned_at: r.get(2)? })
             })
             .optional()?)
     }
 
-    pub fn pin_session(&self, id: &str, cwd: &Path) -> Result<()> {
+    pub fn pin_session(&self, agent: &str, id: &str, cwd: &Path) -> Result<()> {
         self.conn().execute(
-            "INSERT INTO claude_session (slot, id, cwd, pinned_at) VALUES (1, ?1, ?2, ?3)
-             ON CONFLICT (slot) DO UPDATE SET id = ?1, cwd = ?2, pinned_at = ?3",
-            params![id, cwd.to_string_lossy(), now()],
+            "INSERT INTO agent_session (agent, id, cwd, pinned_at) VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT (agent) DO UPDATE SET id = ?2, cwd = ?3, pinned_at = ?4",
+            params![agent, id, cwd.to_string_lossy(), now()],
         )?;
         Ok(())
     }
 
-    pub fn unpin_session(&self) -> Result<()> {
-        self.conn().execute("DELETE FROM claude_session", [])?;
+    pub fn unpin_session(&self, agent: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM agent_session WHERE agent = ?1", [agent])?;
+        Ok(())
+    }
+
+    /// Một giá trị cài đặt đã lưu (JSON), `None` nếu chưa có.
+    pub fn setting(&self, key: &str) -> Result<Option<serde_json::Value>> {
+        let text: Option<String> =
+            self.conn().query_row("SELECT value FROM setting WHERE key = ?1", [key], |r| r.get(0)).optional()?;
+        match text {
+            Some(t) => Ok(Some(serde_json::from_str(&t).with_context(|| format!("cài đặt {key} không phải JSON"))?)),
+            None => Ok(None),
+        }
+    }
+
+    pub fn set_setting(&self, key: &str, value: &serde_json::Value) -> Result<()> {
+        let text = serde_json::to_string(value)?;
+        self.conn().execute(
+            "INSERT INTO setting (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+            params![key, text],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        self.conn().execute("DELETE FROM setting WHERE key = ?1", [key])?;
         Ok(())
     }
 
@@ -167,13 +205,67 @@ mod tests {
     #[test]
     fn pin_replace_unpin() {
         let s = Store::open_in_memory().unwrap();
-        assert!(s.pinned_session().unwrap().is_none());
-        s.pin_session("a", Path::new("/x")).unwrap();
-        s.pin_session("b", Path::new("/y")).unwrap();
-        let p = s.pinned_session().unwrap().unwrap();
+        assert!(s.pinned_session("claude").unwrap().is_none());
+        s.pin_session("claude", "a", Path::new("/x")).unwrap();
+        s.pin_session("claude", "b", Path::new("/y")).unwrap();
+        let p = s.pinned_session("claude").unwrap().unwrap();
         assert_eq!((p.id.as_str(), p.cwd.as_path()), ("b", Path::new("/y")));
-        s.unpin_session().unwrap();
-        assert!(s.pinned_session().unwrap().is_none());
+        s.unpin_session("claude").unwrap();
+        assert!(s.pinned_session("claude").unwrap().is_none());
+    }
+
+    #[test]
+    fn agents_pin_separately() {
+        let s = Store::open_in_memory().unwrap();
+        s.pin_session("claude", "a", Path::new("/x")).unwrap();
+        s.pin_session("omp", "b", Path::new("/y")).unwrap();
+        assert_eq!(s.pinned_session("claude").unwrap().unwrap().id, "a");
+        assert_eq!(s.pinned_session("omp").unwrap().unwrap().id, "b");
+        s.unpin_session("omp").unwrap();
+        assert!(s.pinned_session("omp").unwrap().is_none());
+        assert_eq!(s.pinned_session("claude").unwrap().unwrap().id, "a");
+    }
+
+    #[test]
+    fn migration_moves_claude_session_to_agent_session() {
+        let dir = std::env::temp_dir().join(format!("islet-store-migrate-{}", std::process::id()));
+        let path = dir.join("t.db");
+        std::fs::create_dir_all(&dir).unwrap();
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(MIGRATIONS[0]).unwrap();
+            conn.pragma_update(None, "user_version", 1).unwrap();
+            conn.execute(
+                "INSERT INTO claude_session (slot, id, cwd, pinned_at) VALUES (1, 'abc', '/x', '2026-01-01')",
+                [],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let p = s.pinned_session("claude").unwrap().unwrap();
+        assert_eq!((p.id.as_str(), p.cwd.as_path(), p.pinned_at.as_str()), ("abc", Path::new("/x"), "2026-01-01"));
+        assert!(s.pinned_session("omp").unwrap().is_none());
+        let has_old: bool = s
+            .conn()
+            .query_row("SELECT count(*) FROM sqlite_master WHERE name = 'claude_session'", [], |r| r.get::<_, i64>(0))
+            .unwrap()
+            > 0;
+        assert!(!has_old);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn setting_roundtrip() {
+        let s = Store::open_in_memory().unwrap();
+        assert!(s.setting("wake.threshold").unwrap().is_none());
+        s.set_setting("wake.threshold", &serde_json::json!(0.4)).unwrap();
+        assert_eq!(s.setting("wake.threshold").unwrap().unwrap(), serde_json::json!(0.4));
+        s.set_setting("wake.threshold", &serde_json::json!(0.5)).unwrap();
+        assert_eq!(s.setting("wake.threshold").unwrap().unwrap(), serde_json::json!(0.5));
+        s.set_setting("wake.keywords", &serde_json::json!(["HEY NEKO"])).unwrap();
+        assert_eq!(s.setting("wake.keywords").unwrap().unwrap(), serde_json::json!(["HEY NEKO"]));
+        s.delete_setting("wake.threshold").unwrap();
+        assert!(s.setting("wake.threshold").unwrap().is_none());
     }
 
     #[test]
@@ -198,8 +290,8 @@ mod tests {
     fn reopen_keeps_schema() {
         let dir = std::env::temp_dir().join(format!("islet-store-{}", std::process::id()));
         let path = dir.join("t.db");
-        Store::open(&path).unwrap().pin_session("a", Path::new("/x")).unwrap();
-        assert_eq!(Store::open(&path).unwrap().pinned_session().unwrap().unwrap().id, "a");
+        Store::open(&path).unwrap().pin_session("claude", "a", Path::new("/x")).unwrap();
+        assert_eq!(Store::open(&path).unwrap().pinned_session("claude").unwrap().unwrap().id, "a");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

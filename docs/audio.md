@@ -62,8 +62,9 @@ unload_after_s = 300        # bỏ giọng khỏi RAM sau 5 phút không đọc;
 ```
 
 **Từ đánh thức** ghi bằng chữ; Islet tự tách thành token của model KWS (SentencePiece cho model BPE, từ điển phát âm cho
-model âm vị). Mỗi cách viết cho ra một chuỗi token khác nhau ("HEY NEKO" là `▁HE Y ▁NE K O`, "HEY NECK" là
-`▁HE Y ▁NE CK`), nên ghi vài cách viết thì bắt được nhiều cách đọc hơn. Muốn thử cách đọc lạ thì ghi thẳng token:
+model âm vị). Cách viết chỉ dùng chữ A–Z không dấu; chữ có dấu bị từ chối vì model không nghe ra. Mỗi cách viết cho ra
+một chuỗi token khác nhau ("HEY NEKO" là `▁HE Y ▁NE K O`, "HEY NECK" là `▁HE Y ▁NE CK`), nên ghi vài cách viết thì bắt
+được nhiều cách đọc hơn. Muốn thử cách đọc lạ thì ghi thẳng token:
 
 ```toml
 [audio.wake]
@@ -91,9 +92,37 @@ HI, HIGH, OKAY, OK) với 7 cách nghe (NEKO, NECK, NEGO, NECO, NICK, NICKO, NAK
 | `tests/fixtures`: 10 mẫu có từ đánh thức, 53 mẫu không có | bắt 10/10, không bắt nhầm |
 | 2 phút lời nói tổng hợp tiếng Việt và tiếng Anh (`make-fixtures.py --long`) | không bắt nhầm |
 
-Đổi lại, câu tiếng Anh như "hey Nick" hay "okay, neck…" cũng đánh thức. Giọng khác hẳn mà hay bị lỡ thì làm lại cách trên
-với giọng mình: ghi vài lần đọc, giải mã bằng model KWS (`OnlineRecognizer.from_transducer` của sherpa-onnx với
-encoder, decoder, joiner, `tokens.txt` trong thư mục model), thêm các chuỗi token hay gặp vào `keywords`.
+Đổi lại, câu tiếng Anh như "hey Nick" hay "okay, neck…" cũng đánh thức. Giọng khác hẳn mà hay bị lỡ thì mở cửa sổ cài
+đặt, trang Từ đánh thức, bấm Nghe thử rồi nói vài lần: mỗi câu hiện chữ model nghe được, bấm Thêm để ghi nó thành cách
+viết (mục "Nghe thử từ đánh thức" ở dưới).
+
+## Nghe thử từ đánh thức
+
+Cửa sổ cài đặt (trang Từ đánh thức, nhóm Nghe thử) giải mã micro bằng chính model KWS như một bộ nhận dạng thường, nên
+thấy được model nghe câu mình nói ra chữ gì. Bấm "Bắt đầu nghe thử" rồi nói vài lần: mỗi câu hiện chữ model nghe được
+kèm chuỗi token; câu nào bắt được từ đánh thức thì có nhãn "Bắt được: <cách viết>". Bấm "Thêm" để ghi câu đó thành một
+cách viết mới. Lúc nghe thử, hòn đảo không bật; thử tự dừng sau 120 s, khi đóng cửa sổ hay rời trang.
+
+Thử trên file wav thì dùng ví dụ `wake_probe`:
+
+```sh
+cargo run -p islet-audio --example wake_probe -- tests/fixtures/en_wake_hi_neko_ryan.wav \
+    [--keyword "HEY NEKO"]... [--threshold 0.3]
+```
+
+Nó chạy engine ở chế độ nghe thử trên file, in mỗi câu nghe xong (`final`) và mỗi lần bắt được. Kết quả trên vài file
+`en_wake_*` trong `tests/fixtures`:
+
+| File | Bắt | Nghe (final) |
+|---|---|---|
+| `en_wake_hey_neko_amy.wav` | `HEY_NICK` (`HEY NICK`) | `PAYNECO` (`PA Y NE CO`) |
+| `en_wake_okay_neko_amy.wav` | `OKAY_NEGO` (`OKAY NEGO`) | `OKAY NIKO` (`OKAY N I K O`) |
+| `en_wake_hey_neko_ryan.wav` | `HEY_NICKO` (`HEY NICKO`) | `PAIN ECO` (`PA IN E CO`) |
+| `en_wake_okay_neko_ryan.wav` | `OKAY_NICKO` (`OKAY NICKO`) | `OKAY NIKO` (`OKAY N I K O`) |
+| `en_wake_hi_neko_ryan.wav` | `HIGH_NECO` (`HIGH NECO`) | `HIGH NIKO` (`HIGH N I K O`) |
+
+Bảng này cho thấy vì sao mặc định phải có nhiều cách viết: cùng một câu "hey neko" mà model nghe ra `HEY NICK`,
+`PAYNECO`, `HIGH NIKO`… tuỳ giọng.
 
 ## Hành vi của engine
 

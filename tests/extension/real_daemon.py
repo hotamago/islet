@@ -39,6 +39,7 @@ REPO = CFG["repo"]
 NAME = "io.github.hotamago.Islet"
 PATH = "/io/github/hotamago/Islet"
 IFACE = "io.github.hotamago.Islet1"
+SETTINGS_IFACE = "io.github.hotamago.Islet1.Settings"
 SHELL_NAME = "io.github.hotamago.Islet.Shell"
 PROBE_NAME = "io.github.hotamago.IsletProbe"
 PROBE_PATH = "/io/github/hotamago/IsletProbe"
@@ -173,6 +174,9 @@ class Harness:
     def probe(self, method, args=None, ret=None):
         return self.call(PROBE_NAME, PROBE_PATH, PROBE_NAME, method, args, ret)
 
+    def settings(self, method, args=None, ret=None):
+        return self.call(NAME, PATH, SETTINGS_IFACE, method, args, ret)
+
     def inspect(self) -> dict:
         (js,) = self.probe("Inspect", None, "(s)")
         return json.loads(js)
@@ -279,6 +283,47 @@ def scenario(h: Harness):
     if not ok:
         return
     h.check("daemon ở idle", h.daemon_state() == "idle")
+
+    # ---------- agent lớp 2 qua D-Bus (daemon chạy --no-claude: chỉ đọc được danh sách và trạng thái) ----------
+    agents = h.settings("ListAgents", None, "(a(ssbs))")[0]
+    ids = [a[0] for a in agents]
+    h.check("ListAgents có claude, omp, agy", {"claude", "omp", "agy"} <= set(ids), agents)
+    h.check("ListAgents: mỗi mục có tên hiển thị và chi tiết", all(a[1] and a[3] for a in agents), agents)
+    agent = h.settings("GetAgent", None, "(a{sv})")[0]
+    h.check("GetAgent đủ khoá",
+            {"agent", "label", "model", "effort", "session", "cwd", "ready", "error"} <= set(agent), agent)
+    h.check("GetAgent: agent mặc định claude", agent.get("agent") == "claude", agent)
+
+    # ---------- cài đặt từ đánh thức qua D-Bus (daemon chạy --no-audio) ----------
+    wake = h.settings("GetWake", None, "(a{sv})")[0]
+    h.check("GetWake có keywords, threshold và mặc định",
+            wake.get("keywords") and isinstance(wake.get("threshold"), float)
+            and wake.get("default_keywords") and isinstance(wake.get("default_threshold"), float)
+            and wake.get("custom") is False, wake)
+    checks = h.settings("CheckKeywords", GLib.Variant("(as)", (["HEY NEKO", "HÂY"],)), "(a(sbs))")[0]
+    h.check("CheckKeywords trả kết quả cho từng cách viết", [c[0] for c in checks] == ["HEY NEKO", "HÂY"], checks)
+    h.check("CheckKeywords: HEY NEKO dùng được", checks[0][1] and "▁HE Y" in checks[0][2], checks[0])
+    h.check("CheckKeywords: HÂY bị báo chữ model không biết", not checks[1][1] and "không biết" in checks[1][2], checks[1])
+    wake = h.settings("SetWake", GLib.Variant("(a{sv})", ({"threshold": GLib.Variant("d", 0.55)},)), "(a{sv})")[0]
+    h.check("SetWake lưu ngưỡng mới", abs(wake["threshold"] - 0.55) < 1e-6 and wake["custom"], wake)
+    wake = h.settings("GetWake", None, "(a{sv})")[0]
+    h.check("GetWake thấy ngưỡng đã lưu", abs(wake["threshold"] - 0.55) < 1e-6 and wake["custom"], wake)
+    try:
+        h.settings("SetWake", GLib.Variant("(a{sv})", ({"threshold": GLib.Variant("d", 2.0)},)), "(a{sv})")
+        h.check("SetWake ngưỡng ngoài khoảng trả InvalidArgs", False)
+    except GLib.Error as e:
+        h.check("SetWake ngưỡng ngoài khoảng trả InvalidArgs",
+                "org.freedesktop.DBus.Error.InvalidArgs" in e.message, e.message)
+    wake = h.settings("SetWake", GLib.Variant("(a{sv})", ({"reset": GLib.Variant("b", True)},)), "(a{sv})")[0]
+    h.check("SetWake reset về config.toml",
+            abs(wake["threshold"] - wake["default_threshold"]) < 1e-6 and not wake["custom"], wake)
+    try:
+        h.settings("StartWakeTest", GLib.Variant("(a{sv})", ({},)), None)
+        h.check("StartWakeTest khi không có âm thanh trả Failed", False)
+    except GLib.Error as e:
+        h.check("StartWakeTest khi không có âm thanh trả Failed",
+                "org.freedesktop.DBus.Error.Failed" in e.message, e.message)
+
     h.probe("LoadIslet")
     ok = yield from wait_for(lambda: h.has_owner(SHELL_NAME), 10)
     h.check("extension lên sau daemon, giữ tên Shell", ok)

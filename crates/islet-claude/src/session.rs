@@ -9,6 +9,7 @@
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 
@@ -233,6 +234,137 @@ pub fn last_message_uuid(file: &Path) -> Option<String> {
     })
 }
 
+/// Một phiên trong `~/.claude/projects`, để cửa sổ cài đặt chọn.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub id: String,
+    pub title: String,
+    pub cwd: PathBuf,
+    pub updated_at: String,
+}
+
+/// Liệt kê các phiên `*.jsonl` trong mọi thư mục con của `projects_dir`, mới nhất theo mtime trước.
+pub fn list_sessions(projects_dir: &Path, limit: usize) -> Vec<SessionSummary> {
+    let mut files = Vec::new();
+    collect_jsonl(projects_dir, &mut files);
+    let mut out: Vec<(SystemTime, SessionSummary)> = files
+        .into_iter()
+        .filter_map(|file| {
+            let id = file.file_stem()?.to_str()?.to_owned();
+            if !is_session_id(&id) {
+                return None;
+            }
+            let mtime = fs::metadata(&file).ok()?.modified().ok()?;
+            let cwd = read_session_cwd(&file).unwrap_or_default();
+            let title = session_title(&file);
+            Some((mtime, SessionSummary { id, title, cwd, updated_at: iso8601(mtime) }))
+        })
+        .collect();
+    out.sort_by_key(|a| std::cmp::Reverse(a.0));
+    out.into_iter().take(limit).map(|(_, s)| s).collect()
+}
+
+fn collect_jsonl(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            collect_jsonl(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("jsonl") {
+            out.push(path);
+        }
+    }
+}
+
+/// Tiêu đề: chữ của tin `user` đầu tiên có nội dung chữ thật (bỏ tin của lệnh, tin meta), gọn một dòng.
+fn session_title(file: &Path) -> String {
+    let Ok(f) = fs::File::open(file) else { return String::new() };
+    for line in BufReader::new(f).lines().take(500) {
+        let Ok(line) = line else { break };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+        if value.get("type").and_then(|t| t.as_str()) != Some("user") {
+            continue;
+        }
+        let Some(text) = message_text(&value) else { continue };
+        if is_command_or_meta(&value, &text) {
+            continue;
+        }
+        let title = one_line(&text);
+        if title.is_empty() {
+            continue;
+        }
+        return truncate_title(&title);
+    }
+    String::new()
+}
+
+fn message_text(value: &serde_json::Value) -> Option<String> {
+    let content = value.get("message")?.get("content")?;
+    match content {
+        serde_json::Value::String(text) => Some(text.clone()),
+        serde_json::Value::Array(blocks) => {
+            let mut out = String::new();
+            for block in blocks {
+                if block.get("type").and_then(|t| t.as_str()) == Some("text")
+                    && let Some(text) = block.get("text").and_then(|t| t.as_str())
+                {
+                    out.push_str(text);
+                }
+            }
+            (!out.is_empty()).then_some(out)
+        }
+        _ => None,
+    }
+}
+
+fn is_command_or_meta(value: &serde_json::Value, text: &str) -> bool {
+    if value.get("isMeta").and_then(|v| v.as_bool()) == Some(true) {
+        return true;
+    }
+    let text = text.trim_start();
+    text.starts_with("<command-")
+        || text.starts_with("<local-command")
+        || text.starts_with("<bash-input>")
+        || text.starts_with("[Request interrupted")
+}
+
+fn one_line(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn truncate_title(title: &str) -> String {
+    const MAX: usize = 80;
+    if title.chars().count() <= MAX {
+        return title.to_owned();
+    }
+    let mut out: String = title.chars().take(MAX - 1).collect();
+    out.push('…');
+    out
+}
+
+/// Thời điểm ISO 8601 (UTC) từ mtime.
+fn iso8601(time: SystemTime) -> String {
+    let secs = time.duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let days = secs.div_euclid(86_400);
+    let rem = secs.rem_euclid(86_400);
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z", rem / 3600, (rem % 3600) / 60, rem % 60)
+}
+
+/// Ngày dương lịch từ số ngày kể từ 1970-01-01 (thuật toán của Howard Hinnant).
+fn civil_from_days(days: i64) -> (i64, u32, u32) {
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let year = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
+    (if month <= 2 { year + 1 } else { year }, month, day)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,5 +453,67 @@ mod tests {
         assert_eq!(last_message_uuid(&file).as_deref(), Some("a1"));
         assert_eq!(last_message_uuid(&dir.join("missing.jsonl")), None);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn list_sessions_newest_first_with_titles() {
+        let tmp = tempfile::tempdir().unwrap();
+        let a = tmp.path().join("-w1");
+        let b = tmp.path().join("-w2");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        let s1 = a.join("aaaa-1.jsonl");
+        fs::write(
+            &s1,
+            concat!(
+                "{\"type\":\"queue-operation\"}\n",
+                "{\"type\":\"user\",\"cwd\":\"/w1\",\"message\":{\"role\":\"user\",\"content\":\"<command-name>/clear</command-name>\"}}\n",
+                "{\"type\":\"user\",\"cwd\":\"/w1\",\"message\":{\"role\":\"user\",\"content\":\"Xin chào thế giới\"}}\n",
+            ),
+        )
+        .unwrap();
+        let s2 = b.join("bbbb-2.jsonl");
+        fs::write(
+            &s2,
+            "{\"type\":\"user\",\"cwd\":\"/w2\",\"message\":{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Viết báo cáo\"}]}}\n",
+        )
+        .unwrap();
+        let older = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+        let newer = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_100);
+        fs::File::options().write(true).open(&s1).unwrap().set_modified(older).unwrap();
+        fs::File::options().write(true).open(&s2).unwrap().set_modified(newer).unwrap();
+
+        let sessions = list_sessions(tmp.path(), 10);
+        assert_eq!(sessions.len(), 2);
+        assert_eq!(sessions[0].id, "bbbb-2");
+        assert_eq!(sessions[0].title, "Viết báo cáo");
+        assert_eq!(sessions[0].cwd, PathBuf::from("/w2"));
+        assert!(sessions[0].updated_at.starts_with("2023-11-14T"), "{}", sessions[0].updated_at);
+        assert_eq!(sessions[1].id, "aaaa-1");
+        assert_eq!(sessions[1].title, "Xin chào thế giới");
+        assert_eq!(sessions[1].cwd, PathBuf::from("/w1"));
+        assert_eq!(list_sessions(tmp.path(), 1).len(), 1);
+    }
+
+    #[test]
+    fn session_title_is_one_line_and_at_most_80_chars() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("cccc-3.jsonl");
+        let long = format!("dòng một\n\ndòng hai {}", "x".repeat(100));
+        fs::write(
+            &file,
+            format!(
+                "{{\"type\":\"user\",\"isMeta\":true,\"message\":{{\"content\":\"bỏ qua\"}}}}\n\
+                 {{\"type\":\"user\",\"message\":{{\"content\":{}}}}}\n",
+                serde_json::to_string(&long).unwrap()
+            ),
+        )
+        .unwrap();
+        let sessions = list_sessions(tmp.path(), 10);
+        assert_eq!(sessions.len(), 1);
+        let title = &sessions[0].title;
+        assert!(title.starts_with("dòng một dòng hai xxx"), "{title}");
+        assert_eq!(title.chars().count(), 80);
+        assert!(title.ends_with('…'), "{title}");
     }
 }

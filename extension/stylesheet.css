@@ -9,17 +9,15 @@
   -islet-pill-height: 70px;
   -islet-pill-max-fraction: 0.6;     /* không rộng quá 60 % màn hình */
   border-radius: 999px;
-  border: 2px solid rgba(64, 104, 255, 0.95);
   background-gradient-direction: horizontal;
   background-gradient-start: #050a26;
   background-gradient-end: #0b0d33;
-  box-shadow: 0 6px 28px rgba(28, 56, 255, 0.35);
+  box-shadow: 0 6px 24px rgba(28, 56, 255, 0.28);
   padding: 0 10px;
 }
 
 .islet-pill.islet-error {
-  border-color: rgba(255, 92, 112, 0.95);
-  box-shadow: 0 6px 28px rgba(255, 60, 90, 0.3);
+  box-shadow: 0 6px 24px rgba(255, 60, 90, 0.26);
 }
 
 .islet-pill-row {
@@ -39,14 +37,21 @@
   -islet-orb-color-6: rgba(150, 120, 255, 0.55); /* quầng sáng ngoài */
 }
 
-/* Dải cực quang dọc mép dưới, sáng theo giọng nói. */
-.islet-aurora {
-  height: 22px;
-  margin: 0 30px;
-  -islet-aurora-color-1: rgba(255, 64, 214, 0.85);  /* hồng magenta */
-  -islet-aurora-color-2: rgba(138, 92, 255, 0.85);  /* tím */
-  -islet-aurora-color-3: rgba(46, 242, 190, 0.75);  /* xanh lá ngọc */
-  -islet-aurora-color-4: rgba(64, 140, 255, 0.8);   /* xanh dương */
+/* Viền sáng chạy quanh viên thuốc, sáng và dày theo mức âm. */
+.islet-glow {
+  -islet-glow-color-1: #ff40d6;  /* hồng magenta */
+  -islet-glow-color-2: #8a5cff;  /* tím */
+  -islet-glow-color-3: #408cff;  /* xanh dương */
+  -islet-glow-color-4: #2ef2be;  /* xanh ngọc */
+  -islet-glow-color-5: #c9a8ff;  /* tím nhạt */
+}
+
+.islet-glow.islet-error {
+  -islet-glow-color-1: #ff5c70;  /* đỏ hồng */
+  -islet-glow-color-2: #ff9a4d;  /* cam */
+  -islet-glow-color-3: #ff3b4e;  /* đỏ */
+  -islet-glow-color-4: #ff7a8a;  /* đỏ hồng nhạt */
+  -islet-glow-color-5: #ffb066;  /* cam nhạt */
 }
 
 .islet-pill-text {

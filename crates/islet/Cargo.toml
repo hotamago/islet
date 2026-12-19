@@ -13,11 +13,13 @@ path = "src/main.rs"
 islet-nlu = { path = "../islet-nlu" }
 islet-audio = { path = "../islet-audio" }
 islet-claude = { path = "../islet-claude" }
+islet-acp = { path = "../islet-acp" }
 tokio = { version = "1", features = ["full"] }
 zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "tracing"] }
 clap = { version = "4", features = ["derive"] }
 rusqlite = { version = "0.44", features = ["bundled"] }
 serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 toml = "1"
 directories = "6"
 anyhow = "1"
@@ -26,3 +28,6 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1", features = ["v4"] }
 chrono = "0.4"
+
+[dev-dependencies]
+tempfile = "3"

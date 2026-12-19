@@ -42,6 +42,17 @@ interrupt_timeout_ms = 2000
 # Rảnh quá lâu (ms) thì đóng tiến trình claude để nhả RAM, lần gửi sau mở lại. 0: giữ mãi.
 idle_timeout_ms = 600000
 
+[agent]
+# Agent lớp 2: claude, omp, agy, hoặc id khai trong [agent.acp.<id>]. Đổi lúc đang chạy bằng cửa sổ cài đặt.
+default = "claude"
+
+# Agent ACP khai thêm hoặc ghi đè. omp và agy có sẵn; chương trình tìm theo PATH rồi ~/.local/bin.
+# [agent.acp.omp]
+# command = ["omp", "acp"]
+# label = "omp"
+# [agent.acp.omp.env]
+# OMP_MODE = "yolo"
+
 [ui]
 # Hiện kết quả lớp 1 bao lâu (ms) rồi thu lại.
 done_hide_ms = 2500

@@ -21,6 +21,7 @@ case "${1:-}" in
     out="$repo/target/extension"
     mkdir -p "$out"
     gnome-extensions pack "$src" --force --out-dir="$out" --extra-source=lib \
+      --extra-source=prefs.js --extra-source=prefs \
       --schema=schemas/org.gnome.shell.extensions.islet.gschema.xml
     echo "$out/$uuid.shell-extension.zip"
     exit 0
@@ -38,7 +39,8 @@ esac
 tmp="$dest.new.$$"
 trap 'rm -rf -- "$tmp"' EXIT
 mkdir -p "$tmp"
-cp -r "$src/metadata.json" "$src/extension.js" "$src/stylesheet.css" "$src/lib" "$src/schemas" "$tmp/"
+cp -r "$src/metadata.json" "$src/extension.js" "$src/prefs.js" "$src/prefs" "$src/stylesheet.css" "$src/lib" \
+  "$src/schemas" "$tmp/"
 rm -f "$tmp/schemas/gschemas.compiled"
 glib-compile-schemas --strict "$tmp/schemas"
 rm -rf -- "$dest"

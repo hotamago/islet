@@ -98,9 +98,11 @@ cargo test --workspace
 cargo test -p islet-nlu        # khớp câu trên thư viện thật trong data/
 cargo test -p islet-audio      # cần model
 cargo test -p islet-claude     # dùng fake_claude.py, không cần CLI thật
+cargo test -p islet-acp        # dùng fake_agent.py, không cần omp hay agy thật
 ```
 
 - Test `islet-audio` cần model. Thiếu model thì test in `bỏ qua: thiếu model …` và coi là đạt. Muốn chạy thật: tải model rồi đặt `ISLET_MODELS`.
+- Test `islet-acp` dùng agent ACP giả `crates/islet-acp/tests/fake_agent.py`; không chạy `omp` hay `agy` thật.
 - Đặt `ISLET_REQUIRE_TTS=1` thì test giọng đọc (`tests/tts.rs` và test `phonemize`) panic thay vì bỏ qua khi thiếu model
   hay `libespeak-ng`; CI dùng biến này cho job `audio-models`.
 - Test `islet-claude` với CLI thật bị `#[ignore]`: `cargo test -p islet-claude --test client -- --ignored`. Chạy lại khi Claude Code CLI đổi bản.
@@ -110,9 +112,13 @@ cargo test -p islet-claude     # dùng fake_claude.py, không cần CLI thật
 ```sh
 tests/extension/run-headless.sh          # daemon giả
 tests/extension/run-headless.sh --real   # daemon thật, tự build
+tests/extension/run-headless.sh --prefs  # cửa sổ cài đặt, daemon giả Settings
+ISLET_TEST_DRIVER=$PWD/tests/extension/glow_shots.py tests/extension/run-headless.sh target/extension-glow
 ```
 
 Script chạy GNOME Shell ẩn, không đụng phiên đang dùng. Công cụ chạy shell ẩn chưa nằm trong repo; script lấy đường dẫn từ `GNOME_HEADLESS_TEST`, mặc định `~/work/personal/tools/gnome-headless-test/gnome-headless-test.sh`. Kịch bản kiểm và kết quả: `docs/extension.md`.
+
+`--prefs` dựng cửa sổ cài đặt trong phiên ẩn với daemon giả `tests/extension/fake_settings_daemon.py`, chạy `tests/extension/prefs_test.js`, lưu ảnh từng trang vào `target/extension-prefs/`. `ISLET_TEST_DRIVER` thay kịch bản của chế độ giả: `tests/extension/glow_shots.py` chụp viên thuốc ở các mức âm và trạng thái để xem viền sáng, ghi thời gian vẽ vào `checks.txt`.
 
 ## Kiểm trước khi gửi PR
 
@@ -137,6 +143,9 @@ Script dừng ở lỗi đầu tiên và in tiêu đề từng bước. CI chạ
 ```sh
 tests/extension/run-headless.sh --demo                         # kịch bản tests/extension/demo.py, ra target/extension-demo
 python3 -I scripts/make-readme-media.py target/extension-demo  # cắt, bo góc, đổ bóng, ghi docs/assets
+tests/extension/run-headless.sh --prefs                        # ảnh cửa sổ cài đặt, ra target/extension-prefs
+cp target/extension-prefs/prefs-agent.png docs/assets/prefs-agent.png
+cp target/extension-prefs/prefs-wake-test.png docs/assets/prefs-wake.png
 ```
 
-Logo `docs/assets/logo.svg` vẽ tay, sửa trực tiếp.
+Ảnh hòn đảo phải thấy viền sáng. Giữ mỗi ảnh dưới 400 KB. Logo `docs/assets/logo.svg` vẽ tay, sửa trực tiếp.
