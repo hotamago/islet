@@ -14,8 +14,9 @@ sudo apt install libasound2-dev libpulse-dev pkg-config libglib2.0-bin python3 l
 - `pkg-config`: build script của sherpa-onnx.
 - `libglib2.0-bin`: có `glib-compile-schemas`, cần cho schema của extension.
 - `python3`: test của `islet-claude` chạy `fake_claude.py`; `scripts/make-fixtures.py` sinh file wav.
-- `libespeak-ng1`: giọng đọc lấy âm vị qua thư viện này, nạp lúc chạy nên không cần bản `-dev` để build. Thiếu thì test
-  giọng đọc tự bỏ qua.
+- `libespeak-ng1`: giọng đọc lấy âm vị qua thư viện này, nạp lúc chạy nên không cần bản `-dev` để build. Cần espeak-ng
+  1.53 trở lên hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5 (Ubuntu 25.10 trở lên có bản vá; 24.04 có 1.51, thiếu
+  hàm). Thiếu thì test giọng đọc tự bỏ qua.
 
 Rust stable, bản 1.90 trở lên (edition 2024): `rustup toolchain install stable`.
 
@@ -100,6 +101,8 @@ cargo test -p islet-claude     # dùng fake_claude.py, không cần CLI thật
 ```
 
 - Test `islet-audio` cần model. Thiếu model thì test in `bỏ qua: thiếu model …` và coi là đạt. Muốn chạy thật: tải model rồi đặt `ISLET_MODELS`.
+- Đặt `ISLET_REQUIRE_TTS=1` thì test giọng đọc (`tests/tts.rs` và test `phonemize`) panic thay vì bỏ qua khi thiếu model
+  hay `libespeak-ng`; CI dùng biến này cho job `audio-models`.
 - Test `islet-claude` với CLI thật bị `#[ignore]`: `cargo test -p islet-claude --test client -- --ignored`. Chạy lại khi Claude Code CLI đổi bản.
 
 ## Thử extension

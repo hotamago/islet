@@ -1,12 +1,24 @@
 //! Kiểm giọng đọc: tổng hợp rồi cho bộ nhận dạng của Islet nghe lại.
 //!
 //! Cần giọng `tts-vi-vais1000`, model ASR (trong `/data/ai/islet/models` hoặc `ISLET_MODELS`) và `libespeak-ng.so.1`;
-//! thiếu thì in lý do và bỏ qua. Không phát gì ra loa.
+//! thiếu thì in lý do và bỏ qua, trừ khi đặt `ISLET_REQUIRE_TTS=1` thì báo lỗi. Không phát gì ra loa.
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use islet_audio::{AudioConfig, SAMPLE_RATE, Transcriber, Voice};
+
+/// `ISLET_REQUIRE_TTS=1`: thiếu model hay thư viện là lỗi, không bỏ qua.
+fn require_tts() -> bool {
+    std::env::var("ISLET_REQUIRE_TTS").as_deref() == Ok("1")
+}
+
+fn skip_or_fail(reason: &str) {
+    if require_tts() {
+        panic!("ISLET_REQUIRE_TTS=1 nhưng {reason}");
+    }
+    eprintln!("bỏ qua: {reason}");
+}
 
 fn config() -> Option<AudioConfig> {
     let mut cfg = AudioConfig::default();
@@ -15,12 +27,12 @@ fn config() -> Option<AudioConfig> {
     }
     for m in [&cfg.tts.model, &cfg.asr.model] {
         if !cfg.models_dir.join(m).join(".ok").is_file() {
-            eprintln!("bỏ qua: thiếu model {m} (chạy scripts/fetch-models.sh)");
+            skip_or_fail(&format!("thiếu model {m} (chạy scripts/fetch-models.sh)"));
             return None;
         }
     }
     if let Err(e) = Voice::check(&cfg.tts, &cfg.models_dir) {
-        eprintln!("bỏ qua: {e}");
+        skip_or_fail(&e.to_string());
         return None;
     }
     Some(cfg)

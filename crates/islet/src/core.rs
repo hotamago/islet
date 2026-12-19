@@ -61,7 +61,8 @@ pub enum ClaudeEvt {
 pub enum SpeechEvt {
     /// Mức âm đang phát (0..1).
     Level(f32),
-    /// Đã đọc hết các đoạn của lượt có mã này (mã là `epoch` của lõi lúc đưa vào).
+    /// Đã đọc hết mọi đoạn đưa vào, kể cả lần `say` cuối cùng có mã này (số thứ tự của lần `say`, xem
+    /// `Core::speech_seq`).
     Finished(u64),
     Error(String),
 }
@@ -101,7 +102,8 @@ pub trait ClaudePort: Send {
 pub trait SpeechPort: Send {
     /// Có giọng đọc dùng được không.
     fn available(&self) -> bool;
-    /// Đưa một đoạn vào hàng đọc của lượt `id`; gọi nhiều lần thì đọc nối tiếp.
+    /// Đưa một đoạn vào hàng đọc, gắn mã `id` (số thứ tự tăng dần do lõi đếm); gọi nhiều lần thì đọc nối tiếp.
+    /// `Finished` mang mã của lần gọi cuối cùng.
     fn say(&mut self, id: u64, text: &str);
     /// Cắt tiếng ngay, bỏ mọi đoạn đang chờ.
     fn stop(&mut self);
@@ -248,6 +250,10 @@ pub struct Core {
     turn_voice: bool,
     /// Đang đọc: micro chỉ dò từ đánh thức, để không nghe lại chính giọng đọc.
     speaking: bool,
+    /// Số thứ tự của lần `say` gần nhất; `Finished` chỉ có tác dụng khi mang đúng số này.
+    speech_seq: u64,
+    /// Đã `say` từ lần `stop` gần nhất: bộ đọc có thể còn tiếng dù cờ `speaking` đã tắt.
+    speech_used: bool,
     /// Đã quá giờ thu trong lúc đọc: thu khi đọc xong.
     hide_pending: bool,
     /// Câu trả lời của Claude đang chảy về, chọn câu để đọc.
@@ -274,6 +280,8 @@ impl Core {
             confirm_intents,
             turn_voice: false,
             speaking: false,
+            speech_seq: 0,
+            speech_used: false,
             hide_pending: false,
             feed: None,
             audio_mode: AudioMode::WaitWake,
@@ -779,7 +787,9 @@ impl Core {
     }
 
     fn say_now(&mut self, text: &str) {
-        self.p.speech.say(self.epoch, text);
+        self.speech_seq += 1;
+        self.speech_used = true;
+        self.p.speech.say(self.speech_seq, text);
         if !self.speaking {
             self.speaking = true;
             self.ui(UiMsg::Speaking(true));
@@ -812,8 +822,13 @@ impl Core {
     fn stop_speaking(&mut self) {
         self.feed = None;
         self.hide_pending = false;
-        if self.speaking {
+        // Cờ `speaking` có thể lệch với bộ đọc (ví dụ bộ đọc báo lỗi khi còn tiếng trong bộ đệm), nên cắt tiếng
+        // khi đã `say` kể từ lần dừng trước, không chỉ khi cờ bật.
+        if self.speaking || self.speech_used {
             self.p.speech.stop();
+            self.speech_used = false;
+        }
+        if self.speaking {
             self.speaking = false;
             self.ui(UiMsg::Speaking(false));
         }
@@ -827,7 +842,7 @@ impl Core {
                 }
             }
             SpeechEvt::Finished(id) => {
-                if id == self.epoch && self.speaking {
+                if id == self.speech_seq && self.speaking {
                     self.speaking_ended();
                 }
             }
@@ -1095,9 +1110,9 @@ Again: { builtin: repeat }
             }
         }
 
-        /// Bộ đọc báo đã đọc xong lượt hiện tại.
+        /// Bộ đọc báo đã đọc xong lần `say` gần nhất.
         fn speech_done(&mut self) {
-            let id = self.core.epoch;
+            let id = self.core.speech_seq;
             self.core.handle(Input::Speech(SpeechEvt::Finished(id)));
         }
 
@@ -1129,7 +1144,7 @@ Again: { builtin: repeat }
         h.pump(40).await;
         // Giờ thu đã qua nhưng còn đang đọc: chưa thu, micro chỉ dò từ đánh thức.
         assert_eq!(h.core.state(), "done");
-        assert_eq!(h.logged("speech:"), [format!("speech:say:{}:Xong", h.core.epoch)]);
+        assert_eq!(h.logged("speech:"), [format!("speech:say:{}:Xong", h.core.speech_seq)]);
         assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
         h.speech_done();
         h.pump(40).await;
@@ -1163,7 +1178,7 @@ Again: { builtin: repeat }
         h.core.handle(Input::Activate);
         h.say("tắt máy");
         assert_eq!(h.core.state(), "confirm");
-        assert_eq!(h.logged("speech:say"), [format!("speech:say:{}:Tắt máy nhé?", h.core.epoch)]);
+        assert_eq!(h.logged("speech:say"), [format!("speech:say:{}:Tắt máy nhé?", h.core.speech_seq)]);
         // Trong lúc đọc câu hỏi micro không nghe câu trả lời, để không tự nghe thấy chính mình.
         assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
         h.speech_done();
@@ -1198,7 +1213,7 @@ Again: { builtin: repeat }
         h.pump(20).await;
         assert_eq!(h.core.state(), "thinking");
         h.core.handle(Input::Claude(ClaudeEvt::Delta("Đây là **bài thơ**. Nó".into())));
-        let id = h.core.epoch;
+        let id = h.core.speech_seq;
         assert_eq!(h.logged("speech:say"), [format!("speech:say:{id}:Đây là bài thơ.")]);
         // Đang đọc thì không nghe chen "huỷ" bằng ASR (chỉ còn từ đánh thức).
         assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
@@ -1206,7 +1221,7 @@ Again: { builtin: repeat }
         h.core.handle(Input::Claude(ClaudeEvt::Done { text: String::new() }));
         assert_eq!(
             h.logged("speech:say"),
-            [format!("speech:say:{id}:Đây là bài thơ."), format!("speech:say:{id}:Nó ngắn thôi.")]
+            [format!("speech:say:{id}:Đây là bài thơ."), format!("speech:say:{}:Nó ngắn thôi.", id + 1)]
         );
         h.speech_done();
         h.pump(40).await;
@@ -1231,11 +1246,41 @@ Again: { builtin: repeat }
         let mut h = H::speaking();
         h.core.handle(Input::Activate);
         h.say("tắt máy");
-        let old = h.core.epoch;
+        let old = h.core.speech_seq;
         h.core.handle(Input::Audio(AudioEvt::Wake));
         h.say("tắt máy");
         h.core.handle(Input::Speech(SpeechEvt::Finished(old)));
         assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+    }
+
+    #[tokio::test]
+    async fn finish_of_an_earlier_sentence_does_not_end_a_later_one() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("viết một bài thơ");
+        h.pump(20).await;
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("Câu một. ".into())));
+        let first = h.core.speech_seq;
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("Câu hai. ".into())));
+        // Báo xong của câu A đến sau khi câu B đã vào hàng đọc: vẫn còn đang đọc, micro chỉ dò từ đánh thức.
+        h.core.handle(Input::Speech(SpeechEvt::Finished(first)));
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+        // Báo xong của câu B mới hết đọc; micro về chế độ của trạng thái (đang trả lời: chen ngang).
+        h.speech_done();
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Barge"));
+    }
+
+    #[tokio::test]
+    async fn stop_cuts_sound_even_when_the_speaking_flag_is_off() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        assert_eq!(h.core.state(), "confirm");
+        // Bộ đọc báo lỗi: lõi tắt cờ đọc, nhưng bộ đọc có thể còn tiếng trong bộ đệm.
+        h.core.handle(Input::Speech(SpeechEvt::Error("lỗi".into())));
+        h.core.handle(Input::Cancel);
+        assert_eq!(h.logged("speech:stop").len(), 1);
+        assert_eq!(h.core.state(), "idle");
     }
 
     #[tokio::test]

@@ -34,12 +34,16 @@ jobs:
   audio-models:
     needs: check
     runs-on: ubuntu-24.04
+    # Giọng đọc cần espeak_TextToPhonemesWithTerminator (espeak-ng 1.53, hay gói Ubuntu từ 25.10). libespeak-ng1 của
+    # 24.04 là 1.51, thiếu hàm này, nên job chạy trong Ubuntu 26.04: cùng nền với GNOME 50 mà Islet nhắm tới.
+    container: ubuntu:26.04
     steps:
-      - uses: actions/checkout@v4
       - name: Cài gói hệ thống
         run: |
-          sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config libespeak-ng1
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git build-essential pkg-config bzip2 \
+            libasound2-dev libpulse-dev libespeak-ng1
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/cache@v4
@@ -51,8 +55,11 @@ jobs:
       - name: Test âm thanh với model thật
         # `shell: bash` bật pipefail, để test lỗi không bị `tee` che mất.
         shell: bash
+        env:
+          ISLET_REQUIRE_TTS: "1"
         run: |
           ISLET_MODELS=$HOME/islet-models cargo test -p islet-audio --test fixtures --test tts -- --nocapture 2>&1 | tee audio-test.log
+          ISLET_MODELS=$HOME/islet-models cargo test -p islet-audio --lib phonemize -- --nocapture 2>&1 | tee -a audio-test.log
           if grep -q 'bỏ qua' audio-test.log; then
             echo "::error::Test âm thanh bị bỏ qua vì thiếu model"
             exit 1

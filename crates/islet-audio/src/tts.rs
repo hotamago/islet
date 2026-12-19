@@ -138,7 +138,8 @@ impl Voice {
 pub enum SpeakEvent {
     /// Mức âm đang phát (0..1), khoảng 20 lần mỗi giây khi đang đọc.
     Level(f32),
-    /// Đã phát hết mọi đoạn đưa vào với mã `id`. Không có sự kiện này khi bị [`Speaker::stop`].
+    /// Đã phát hết mọi đoạn đưa vào, kể cả lần [`Speaker::say`] cuối cùng; `id` là mã của lần `say` đó.
+    /// Không có sự kiện này khi bị [`Speaker::stop`].
     Finished(u64),
     Error(String),
 }
@@ -170,6 +171,7 @@ struct Ctl {
     pending: usize,
     /// Đang có lượt đọc chưa báo xong.
     active: bool,
+    /// Mã của lần `say` gần nhất, báo trong `Finished`.
     id: u64,
     drained_since: Option<Instant>,
     last_active: Instant,
@@ -235,7 +237,8 @@ impl Speaker {
         Ok(Self { shared, tx: Mutex::new(Some(tx)), threads: Mutex::new(vec![synth, monitor]) })
     }
 
-    /// Đưa một đoạn vào hàng đọc của lượt `id`. Gọi nhiều lần để đọc nối tiếp (câu trả lời đang chảy về).
+    /// Đưa một đoạn vào hàng đọc, gắn mã `id` (số thứ tự tăng dần do lõi đếm). Gọi nhiều lần để đọc nối tiếp (câu
+    /// trả lời đang chảy về); `Finished` mang mã của lần gọi cuối cùng.
     pub fn say(&self, id: u64, text: &str) {
         let text = text.trim();
         if text.is_empty() {

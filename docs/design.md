@@ -12,7 +12,8 @@ Kết quả và đoạn đầu câu trả lời được đọc thành tiếng.
 - **Lệnh nhanh không cần mạng:** nhận dạng tiếng nói, khớp câu và đọc thành tiếng chạy cục bộ. Chỉ lớp 2 gửi chữ lên
   Claude.
 - **Thư viện câu là dữ liệu:** thêm lệnh mới bằng cách sửa YAML, không sửa code, trừ khi cần một loại hành động mới.
-- **Huỷ được ở mọi trạng thái:** nói "huỷ", bấm Esc, bấm vào nút đóng, hoặc hết thời gian chờ.
+- **Huỷ được ở mọi trạng thái:** nói "huỷ", bấm Esc, bấm vào nút đóng, hoặc hết thời gian chờ. Lúc đang đọc, micro
+  chỉ dò từ đánh thức nên nói "huỷ" không có tác dụng; dùng "hey xbot", Esc hay nút đóng để cắt tiếng.
 - **Chỉ GNOME Shell 50 trên Wayland.** Mutter không có layer-shell, nên app thường không ghim được một khung luôn nằm
   trên cùng ở giữa mép trên. Phần giao diện vì thế là extension GNOME Shell.
 
@@ -62,7 +63,8 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
    cho phiên Claude. Chữ trả về chảy dần vào hòn đảo (`ReplyDelta`). Claude xin quyền dùng tool thì hòn đảo hỏi
    (`StateChanged("confirm")`).
 7. **Huỷ:** ở mọi trạng thái. Trong lúc Claude đang chạy, micro vẫn nghe ở chế độ "chen ngang": chỉ khớp nhóm câu huỷ.
-   Nói lại từ đánh thức cũng huỷ việc đang làm và bắt đầu lượt mới.
+   Nói lại từ đánh thức cũng huỷ việc đang làm và bắt đầu lượt mới. Lúc đang đọc, micro chỉ dò từ đánh thức nên nói
+   "huỷ" không có tác dụng; dùng "hey xbot", Esc hay nút đóng để cắt tiếng.
 8. **Đọc thành tiếng:** kết quả lớp 1 và đoạn đầu câu trả lời của Claude được đọc; xem mục dưới.
 
 ## Đọc thành tiếng
@@ -89,6 +91,8 @@ voice_prompt`: mở đầu bằng một hai câu ngắn trả lời thẳng, vi�
 **Không tự nghe mình.** Trong lúc đọc, micro chỉ dò từ đánh thức (chế độ `WaitWake`), không nhận dạng câu, nên câu đang
 đọc không thành lệnh và "đồng ý" không tự trả lời câu hỏi. Đọc xong (thêm 350 ms cho đuôi tiếng trong bộ đệm loa) micro
 mới về chế độ của trạng thái: `confirm` bắt đầu nghe câu trả lời từ đó. Câu hỏi đọc lên vì thế tránh chứa từ đồng ý.
+Bộ đọc báo xong kèm số thứ tự của lần đưa câu cuối cùng, và lõi chỉ coi là đọc xong khi đó là lần đưa câu mới nhất:
+báo xong của câu trước không cắt ngang câu sau vừa đưa vào.
 Từ đánh thức vẫn bắt được khi loa đang phát nhờ module khử vọng của PipeWire (`packaging/pipewire`): daemon tự dùng
 nguồn "Islet echo-cancel" khi có (`[audio.input] prefer_aec`). Thiếu module thì tiếng loa to có thể làm trượt từ đánh
 thức, khi đó dùng phím tắt hay Esc để ngắt.

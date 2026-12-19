@@ -54,14 +54,17 @@ fn load() -> Result<Mutex<Espeak>, String> {
         if h.is_null() {
             return Err(format!("không mở được {LIB}: cài gói libespeak-ng1 (Debian/Ubuntu) hoặc espeak-ng"));
         }
-        let sym = |s: &str| {
+        let sym = |s: &str, hint: &str| {
             let c = CString::new(s).expect("không có NUL");
             let p = libc::dlsym(h, c.as_ptr());
-            if p.is_null() { Err(format!("{LIB} thiếu hàm {s} (cần espeak-ng 1.52 trở lên)")) } else { Ok(p) }
+            if p.is_null() { Err(format!("{LIB} thiếu hàm {s} ({hint})")) } else { Ok(p) }
         };
-        let init: InitFn = std::mem::transmute(sym("espeak_Initialize")?);
-        let set_voice: SetVoiceFn = std::mem::transmute(sym("espeak_SetVoiceByName")?);
-        let to_phonemes: ToPhonemesFn = std::mem::transmute(sym("espeak_TextToPhonemesWithTerminator")?);
+        let init: InitFn = std::mem::transmute(sym("espeak_Initialize", "cần espeak-ng")?);
+        let set_voice: SetVoiceFn = std::mem::transmute(sym("espeak_SetVoiceByName", "cần espeak-ng")?);
+        let to_phonemes: ToPhonemesFn = std::mem::transmute(sym(
+            "espeak_TextToPhonemesWithTerminator",
+            "cần espeak-ng 1.53 trở lên, hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5",
+        )?);
         // Đường dẫn NULL: dùng thư mục dữ liệu của chính thư viện, luôn khớp phiên bản.
         if init(AUDIO_OUTPUT_SYNCHRONOUS, 0, std::ptr::null(), 0) <= 0 {
             return Err(format!("{LIB}: espeak_Initialize lỗi (thiếu espeak-ng-data?)"));
@@ -123,10 +126,18 @@ pub fn phonemize(voice: &str, text: &str) -> Result<Vec<Vec<i32>>, AudioError> {
 mod tests {
     use super::*;
 
+    /// `ISLET_REQUIRE_TTS=1`: thiếu thư viện là lỗi, không bỏ qua.
+    fn require_tts() -> bool {
+        std::env::var("ISLET_REQUIRE_TTS").as_deref() == Ok("1")
+    }
+
     #[test]
     fn vietnamese_sentences_and_numbers() {
-        if check().is_err() {
-            eprintln!("bỏ qua: không có {LIB}");
+        if let Err(e) = check() {
+            if require_tts() {
+                panic!("ISLET_REQUIRE_TTS=1 nhưng {e}");
+            }
+            eprintln!("bỏ qua: {e}");
             return;
         }
         let s = phonemize("vi", "Bây giờ là 10 giờ, xong chưa? Rồi.").unwrap();

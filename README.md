@@ -18,7 +18,7 @@ gọi: "hey xbot" hoặc phím tắt
        khớp      -> chạy hành động, hiện và đọc kết quả ngắn
        không khớp -> hiện câu 1,2 s cho kịp huỷ, rồi gửi phiên Claude (lớp 2)
                      chữ trả về chảy dần vào hòn đảo, đoạn đầu được đọc lên
-  -> huỷ được ở mọi bước: nói "huỷ", Esc, bấm nút đóng; "hey xbot" cắt lời đọc
+  -> huỷ được: nói "huỷ", Esc, bấm nút đóng; lúc đang đọc thì "hey xbot", Esc hay nút đóng cắt tiếng
 ```
 
 Daemon Rust chạy dưới systemd --user, giữ micro và các model. Extension GNOME Shell vẽ hòn đảo và làm các việc chỉ
@@ -29,7 +29,8 @@ shell làm được. Hai bên nói chuyện qua D-Bus.
 - GNOME Shell 50 trên Wayland. Chỉ hỗ trợ cấu hình này.
 - Micro và loa (PipeWire).
 - Rust để build.
-- `libespeak-ng1` cho giọng đọc (Ubuntu thường có sẵn cùng speech-dispatcher). Không có thì Islet chỉ không đọc.
+- `libespeak-ng1` cho giọng đọc, cần espeak-ng 1.53 trở lên hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5
+  (Ubuntu 25.10 trở lên có bản vá; 24.04 có 1.51 nên không đọc được). Không có thì Islet chỉ không đọc.
 - Claude Code CLI cho lớp 2. Không có thì lớp 1 vẫn chạy.
 
 ## Cài đặt
@@ -76,7 +77,8 @@ Nói câu lệnh. Vài ví dụ lớp 1:
 
 Lệnh nguy hiểm như tắt máy, khởi động lại, đăng xuất thì hòn đảo hỏi lại trước. Trả lời bằng giọng hoặc bấm.
 
-Huỷ ở mọi lúc: nói "huỷ", bấm Esc, hoặc bấm nút đóng.
+Huỷ được: nói "huỷ", bấm Esc, hoặc bấm nút đóng. Lúc đang đọc thì "hey xbot", Esc hay nút đóng cắt tiếng; nói "huỷ"
+dùng được khi không đọc.
 
 Câu không khớp lớp 1 thì sang lớp 2. Hòn đảo hiện câu sẽ gửi trong 1,2 s. Huỷ trong lúc đó thì câu không được gửi.
 
