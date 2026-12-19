@@ -3,10 +3,11 @@
 # Cài extension vào thư mục tạm bằng script cài thật, chạy shell headless với extension thăm dò; extension thăm dò
 # chạy một kịch bản kiểm. Kết quả: THƯ_MỤC/checks.txt, ảnh *.png, shell.log.
 #
-# Dùng: tests/extension/run-headless.sh [--real] [THƯ_MỤC_KẾT_QUẢ]
+# Dùng: tests/extension/run-headless.sh [--real|--demo] [THƯ_MỤC_KẾT_QUẢ]
 #   (mặc định)  daemon giả tests/extension/fake_daemon.py: đi qua mọi trạng thái, gọi mọi hành động
 #   --real      daemon thật (target/debug/islet, tự build), kịch bản tests/extension/real_daemon.py.
 #               Lệnh exec của daemon bị thay bằng lệnh giả: không có gì chạy thật trên máy.
+#   --demo      kịch bản tests/extension/demo.py: ảnh và khung GIF cho README, nền gradient trong phiên ẩn
 #   ISLET_TEST_WITH_USER_EXTS=1  bật kèm các extension đang bật ở phiên thật (kiểm xung đột)
 #   ISLET_BIN=…                  dùng binary islet có sẵn thay vì build
 set -euo pipefail
@@ -14,11 +15,16 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
 tool=${GNOME_HEADLESS_TEST:-$HOME/work/personal/tools/gnome-headless-test/gnome-headless-test.sh}
 mode=fake
-if [ "${1:-}" = "--real" ]; then mode=real; shift; fi
+case "${1:-}" in
+  --real) mode=real; shift ;;
+  --demo) mode=demo; shift ;;
+esac
 default_out="$repo/target/extension-test"
 [ "$mode" = real ] && default_out="$repo/target/extension-test-real"
+[ "$mode" = demo ] && default_out="$repo/target/extension-demo"
 out=$(mkdir -p "${1:-$default_out}" && cd "${1:-$default_out}" && pwd)
 rm -f "$out"/*.png "$out"/*.log "$out"/*.out "$out"/checks.txt "$out"/probe-error.txt
+rm -rf "$out"/frames "$out"/geometry.json "$out"/wallpaper.png
 
 stage=$(mktemp -d "${TMPDIR:-/tmp}/islet-ext.XXXXXX")
 trap 'rm -rf "$stage"' EXIT
@@ -36,6 +42,7 @@ if [ "$mode" = real ]; then
   cp "$ISLET_BIN" "$stage/islet"
   bin="$stage/islet" driver="$here/real_daemon.py" secs=${ISLET_TEST_SECONDS:-300}
 fi
+[ "$mode" = demo ] && { driver="$here/demo.py"; secs=${ISLET_TEST_SECONDS:-240}; }
 
 # Shell ẩn không có user-dirs.dirs nên ảnh chụp thử rơi vào ~/Screenshots (không phải thư mục ảnh của phiên thật).
 # Ghi lại những gì có sẵn ở đó để chỉ xoá ảnh do bộ kiểm tạo.

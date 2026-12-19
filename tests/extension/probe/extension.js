@@ -22,6 +22,7 @@ const ProbeIface = `
     <method name="Key"><arg type="s" name="combo" direction="in"/></method>
     <method name="Click"><arg type="s" name="target" direction="in"/><arg type="b" name="found" direction="out"/></method>
     <method name="SetSetting"><arg type="s" name="key" direction="in"/><arg type="v" name="value" direction="in"/></method>
+    <method name="SetWallpaper"><arg type="s" name="uri" direction="in"/></method>
     <method name="SetIsletEnabled"><arg type="b" name="enabled" direction="in"/></method>
     <method name="LoadIslet"/>
     <method name="Hover"><arg type="s" name="target" direction="in"/><arg type="b" name="found" direction="out"/></method>
@@ -265,5 +266,13 @@ export default class IsletProbe extends Extension {
     SetSetting(key, value) {
         const ext = Main.extensionManager.lookup(ISLET_UUID);
         ext.stateObj.getSettings().set_value(key, value);
+    }
+
+    // Đặt hình nền của phiên ẩn (dconf tạm), dùng cho ảnh demo. Không đụng phiên thật.
+    SetWallpaper(uri) {
+        const bg = new Gio.Settings({schema_id: 'org.gnome.desktop.background'});
+        bg.set_string('picture-uri', uri);
+        bg.set_string('picture-uri-dark', uri);
+        bg.set_string('picture-options', 'zoom');
     }
 }

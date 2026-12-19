@@ -129,3 +129,14 @@ Script dừng ở lỗi đầu tiên và in tiêu đề từng bước. CI chạ
 2. Cập nhật `CHANGELOG.md`: chuyển mục `[Unreleased]` thành mục version mới kèm ngày.
 3. Commit, rồi đẩy tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
 4. Workflow `release.yml` chạy khi có tag `v*`: kiểm, đóng gói, tạo GitHub Release kèm file tải về.
+
+## Ảnh trong README
+
+Ảnh và GIF trong `docs/assets` chụp từ GNOME Shell ẩn với daemon giả, không chụp màn hình thật:
+
+```sh
+tests/extension/run-headless.sh --demo                         # kịch bản tests/extension/demo.py, ra target/extension-demo
+python3 -I scripts/make-readme-media.py target/extension-demo  # cắt, bo góc, đổ bóng, ghi docs/assets
+```
+
+Logo `docs/assets/logo.svg` vẽ tay, sửa trực tiếp.

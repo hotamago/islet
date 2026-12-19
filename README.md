@@ -1,28 +1,90 @@
-# Islet
+<p align="center">
+  <img src="docs/assets/logo.svg" width="128" alt="Logo Islet">
+</p>
 
-[![CI](https://github.com/hotamago/islet/actions/workflows/ci.yml/badge.svg)](https://github.com/hotamago/islet/actions/workflows/ci.yml)
+<h1 align="center">Islet</h1>
 
-Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey xbot" hoặc phím tắt, một hòn đảo nhỏ thả
-xuống từ mép trên màn hình. Lớp 1 làm lệnh nhanh ngay trên máy. Lớp 2 chuyển câu không khớp cho một phiên Claude Code
-cố định. Kết quả và đoạn đầu câu trả lời được đọc thành tiếng bằng giọng chạy cục bộ.
+<p align="center">
+  Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey xbot" hoặc phím tắt, một hòn đảo nhỏ thả xuống từ mép trên màn hình.
+</p>
+
+<p align="center">
+  <a href="https://github.com/hotamago/islet/actions/workflows/ci.yml"><img src="https://github.com/hotamago/islet/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="Giấy phép MIT">
+  <img src="https://img.shields.io/badge/GNOME-50-4a86cf.svg" alt="GNOME 50">
+  <img src="https://img.shields.io/badge/rust-1.90%2B-dea584.svg" alt="Rust 1.90+">
+</p>
+
+<p align="center">
+  <img src="docs/assets/demo.gif" width="720" alt="Demo Islet">
+</p>
+
+## Tính năng
+
+- ⚡ **Lệnh nhanh cục bộ:** nhận dạng tiếng Việt, khớp câu mẫu và đọc thành tiếng chạy ngay trên máy, không cần mạng.
+- 🤖 **Claude Code lớp 2:** câu không khớp lớp 1 được chuyển cho một phiên Claude Code cố định.
+- 🔊 **Đọc thành tiếng:** kết quả lớp 1, câu hỏi lại và đoạn đầu câu trả lời được đọc bằng giọng chạy cục bộ.
+- 🛑 **Huỷ mọi lúc:** nói "huỷ", bấm Esc hay nút đóng. Đang đọc thì nói "hey xbot" để cắt lời.
+- 🔒 **Riêng tư:** âm thanh xử lý cục bộ, chỉ câu rơi xuống lớp 2 mới được gửi lên Claude.
+
+## Ảnh chụp
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/shot-listening.png" width="420" alt="Đang nghe"><br><b>Đang nghe:</b> sóng âm theo giọng nói.</td>
+    <td align="center"><img src="docs/assets/shot-done.png" width="420" alt="Kết quả lớp 1"><br><b>Kết quả lớp 1:</b> "Đã chụp màn hình".</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/shot-answer.png" width="420" alt="Claude trả lời"><br><b>Claude trả lời:</b> chữ chảy dần vào hòn đảo.</td>
+    <td align="center"><img src="docs/assets/shot-confirm.png" width="420" alt="Hỏi lại"><br><b>Hỏi lại:</b> lệnh nguy hiểm hỏi trước khi làm.</td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/assets/shot-light.png" width="420" alt="Chủ đề sáng"><br><b>Chủ đề sáng:</b> giao diện theo màu hệ thống.</td>
+    <td></td>
+  </tr>
+</table>
 
 ## Cách hoạt động
 
 Một lần gọi đi qua các bước sau.
 
-```
-gọi: "hey xbot" hoặc phím tắt
-  -> nghe, cắt câu khi im lặng (VAD)
-  -> nhận dạng tiếng Việt, chạy cục bộ (ASR)
-  -> khớp câu mẫu (lớp 1)
-       khớp      -> chạy hành động, hiện và đọc kết quả ngắn
-       không khớp -> hiện câu 1,2 s cho kịp huỷ, rồi gửi phiên Claude (lớp 2)
-                     chữ trả về chảy dần vào hòn đảo, đoạn đầu được đọc lên
-  -> huỷ được: nói "huỷ", Esc, bấm nút đóng; lúc đang đọc thì "hey xbot", Esc hay nút đóng cắt tiếng
+```mermaid
+flowchart TD
+    call["Gọi: hey xbot hoặc phím tắt"] --> listen["Nghe, cắt câu khi im lặng (VAD)"]
+    listen --> asr["Nhận dạng tiếng Việt, chạy cục bộ (ASR)"]
+    asr --> match["Khớp câu mẫu (lớp 1)"]
+    match -->|"khớp"| layer1["Chạy hành động, hiện và đọc kết quả ngắn"]
+    match -->|"không khớp"| grace["Hiện câu 1,2 s cho kịp huỷ"]
+    grace --> layer2["Gửi phiên Claude (lớp 2)"]
+    layer2 --> answer["Chữ trả về chảy dần vào hòn đảo, đoạn đầu được đọc lên"]
+    layer1 --> hide["Thu hòn đảo"]
+    answer --> hide
+    cancel["Huỷ: nói huỷ, Esc, nút đóng"] -.-> listen
+    cancel -.-> grace
+    cancel -.-> layer2
+    cancel -.-> answer
+    cancel -.-> hide
 ```
 
 Daemon Rust chạy dưới systemd --user, giữ micro và các model. Extension GNOME Shell vẽ hòn đảo và làm các việc chỉ
 shell làm được. Hai bên nói chuyện qua D-Bus.
+
+```mermaid
+flowchart LR
+    subgraph daemon["Daemon Rust (systemd --user)"]
+        core["islet: máy trạng thái, D-Bus, hành động"]
+        audio["islet-audio: KWS, VAD, ASR, TTS"]
+        nlu["islet-nlu: khớp câu mẫu"]
+        claude["islet-claude: phiên Claude Code"]
+        core --- audio
+        core --- nlu
+        core --- claude
+    end
+    mic["Micro (PipeWire)"] --> core
+    core <-->|"D-Bus"| ext["Extension GNOME Shell: hòn đảo, phím tắt, hành động"]
+    core --> speaker["Loa (giọng đọc cục bộ)"]
+    core --> cli["claude CLI (stream-json)"]
+```
 
 ## Cần gì
 
