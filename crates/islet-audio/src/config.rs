@@ -277,7 +277,7 @@ impl Default for TtsConfig {
             online_provider: OnlineTtsProvider::Edge,
             edge_voice: "vi-VN-HoaiMyNeural".into(),
             elevenlabs_model: "eleven_flash_v2_5".into(),
-            elevenlabs_voice: "21m00Tcm4TlvDq8ikWAM".into(),
+            elevenlabs_voice: "EXAVITQu4vr4xnSDxMaL".into(),
             elevenlabs_url: None,
             elevenlabs_api_key: None,
             online_lang: "vi".into(),

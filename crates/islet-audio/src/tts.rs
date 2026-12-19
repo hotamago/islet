@@ -204,6 +204,8 @@ struct Shared {
     buf: Mutex<VecDeque<f32>>,
     /// Mức âm của khối vừa phát (bit của f32).
     level: AtomicU32,
+    /// Lỗi TTS online gần nhất (xoá khi gọi online thành công hoặc đổi cấu hình).
+    last_online_error: Mutex<Option<String>>,
 }
 
 struct Ctl {
@@ -261,6 +263,7 @@ impl Speaker {
             epoch: AtomicU64::new(0),
             buf: Mutex::new(VecDeque::new()),
             level: AtomicU32::new(0),
+            last_online_error: Mutex::new(None),
         });
         let on_event = Arc::new(Mutex::new(on_event));
         let (tx, rx) = mpsc::channel::<SynthMsg>();
@@ -362,6 +365,11 @@ impl Speaker {
     /// Đang có lượt đọc chưa xong.
     pub fn is_speaking(&self) -> bool {
         lock(&self.shared.ctl).active
+    }
+
+    /// Lỗi TTS online gần nhất (nếu có).
+    pub fn last_online_error(&self) -> Option<String> {
+        lock(&self.shared.last_online_error).clone()
     }
 
     /// Dừng và chờ các luồng nền kết thúc.
@@ -497,6 +505,7 @@ impl SynthLoop {
         }
         self.cfg = cfg;
         self.online_failed_at = None;
+        *lock(&self.shared.last_online_error) = None;
     }
 
     fn play_earcon(&mut self, kind: Earcon) -> Result<(), AudioError> {
@@ -613,17 +622,22 @@ impl SynthLoop {
                 match self.fetch_online_chunk(chunk) {
                     Ok((samples, rate)) => {
                         self.online_failed_at = None;
+                        *lock(&self.shared.last_online_error) = None;
                         if !self.push_pcm(&samples, rate, job.epoch)? {
                             return Ok(());
                         }
                     }
                     Err(e) if self.cfg.mode == TtsMode::Auto => {
                         self.online_failed_at = Some(Instant::now());
+                        *lock(&self.shared.last_online_error) = Some(e.to_string());
                         tracing::info!("TTS online ({:?}) lỗi ({e}), chuyển sang offline", self.cfg.online_provider);
                         fallback_rest = Some(chunks[idx..].join(" "));
                         break;
                     }
-                    Err(e) => return Err(e),
+                    Err(e) => {
+                        *lock(&self.shared.last_online_error) = Some(e.to_string());
+                        return Err(e);
+                    }
                 }
             }
             if let Some(rest) = fallback_rest {

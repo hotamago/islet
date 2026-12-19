@@ -5,6 +5,8 @@ import Adw from 'gi://Adw';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
+import {setEntryText} from './client.js';
+
 const THEMES = [
     ['auto', 'Tự động'],
     ['dark', 'Tối'],
@@ -93,7 +95,7 @@ class AppearancePage extends Adw.PreferencesPage {
         this.indicatorSwitch.set_active(this._settings.get_boolean('show-indicator'));
         this.offsetRow.set_value(this._settings.get_int('top-offset'));
         const shortcuts = this._settings.get_strv('activate-shortcut');
-        this.shortcutRow.set_text(shortcuts[0] ?? '');
+        setEntryText(this.shortcutRow, shortcuts[0] ?? '');
         this._guard = false;
     }
 

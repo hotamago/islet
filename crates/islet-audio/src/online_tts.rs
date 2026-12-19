@@ -41,7 +41,7 @@ impl ElevenLabsTts {
             .ok_or_else(|| AudioError::Output("chưa nhập API key ElevenLabs".into()))?
             .to_owned();
         let voice_id = cfg.elevenlabs_voice.trim();
-        let voice_id = if voice_id.is_empty() { "21m00Tcm4TlvDq8ikWAM" } else { voice_id }.to_owned();
+        let voice_id = if voice_id.is_empty() { "EXAVITQu4vr4xnSDxMaL" } else { voice_id }.to_owned();
         let model_id = cfg.elevenlabs_model.trim();
         let model_id = if model_id.is_empty() { "eleven_flash_v2_5" } else { model_id }.to_owned();
         let base_url = cfg
@@ -83,11 +83,18 @@ impl ElevenLabsTts {
             .send_string(&payload);
         let resp = match result {
             Ok(r) => r,
-            Err(ureq::Error::Status(code @ (401 | 402 | 429), _)) => {
-                return Err(AudioError::Output(format!("ElevenLabs hết quota hoặc sai API key (HTTP {code})")));
-            }
-            Err(ureq::Error::Status(code, _)) => {
-                return Err(AudioError::Output(format!("ElevenLabs trả HTTP {code}")));
+            Err(ureq::Error::Status(code, resp)) => {
+                let detail = resp.into_string().ok().and_then(|s| extract_elevenlabs_error(&s));
+                return match (code, detail) {
+                    (401 | 402 | 429, Some(msg)) => {
+                        Err(AudioError::Output(format!("ElevenLabs lỗi (HTTP {code}): {msg}")))
+                    }
+                    (401 | 402 | 429, None) => {
+                        Err(AudioError::Output(format!("ElevenLabs hết quota hoặc sai API key (HTTP {code})")))
+                    }
+                    (_, Some(msg)) => Err(AudioError::Output(format!("ElevenLabs trả HTTP {code}: {msg}"))),
+                    (_, None) => Err(AudioError::Output(format!("ElevenLabs trả HTTP {code}"))),
+                };
             }
             Err(e) => return Err(AudioError::Output(format!("ElevenLabs lỗi kết nối: {e}"))),
         };
@@ -197,6 +204,14 @@ impl OnlineTts {
         }
         Ok((out, out_rate.unwrap_or(24_000)))
     }
+}
+
+fn extract_elevenlabs_error(body: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(body).ok()?;
+    let detail = val.get("detail")?;
+    let msg = detail.get("message").and_then(|v| v.as_str()).or_else(|| detail.as_str())?;
+    let msg = msg.trim();
+    (!msg.is_empty()).then(|| msg.to_owned())
 }
 
 /// Mã hoá URL chuẩn RFC 3986 cho UTF-8.
@@ -394,7 +409,15 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            for status in ["401 Unauthorized", "402 Payment Required", "429 Too Many Requests"] {
+            let responses = [
+                ("401 Unauthorized", "no"),
+                (
+                    "402 Payment Required",
+                    r#"{"detail":{"message":"Free users cannot use library voices via the API."}}"#,
+                ),
+                ("429 Too Many Requests", "no"),
+            ];
+            for (status, body) in responses {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut all = Vec::new();
                     let mut buf = [0u8; 4096];
@@ -412,7 +435,10 @@ mod tests {
                         }
                     }
                     let _ = tx.send(String::from_utf8_lossy(&all).into_owned());
-                    let resp = format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\nno");
+                    let resp = format!(
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        body.len()
+                    );
                     let _ = stream.write_all(resp.as_bytes());
                 }
             }
@@ -428,7 +454,14 @@ mod tests {
         let client = ElevenLabsTts::new(&cfg).unwrap();
         for code in ["401", "402", "429"] {
             let err = client.synth("xin chào").unwrap_err().to_string();
-            assert!(err.contains(code) && err.contains("quota"), "{err}");
+            if code == "402" {
+                assert!(
+                    err.contains("402") && err.contains("Free users cannot use library voices via the API."),
+                    "{err}"
+                );
+            } else {
+                assert!(err.contains(code) && err.contains("quota"), "{err}");
+            }
             let req = rx.recv().unwrap();
             assert!(req.starts_with("POST /v1/text-to-speech/voice-abc?output_format=mp3_24000_48"), "{req}");
             assert!(req.to_ascii_lowercase().contains("xi-api-key: secret-key-123"), "{req}");

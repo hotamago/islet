@@ -3,8 +3,11 @@
 // Nhận SettingsClient qua tham số để test dựng được trang mà không cần lớp ExtensionPreferences.
 
 import Adw from 'gi://Adw';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
+
+import {setEntryText} from './client.js';
 
 const MODES = [
     ['auto', 'Online + Offline'],
@@ -45,6 +48,7 @@ class SpeechPage extends Adw.PreferencesPage {
         this._piperModels = [];
         this._guard = false;
         this._loading = false;
+        this._testRefreshId = 0;
 
         // --- Nhóm Chế độ ---
         this.modeGroup = new Adw.PreferencesGroup({
@@ -115,6 +119,23 @@ class SpeechPage extends Adw.PreferencesPage {
         this.elevenVoiceRow.connect('apply', () => this._onElevenVoiceApply());
         this.onlineGroup.add(this.elevenVoiceRow);
 
+        this.elevenHintRow = new Adw.ActionRow({
+            title: 'Lưu ý gói miễn phí ElevenLabs',
+            subtitle: 'API miễn phí chỉ dùng được giọng mặc định (vd. Sarah EXAVITQu4vr4xnSDxMaL, Lily pFZP5JQG7iQjIQuC4Bku, George JBFqnCBsd6RMkjVDRZzb), không dùng được giọng Voice Library.',
+            visible: false,
+        });
+        this.onlineGroup.add(this.elevenHintRow);
+
+        this.onlineErrorRow = new Adw.ActionRow({
+            title: 'Giọng Online vừa lỗi (đang dự phòng Offline)',
+            visible: false,
+        });
+        this.onlineErrorRow.add_prefix(new Gtk.Image({
+            icon_name: 'dialog-warning-symbolic',
+            valign: Gtk.Align.CENTER,
+        }));
+        this.onlineGroup.add(this.onlineErrorRow);
+
         // --- Nhóm Offline ---
         this.offlineGroup = new Adw.PreferencesGroup({title: 'Giọng đọc Offline'});
         this.add(this.offlineGroup);
@@ -141,7 +162,15 @@ class SpeechPage extends Adw.PreferencesPage {
         this.offlineGroup.add(this.piperModelRow);
 
         this._client.connect('daemon-changed', (_client, running) => this._onDaemonChanged(running));
+        this.connect('destroy', () => this._clearTestRefresh());
         this._reload();
+    }
+
+    _clearTestRefresh() {
+        if (this._testRefreshId) {
+            GLib.source_remove(this._testRefreshId);
+            this._testRefreshId = 0;
+        }
     }
 
     _toast(message) {
@@ -207,8 +236,13 @@ class SpeechPage extends Adw.PreferencesPage {
         this.elevenClearKeyButton.visible = !!speech.elevenlabs_has_key;
         this.elevenModelRow.visible = isEleven;
         this.elevenVoiceRow.visible = isEleven;
-        this.elevenModelRow.set_text(speech.elevenlabs_model ?? '');
-        this.elevenVoiceRow.set_text(speech.elevenlabs_voice ?? '');
+        this.elevenHintRow.visible = isEleven;
+        setEntryText(this.elevenModelRow, speech.elevenlabs_model ?? '');
+        setEntryText(this.elevenVoiceRow, speech.elevenlabs_voice ?? '');
+
+        const onlineErr = (speech.online_error ?? '').trim();
+        this.onlineErrorRow.visible = speech.mode !== 'offline' && !!onlineErr;
+        this.onlineErrorRow.subtitle = onlineErr;
 
         const offIdx = OFFLINE_PROVIDERS.findIndex(([v]) => v === speech.offline_provider);
         this.offlineProviderRow.set_selected(offIdx >= 0 ? offIdx : 0);
@@ -273,7 +307,7 @@ class SpeechPage extends Adw.PreferencesPage {
         if (!key)
             return;
         await this._setSpeech({elevenlabs_api_key: key});
-        this.elevenKeyRow.set_text('');
+        setEntryText(this.elevenKeyRow, '');
         this._toast('Đã lưu API key ElevenLabs');
     }
 
@@ -287,6 +321,7 @@ class SpeechPage extends Adw.PreferencesPage {
         if (model === (this._speech?.elevenlabs_model ?? ''))
             return;
         await this._setSpeech({elevenlabs_model: model});
+        this._toast('Đã lưu Model ElevenLabs');
     }
 
     async _onElevenVoiceApply() {
@@ -294,6 +329,7 @@ class SpeechPage extends Adw.PreferencesPage {
         if (voice === (this._speech?.elevenlabs_voice ?? ''))
             return;
         await this._setSpeech({elevenlabs_voice: voice});
+        this._toast('Đã lưu Voice ID ElevenLabs');
     }
 
     async _onOfflineProviderSelected() {
@@ -324,8 +360,14 @@ class SpeechPage extends Adw.PreferencesPage {
     }
 
     async _onTest() {
+        this._clearTestRefresh();
         try {
             await this._client.testSpeech('');
+            this._testRefreshId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 2500, () => {
+                this._testRefreshId = 0;
+                this._reload();
+                return GLib.SOURCE_REMOVE;
+            });
         } catch (e) {
             this._toast(e.message);
         }

@@ -136,7 +136,7 @@ online_provider = "edge"
 edge_voice = "vi-VN-HoaiMyNeural"
 # Model và Voice ID cho ElevenLabs (API key lưu riêng ở ~/.config/agent-secrets/elevenlabs.apikey, quyền 600).
 elevenlabs_model = "eleven_flash_v2_5"
-elevenlabs_voice = "21m00Tcm4TlvDq8ikWAM"
+elevenlabs_voice = "EXAVITQu4vr4xnSDxMaL"
 # Ngôn ngữ cho Google Translate TTS.
 online_lang = "vi"
 # Thời gian chờ mỗi yêu cầu TTS online (ms).

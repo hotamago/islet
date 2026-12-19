@@ -6,6 +6,8 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
+import {setEntryText} from './client.js';
+
 const MAX_HEARD = 30;
 
 function removeChild(group, widget) {
@@ -389,7 +391,7 @@ class WakePage extends Adw.PreferencesPage {
         const text = this.addEntry.get_text().trim().toUpperCase();
         if (!text)
             return;
-        this.addEntry.set_text('');
+        setEntryText(this.addEntry, '');
         if (this._keywords.includes(text))
             return;
         this._keywords.push(text);

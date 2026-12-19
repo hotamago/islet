@@ -292,15 +292,18 @@ async function main() {
         count = readCalls().length;
         speechPage.elevenKeyRow.set_text('test-el-key');
         speechPage.elevenKeyRow.emit('apply');
-        await waitFor(() => speechPage._speech?.elevenlabs_has_key === true, 5000);
+        await waitFor(() => speechPage._speech?.elevenlabs_has_key === true && speechPage.elevenKeyRow.get_text() === '', 5000);
         check('lưu API key ElevenLabs thành công',
-            callsSince(count, 'SetSpeech')[0]?.args?.[0]?.elevenlabs_api_key === 'test-el-key');
+            callsSince(count, 'SetSpeech')[0]?.args?.[0]?.elevenlabs_api_key === 'test-el-key' &&
+            speechPage.elevenKeyRow.get_text() === '' &&
+            speechPage.elevenKeyRow.get_show_apply_button() === true);
 
         count = readCalls().length;
         speechPage.elevenModelRow.set_text('eleven_multilingual_v2');
         speechPage.elevenModelRow.emit('apply');
         await waitFor(() => speechPage._speech?.elevenlabs_model === 'eleven_multilingual_v2', 5000);
-        check('đổi model ElevenLabs gọi SetSpeech', true);
+        check('đổi model ElevenLabs gọi SetSpeech',
+            speechPage.elevenModelRow.get_text() === 'eleven_multilingual_v2');
 
         count = readCalls().length;
         speechPage.vieneuVoiceRow.set_selected(1);

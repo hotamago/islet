@@ -141,7 +141,7 @@ class Daemon:
             "online_provider": "edge",
             "edge_voice": "vi-VN-HoaiMyNeural",
             "elevenlabs_model": "eleven_flash_v2_5",
-            "elevenlabs_voice": "21m00Tcm4TlvDq8ikWAM",
+            "elevenlabs_voice": "EXAVITQu4vr4xnSDxMaL",
             "elevenlabs_has_key": False,
             "offline_provider": "vieneu",
             "vieneu_voice": "Trúc Ly",
@@ -149,6 +149,7 @@ class Daemon:
             "piper_models": ["tts-vi-25hours", "tts-vi-vais1000", "tts-vi-vivos"],
             "edge_ready": True,
             "vieneu_ready": True,
+            "online_error": "",
         }
         self.keywords = list(DEFAULT_KEYWORDS)
         self.threshold = DEFAULT_THRESHOLD
@@ -267,6 +268,7 @@ class Daemon:
             "piper_models": GLib.Variant("as", s["piper_models"]),
             "edge_ready": GLib.Variant("b", s["edge_ready"]),
             "vieneu_ready": GLib.Variant("b", s["vieneu_ready"]),
+            "online_error": GLib.Variant("s", s["online_error"]),
         }
 
     def _set_speech(self, changes: dict) -> dict:

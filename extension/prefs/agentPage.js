@@ -6,6 +6,8 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
+import {setEntryText} from './client.js';
+
 const SESSION_PAGE_SIZE = 15;
 const SESSION_MAX = 50;
 
@@ -296,7 +298,7 @@ class AgentPage extends Adw.PreferencesPage {
 
         this.customModelRow.visible = !!options.custom_model;
         if (options.custom_model)
-            this.customModelRow.set_text(options.model ?? '');
+            setEntryText(this.customModelRow, options.model ?? '');
 
         this._efforts = [['', 'Mặc định'], ...(options.efforts ?? [])];
         this._guard = true;

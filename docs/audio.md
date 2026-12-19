@@ -62,7 +62,7 @@ mode = "auto"                        # auto (Online + Offline) | online | offlin
 online_provider = "edge"             # edge (mặc định) | elevenlabs | google
 edge_voice = "vi-VN-HoaiMyNeural"    # vi-VN-HoaiMyNeural (Nữ) | vi-VN-NamMinhNeural (Nam)
 elevenlabs_model = "eleven_flash_v2_5"
-elevenlabs_voice = "21m00Tcm4TlvDq8ikWAM"
+elevenlabs_voice = "EXAVITQu4vr4xnSDxMaL"
 # API key ElevenLabs chỉ lưu trong ~/.config/agent-secrets/elevenlabs.apikey (quyền 600), không ghi vào TOML.
 online_lang = "vi"                   # ngôn ngữ Google Translate TTS
 online_timeout_ms = 5000

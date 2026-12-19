@@ -9,6 +9,19 @@ export const DAEMON_NAME = 'io.github.hotamago.Islet';
 export const DAEMON_PATH = '/io/github/hotamago/Islet';
 export const SETTINGS_IFACE = 'io.github.hotamago.Islet1.Settings';
 
+// Cập nhật chữ cho Adw.EntryRow / PasswordEntryRow mà không làm bật lại nút Apply (✓).
+export function setEntryText(row, value) {
+    const next = value ?? '';
+    if (row.get_text() === next)
+        return;
+    const hadApply = row.get_show_apply_button();
+    if (hadApply)
+        row.set_show_apply_button(false);
+    row.set_text(next);
+    if (hadApply)
+        row.set_show_apply_button(true);
+}
+
 const SettingsIface = `
 <node>
   <interface name="io.github.hotamago.Islet1.Settings">

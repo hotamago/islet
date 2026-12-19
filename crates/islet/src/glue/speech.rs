@@ -35,6 +35,10 @@ impl SpeechControl {
         s.say(u64::MAX / 2, text);
         Ok(())
     }
+
+    pub fn last_online_error(&self) -> Option<String> {
+        self.speaker.as_ref().and_then(|s| s.last_online_error())
+    }
 }
 
 pub struct SpeechBridge {

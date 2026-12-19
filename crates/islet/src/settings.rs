@@ -92,6 +92,7 @@ pub struct SpeechInfo {
     pub piper_models: Vec<String>,
     pub edge_ready: bool,
     pub vieneu_ready: bool,
+    pub online_error: String,
 }
 
 fn tts_mode_str(m: TtsMode) -> &'static str {
@@ -207,6 +208,7 @@ pub fn speech_map(info: &SpeechInfo) -> Result<HashMap<String, OwnedVariant>, Se
     map.insert("piper_models".to_owned(), owned(info.piper_models.clone())?);
     map.insert("edge_ready".to_owned(), OwnedVariant::from(info.edge_ready));
     map.insert("vieneu_ready".to_owned(), OwnedVariant::from(info.vieneu_ready));
+    map.insert("online_error".to_owned(), owned(info.online_error.clone())?);
     Ok(map)
 }
 
@@ -456,6 +458,7 @@ impl SettingsService {
             piper_models: islet_audio::list_piper_models(&models_dir),
             edge_ready: islet_audio::check_edge(&tts),
             vieneu_ready: islet_audio::check_vieneu(&tts),
+            online_error: self.speech.last_online_error().unwrap_or_default(),
         }
     }
 
