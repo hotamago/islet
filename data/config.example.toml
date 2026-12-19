@@ -74,6 +74,10 @@ speak_typed = false
 max_chars = 500
 # Đọc xong mà đã quá giờ thu thì hiện thêm bao lâu (ms) rồi thu.
 linger_ms = 1500
+# Phát âm báo nhẹ khi bắt từ đánh thức, hỏi xác nhận và báo lỗi.
+earcon = true
+# Tự nghe nối tiếp sau khi agent trả lời: "off", "question" (khi kết thúc bằng "?"), hoặc "always".
+followup = "question"
 
 [audio]
 # Thư mục model (scripts/fetch-models.sh tải về đây). Chi tiết từng khoá: docs/audio.md

@@ -5,6 +5,10 @@
     <value nick="dark" value="1"/>
     <value nick="light" value="2"/>
   </enum>
+  <enum id="org.gnome.shell.extensions.islet.Avatar">
+    <value nick="neko" value="0"/>
+    <value nick="orb" value="1"/>
+  </enum>
   <schema id="org.gnome.shell.extensions.islet" path="/org/gnome/shell/extensions/islet/">
     <key name="activate-shortcut" type="as">
       <default><![CDATA[['<Super><Alt>space']]]></default>
@@ -15,6 +19,16 @@
       <default>'auto'</default>
       <summary>Màu hòn đảo</summary>
       <description>auto theo kiểu màu của hệ thống (org.gnome.desktop.interface color-scheme), dark hoặc light thì cố định.</description>
+    </key>
+    <key name="avatar" enum="org.gnome.shell.extensions.islet.Avatar">
+      <default>'neko'</default>
+      <summary>Biểu tượng hòn đảo</summary>
+      <description>neko (mèo Neko vẽ bằng Cairo) hoặc orb (quả cầu Siri).</description>
+    </key>
+    <key name="show-indicator" type="b">
+      <default>true</default>
+      <summary>Hiện biểu tượng trên thanh trên cùng</summary>
+      <description>Hiện menu nhanh của Islet trên thanh trên cùng để tạm tắt micro, bật/tắt YOLO hoặc mở Cài đặt.</description>
     </key>
     <key name="top-offset" type="i">
       <range min="0" max="200"/>

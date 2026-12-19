@@ -44,12 +44,16 @@ XML = """
       <arg type="s" name="choice" direction="in"/>
     </method>
     <method name="SubmitText"><arg type="s" name="text" direction="in"/></method>
+    <method name="StopSpeaking"/>
+    <method name="SetMicPaused"><arg type="b" name="paused" direction="in"/></method>
     <property name="State" type="s" access="read"/>
+    <property name="MicPaused" type="b" access="read"/>
     <signal name="StateChanged"><arg type="s" name="state"/><arg type="a{sv}" name="data"/></signal>
     <signal name="Level"><arg type="d" name="level"/></signal>
     <signal name="Transcript"><arg type="s" name="text"/><arg type="b" name="final"/></signal>
     <signal name="ReplyDelta"><arg type="s" name="text"/></signal>
     <signal name="Speaking"><arg type="b" name="speaking"/></signal>
+    <signal name="MicPaused"><arg type="b" name="paused"/></signal>
   </interface>
 </node>
 """
@@ -74,6 +78,7 @@ class Daemon:
     def __init__(self) -> None:
         self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
         self.state = "idle"
+        self.mic_paused = False
         self.calls: list[tuple[str, tuple]] = []
         self.checks: list[tuple[bool, str, str]] = []
         node = Gio.DBusNodeInfo.new_for_xml(XML)
@@ -97,8 +102,15 @@ class Daemon:
         if method == "Cancel" and self.state != "idle":
             # Như daemon thật (core.rs cancel): đang idle thì không phát gì, còn lại về idle.
             GLib.idle_add(lambda: self.set_state("idle") or False)
+        elif method == "StopSpeaking":
+            GLib.idle_add(lambda: self.speaking(False) or False)
+        elif method == "SetMicPaused":
+            self.mic_paused = bool(args[0])
+            GLib.idle_add(lambda: self.emit("MicPaused", "(b)", self.mic_paused) or False)
 
-    def _on_get(self, *_a):
+    def _on_get(self, _conn, _sender, _path, _iface, prop):
+        if prop == "MicPaused":
+            return GLib.Variant("b", self.mic_paused)
         return GLib.Variant("s", self.state)
 
     def emit(self, signal: str, sig: str, *args) -> None:
@@ -322,7 +334,8 @@ def scenario(d: Daemon):
     yield 0.3
     insp = d.inspect()
     d.check("cập nhật cùng trạng thái giữ nguyên chữ trả lời",
-            insp["reply"] and "Muốn em nhắc" in insp["reply"] and insp["pillText"] == "Đang chạy Bash: ls", insp)
+            insp["reply"] and "Muốn em nhắc" in insp["reply"] and insp["pillText"].startswith("Đang chạy Bash: ls"),
+            insp)
 
     long_text = "\n\n" + "\n".join(f"- Dòng thử số {i} để kiểm thanh cuộn và chiều cao tối đa của thẻ." for i in range(40))
     for i in range(0, len(long_text), 40):
@@ -365,6 +378,11 @@ def scenario(d: Daemon):
         yield 0.05
     insp = d.inspect()
     d.check("đang đọc thì quả cầu nhịp theo giọng", insp["orbMode"] == "listen", insp["orbMode"])
+    n = len(d.calls)
+    d.check("bấm được nút tắt tiếng đọc", d.click("islet-mute"))
+    yield 0.4
+    d.check("nút tắt tiếng gửi StopSpeaking mà giữ nguyên thẻ",
+            d.called("StopSpeaking", n) and d.inspect()["card"]["visible"], d.calls[n:])
     d.speaking(False)
     yield 0.2
     insp = d.inspect()
@@ -591,7 +609,7 @@ def scenario(d: Daemon):
     d.set_state("listening")
     yield 0.6
     d.set_state("answering", layer=2, transcript="thử chủ đề sáng")
-    d.reply("Đây là thẻ trả lời ở **chủ đề sáng**. Viên thuốc giữ màu tối như một hòn đảo.")
+    d.reply("Đây là thẻ trả lời ở **chủ đề sáng**. Xem [tài liệu](https://example.com) nhé.\n\n> Ghi chú ngắn gọn\n\n```sh\necho hello\n```")
     yield 0.8
     d.snap("09-light")
     d.key("escape")

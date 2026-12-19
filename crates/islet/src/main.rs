@@ -292,6 +292,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     let (in_tx, in_rx) = mpsc::unbounded_channel();
     let (ui_tx, ui_rx) = mpsc::unbounded_channel();
     let state_name = Arc::new(Mutex::new("idle".to_string()));
+    let mic_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
     // Cấu hình từ đánh thức hiệu lực (cài đặt trong cửa sổ cài đặt đè config.toml) cho engine và dịch vụ cài đặt.
     let wake_cfg = settings::wake_settings(&cfg, Some(&store));
@@ -307,7 +308,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
         glue::start_agent(&cfg, &store, in_tx.clone(), ui_tx.clone(), !no_claude && cfg.claude.enabled, yolo.clone());
     let conn = zbus::connection::Builder::session()
         .name(BUS_NAME)
-        .serve_at(OBJECT_PATH, IsletIface::new(in_tx.clone(), state_name.clone()))
+        .serve_at(OBJECT_PATH, IsletIface::new(in_tx.clone(), state_name.clone(), mic_paused.clone()))
         .serve_at(OBJECT_PATH, SettingsIface::new(service, agent_control))
         .build()
         .await
@@ -332,6 +333,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
         inputs: in_tx,
         store: Some(store),
         state_name,
+        mic_paused,
     };
     let core = Core::new(CoreConfig::from_config(&cfg, yolo), actions, ports);
     tracing::info!("islet sẵn sàng");

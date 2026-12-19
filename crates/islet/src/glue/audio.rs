@@ -38,6 +38,7 @@ impl AudioPort for AudioBridge {
         // Lõi gọi (phím tắt, câu gõ) trong lúc đang nghe thử: dừng thử trước, rồi mới nghe câu.
         self.wake.core_mode(mode);
         self.engine.set_mode(match mode {
+            AudioMode::Paused => Mode::Paused,
             AudioMode::WaitWake => Mode::WaitWake,
             AudioMode::Listen => Mode::Listen,
             AudioMode::Barge => Mode::Barge,

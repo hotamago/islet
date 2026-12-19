@@ -449,6 +449,20 @@ async function main() {
         await sleep(200);
         check('trang giao diện ghi theme', settings.get_string('theme') === 'dark',
             settings.get_string('theme'));
+        check('avatar mặc định là neko', settings.get_string('avatar') === 'neko',
+            settings.get_string('avatar'));
+        appearancePage.avatarRow.set_selected(1);
+        await sleep(200);
+        check('trang giao diện ghi avatar orb', settings.get_string('avatar') === 'orb',
+            settings.get_string('avatar'));
+        appearancePage.avatarRow.set_selected(0);
+        await sleep(200);
+        check('trang giao diện ghi avatar neko', settings.get_string('avatar') === 'neko',
+            settings.get_string('avatar'));
+        check('indicator mặc định bật', settings.get_boolean('show-indicator') === true);
+        appearancePage.indicatorSwitch.set_active(false);
+        await sleep(200);
+        check('trang giao diện tắt indicator', settings.get_boolean('show-indicator') === false);
         appearancePage.offsetRow.set_value(42);
         await sleep(200);
         check('trang giao diện ghi top-offset', settings.get_int('top-offset') === 42,

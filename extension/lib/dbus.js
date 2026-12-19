@@ -18,7 +18,12 @@ export const DaemonIface = `
     <method name="SubmitText">
       <arg type="s" name="text" direction="in"/>
     </method>
+    <method name="StopSpeaking"/>
+    <method name="SetMicPaused">
+      <arg type="b" name="paused" direction="in"/>
+    </method>
     <property name="State" type="s" access="read"/>
+    <property name="MicPaused" type="b" access="read"/>
     <signal name="StateChanged">
       <arg type="s" name="state"/>
       <arg type="a{sv}" name="data"/>
@@ -35,6 +40,9 @@ export const DaemonIface = `
     </signal>
     <signal name="Speaking">
       <arg type="b" name="speaking"/>
+    </signal>
+    <signal name="MicPaused">
+      <arg type="b" name="paused"/>
     </signal>
   </interface>
 </node>`;

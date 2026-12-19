@@ -2,6 +2,7 @@
 //! Hợp đồng ở docs/design.md mục "Giao diện D-Bus".
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use futures_util::StreamExt;
@@ -23,11 +24,12 @@ pub const SHELL_BUS_NAME: &str = "io.github.hotamago.Islet.Shell";
 pub struct IsletIface {
     inputs: mpsc::UnboundedSender<Input>,
     state: Arc<Mutex<String>>,
+    mic_paused: Arc<AtomicBool>,
 }
 
 impl IsletIface {
-    pub fn new(inputs: mpsc::UnboundedSender<Input>, state: Arc<Mutex<String>>) -> Self {
-        Self { inputs, state }
+    pub fn new(inputs: mpsc::UnboundedSender<Input>, state: Arc<Mutex<String>>, mic_paused: Arc<AtomicBool>) -> Self {
+        Self { inputs, state, mic_paused }
     }
 
     fn push(&self, input: Input) -> fdo::Result<()> {
@@ -67,9 +69,24 @@ impl IsletIface {
         self.push(Input::SubmitText(text))
     }
 
+    /// Dừng đọc thành tiếng ngay nhưng vẫn giữ nguyên thẻ và trạng thái hiện tại.
+    async fn stop_speaking(&self) -> fdo::Result<()> {
+        self.push(Input::StopSpeaking)
+    }
+
+    /// Tạm tắt hoặc bật lại micro khi ở trạng thái rảnh (chế độ riêng tư).
+    async fn set_mic_paused(&self, paused: bool) -> fdo::Result<()> {
+        self.push(Input::SetMicPaused(paused))
+    }
+
     #[zbus(property)]
     async fn state(&self) -> String {
         self.state.lock().map(|s| s.clone()).unwrap_or_default()
+    }
+
+    #[zbus(property)]
+    async fn mic_paused(&self) -> bool {
+        self.mic_paused.load(Ordering::Relaxed)
     }
 
     #[zbus(signal, name = "StateChanged")]
@@ -91,6 +108,9 @@ impl IsletIface {
     /// Bắt đầu hoặc thôi đọc thành tiếng. Trong lúc đọc, `Level` là mức âm của giọng đọc.
     #[zbus(signal, name = "Speaking")]
     async fn emit_speaking(emitter: &SignalEmitter<'_>, speaking: bool) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "MicPaused")]
+    async fn emit_mic_paused(emitter: &SignalEmitter<'_>, paused: bool) -> zbus::Result<()>;
 }
 
 /// Interface cài đặt của daemon (`io.github.hotamago.Islet1.Settings`), cùng object với interface chính. Phần từ
@@ -270,6 +290,7 @@ pub trait Shell {
 pub enum UiVal {
     Str(String),
     U32(u32),
+    Bool(bool),
 }
 
 /// Tin lõi gửi ra giao diện. Một task duy nhất phát lần lượt để giữ đúng thứ tự.
@@ -280,6 +301,7 @@ pub enum UiMsg {
     Transcript { text: String, is_final: bool },
     ReplyDelta(String),
     Speaking(bool),
+    MicPaused(bool),
     WakeTestHeard { text: String, tokens: String, is_final: bool },
     WakeTestHit { keyword: String, phrase: String },
     WakeTestLevel(f64),
@@ -308,6 +330,7 @@ pub async fn run_emitter(
                         let v = match v {
                             UiVal::Str(s) => Variant::from(s.as_str()),
                             UiVal::U32(n) => Variant::from(*n),
+                            UiVal::Bool(b) => Variant::from(*b),
                         };
                         (*k, v)
                     })
@@ -322,6 +345,12 @@ pub async fn run_emitter(
             UiMsg::Transcript { text, is_final } => IsletIface::emit_transcript(&emitter, &text, is_final).await,
             UiMsg::ReplyDelta(t) => IsletIface::emit_reply_delta(&emitter, &t).await,
             UiMsg::Speaking(b) => IsletIface::emit_speaking(&emitter, b).await,
+            UiMsg::MicPaused(b) => {
+                let r = IsletIface::emit_mic_paused(&emitter, b).await;
+                let iface_guard = iface.get().await;
+                let _ = iface_guard.mic_paused_changed(&emitter).await;
+                r
+            }
             UiMsg::WakeTestHeard { text, tokens, is_final } => {
                 SettingsIface::emit_wake_test_heard(&settings_emitter, &text, &tokens, is_final).await
             }

@@ -28,6 +28,9 @@ impl SpeechPort for SpeechBridge {
     fn warm(&mut self) {
         self.speaker.warm();
     }
+    fn earcon(&mut self, kind: islet_audio::Earcon) {
+        self.speaker.play_earcon(kind);
+    }
 }
 
 impl Drop for SpeechBridge {

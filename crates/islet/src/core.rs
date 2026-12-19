@@ -12,12 +12,15 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::actions::{Actions, Executor, Outcome};
 use crate::bus::{UiMsg, UiVal};
+use crate::config::FollowupMode;
 use crate::speech::{self, Feed};
 use crate::store::{InteractionRecord, Store};
 
 /// Chế độ nghe của lớp âm thanh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AudioMode {
+    /// Tạm tắt micro khi rảnh (chế độ riêng tư).
+    Paused,
     /// Chỉ dò từ đánh thức.
     WaitWake,
     /// Nghe một câu lệnh.
@@ -82,6 +85,8 @@ pub enum Input {
     Cancel,
     Respond { request_id: String, allow: bool },
     SubmitText(String),
+    StopSpeaking,
+    SetMicPaused(bool),
     Audio(AudioEvt),
     Agent(AgentEvt),
     Speech(SpeechEvt),
@@ -113,6 +118,8 @@ pub trait SpeechPort: Send {
     fn stop(&mut self);
     /// Sắp cần đọc (lượt gọi bằng giọng vừa bắt đầu): nạp giọng trước.
     fn warm(&mut self) {}
+    /// Phát âm báo ngắn mà không đổi trạng thái đọc.
+    fn earcon(&mut self, _kind: islet_audio::Earcon) {}
 }
 
 pub trait NluPort: Send + Sync {
@@ -140,6 +147,10 @@ pub struct CoreConfig {
     pub speak_max_chars: usize,
     /// Đọc xong thì hiện thêm chừng này rồi mới thu (khi đã quá giờ thu trong lúc đọc).
     pub speak_linger: Duration,
+    /// Phát âm báo nhẹ (earcon).
+    pub earcon: bool,
+    /// Chế độ tự mở nghe câu nối tiếp sau khi agent trả lời.
+    pub followup: FollowupMode,
     /// Tự động cho phép agent chạy công cụ mà không hỏi xác nhận (chia sẻ với bộ giám sát agent).
     pub yolo: Arc<AtomicBool>,
 }
@@ -161,6 +172,8 @@ impl CoreConfig {
             speak_typed: c.speech.speak_typed,
             speak_max_chars: c.speech.max_chars,
             speak_linger: Duration::from_millis(c.speech.linger_ms),
+            earcon: c.speech.earcon,
+            followup: c.speech.followup,
             yolo,
         }
     }
@@ -242,6 +255,7 @@ pub struct Ports {
     pub inputs: UnboundedSender<Input>,
     pub store: Option<Arc<Store>>,
     pub state_name: Arc<Mutex<String>>,
+    pub mic_paused: Arc<AtomicBool>,
 }
 
 pub struct Core {
@@ -252,6 +266,12 @@ pub struct Core {
     epoch: u64,
     turn: Option<Turn>,
     reply_chars: usize,
+    /// Toàn bộ chữ trả lời trong lượt lớp 2 hiện tại (để xét follow-up khi kết thúc bằng `?`).
+    reply_text: String,
+    /// Đang chờ đọc xong để tự mở nghe nối tiếp.
+    followup_pending: bool,
+    /// Tạm tắt micro khi rảnh (chế độ riêng tư).
+    mic_paused: bool,
     last_action: Option<RenderedAction>,
     cancel_intents: Vec<String>,
     confirm_intents: Vec<String>,
@@ -275,7 +295,9 @@ impl Core {
     pub fn new(cfg: CoreConfig, actions: Arc<Actions>, mut p: Ports) -> Self {
         let cancel_intents = actions.intents_with(&[B_CANCEL]);
         let confirm_intents = actions.intents_with(&[B_ALLOW, B_DENY, B_CANCEL]);
-        p.audio.set_mode(AudioMode::WaitWake);
+        let mic_paused = p.mic_paused.load(Ordering::Relaxed);
+        let audio_mode = if mic_paused { AudioMode::Paused } else { AudioMode::WaitWake };
+        p.audio.set_mode(audio_mode);
         Self {
             cfg,
             actions,
@@ -284,6 +306,9 @@ impl Core {
             epoch: 0,
             turn: None,
             reply_chars: 0,
+            reply_text: String::new(),
+            followup_pending: false,
+            mic_paused,
             last_action: None,
             cancel_intents,
             confirm_intents,
@@ -293,7 +318,7 @@ impl Core {
             speech_used: false,
             hide_pending: false,
             feed: None,
-            audio_mode: AudioMode::WaitWake,
+            audio_mode,
         }
     }
 
@@ -322,6 +347,8 @@ impl Core {
                 }
             }
             Input::SubmitText(text) => self.on_text(text),
+            Input::StopSpeaking => self.on_stop_speaking(),
+            Input::SetMicPaused(paused) => self.on_set_mic_paused(paused),
             Input::Audio(AudioEvt::Level(l)) => {
                 if self.st == St::Listening {
                     self.ui(UiMsg::Level(f64::from(l.clamp(0.0, 1.0))));
@@ -376,12 +403,14 @@ impl Core {
             self.finish("superseded");
         }
         self.stop_speaking();
+        self.followup_pending = false;
         self.turn_voice = self.cfg.speak && self.p.speech.available() && (source != "text" || self.cfg.speak_typed);
         if self.turn_voice {
             self.p.speech.warm();
         }
         self.epoch += 1;
         self.reply_chars = 0;
+        self.reply_text.clear();
         self.turn =
             Some(Turn { started: Instant::now(), source, transcript: None, layer: None, intent: None, score: None });
     }
@@ -390,7 +419,39 @@ impl Core {
         // Đang chờ Claude hay đang hỏi quyền thì dừng việc đó trước.
         self.abort_agent_work();
         self.begin_turn(source);
+        if self.cfg.earcon && source != "text" {
+            self.p.speech.earcon(islet_audio::Earcon::Wake);
+        }
         self.set_state(St::Listening, vec![]);
+    }
+
+    fn start_followup_listening(&mut self) {
+        self.begin_turn("followup");
+        if self.cfg.earcon {
+            self.p.speech.earcon(islet_audio::Earcon::Wake);
+        }
+        self.set_state(
+            St::Listening,
+            vec![("followup", UiVal::Bool(true)), ("message", UiVal::Str("Đang nghe tiếp…".into()))],
+        );
+    }
+
+    fn on_stop_speaking(&mut self) {
+        self.followup_pending = false;
+        let was_hide_pending = self.hide_pending;
+        self.stop_speaking();
+        self.apply_audio();
+        // Nếu đã quá giờ thu trong lúc đọc thì gia hạn để người dùng vẫn đọc được thẻ.
+        if was_hide_pending && matches!(self.st, St::Done | St::Error) {
+            self.arm(TimerKind::Hide, self.cfg.reply_hide_min);
+        }
+    }
+
+    fn on_set_mic_paused(&mut self, paused: bool) {
+        self.mic_paused = paused;
+        self.p.mic_paused.store(paused, Ordering::Relaxed);
+        self.apply_audio();
+        self.ui(UiMsg::MicPaused(paused));
     }
 
     /// Câu gõ (`islet say`, D-Bus `SubmitText`). Người gõ chủ ý nên khác câu nghe lỏm lúc bận: câu huỷ thì huỷ,
@@ -492,6 +553,9 @@ impl Core {
             };
             self.set_state(st, vec![]);
             self.arm(TimerKind::ConfirmTimeout, self.cfg.confirm_timeout);
+            if self.cfg.earcon {
+                self.p.speech.earcon(islet_audio::Earcon::Confirm);
+            }
             // Chỉ đọc câu hỏi, không đọc "đồng ý/huỷ": micro nghe câu trả lời ngay sau khi đọc xong.
             self.speak(&q);
             return;
@@ -546,6 +610,7 @@ impl Core {
                     self.set_state(St::Answering, vec![("layer", UiVal::U32(2))]);
                 }
                 self.reply_chars += t.chars().count();
+                self.reply_text.push_str(&t);
                 self.feed_speech(Some(&t));
                 self.ui(UiMsg::ReplyDelta(t));
             }
@@ -575,6 +640,9 @@ impl Core {
                 };
                 self.set_state(st, vec![]);
                 self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
+                if self.cfg.earcon {
+                    self.p.speech.earcon(islet_audio::Earcon::Confirm);
+                }
                 self.speak(&permission_spoken(&label, &tool, &kind));
             }
             AgentEvt::PermissionCancelled(id) => {
@@ -587,14 +655,26 @@ impl Core {
             AgentEvt::Done { text } if busy => {
                 if self.reply_chars == 0 && !text.is_empty() {
                     self.reply_chars = text.chars().count();
+                    self.reply_text.push_str(&text);
                     self.feed_speech(Some(&text));
                     self.ui(UiMsg::ReplyDelta(text));
                 }
                 self.feed_speech(None);
                 self.finish("ok");
-                let hide = Duration::from_millis(self.reply_chars as u64 * self.cfg.reply_ms_per_char)
-                    .clamp(self.cfg.reply_hide_min, self.cfg.reply_hide_max);
-                self.show_done(String::new(), 2, hide);
+                let want_followup = should_followup(self.cfg.followup, self.turn_voice, &self.reply_text);
+                if want_followup && self.speaking {
+                    self.followup_pending = true;
+                    let hide = Duration::from_millis(self.reply_chars as u64 * self.cfg.reply_ms_per_char)
+                        .clamp(self.cfg.reply_hide_min, self.cfg.reply_hide_max);
+                    self.show_done(String::new(), 2, hide);
+                } else if want_followup {
+                    self.show_done(String::new(), 2, self.cfg.reply_hide_min);
+                    self.start_followup_listening();
+                } else {
+                    let hide = Duration::from_millis(self.reply_chars as u64 * self.cfg.reply_ms_per_char)
+                        .clamp(self.cfg.reply_hide_min, self.cfg.reply_hide_max);
+                    self.show_done(String::new(), 2, hide);
+                }
             }
             AgentEvt::Error(e) if busy => {
                 self.finish("agent_error");
@@ -656,6 +736,7 @@ impl Core {
             return;
         }
         self.abort_agent_work();
+        self.followup_pending = false;
         self.stop_speaking();
         self.finish("cancelled");
         // Epoch mới để hẹn giờ và kết quả hành động của việc vừa huỷ không còn tác dụng.
@@ -731,6 +812,9 @@ impl Core {
     }
 
     fn show_error(&mut self, message: String) {
+        if self.cfg.earcon {
+            self.p.speech.earcon(islet_audio::Earcon::Error);
+        }
         self.set_state(
             St::Error,
             vec![("message", UiVal::Str(message)), ("icon", UiVal::Str("dialog-error-symbolic".into()))],
@@ -794,6 +878,9 @@ impl Core {
     /// Chế độ micro theo trạng thái. Đang đọc thì chỉ dò từ đánh thức: "hey neko" vẫn ngắt được lời đọc, còn câu
     /// đang đọc không bị nhận dạng thành lệnh (nhất là "đồng ý" lúc đang hỏi lại).
     fn wanted_audio_mode(&self) -> AudioMode {
+        if self.st == St::Idle && self.mic_paused {
+            return AudioMode::Paused;
+        }
         if self.speaking {
             return AudioMode::WaitWake;
         }
@@ -898,6 +985,10 @@ impl Core {
     fn speaking_ended(&mut self) {
         self.speaking = false;
         self.ui(UiMsg::Speaking(false));
+        if std::mem::take(&mut self.followup_pending) && matches!(self.st, St::Done) {
+            self.start_followup_listening();
+            return;
+        }
         self.apply_audio();
         if std::mem::take(&mut self.hide_pending) {
             self.arm(TimerKind::Hide, self.cfg.speak_linger);
@@ -939,6 +1030,17 @@ impl Core {
 
 /// Đọc xong mà bộ đọc không báo (treo, lỗi âm thanh) thì sau chừng này vẫn thu hòn đảo.
 const SPEECH_MAX_WAIT: Duration = Duration::from_secs(30);
+
+fn should_followup(mode: FollowupMode, turn_voice: bool, reply_text: &str) -> bool {
+    if !turn_voice {
+        return false;
+    }
+    match mode {
+        FollowupMode::Off => false,
+        FollowupMode::Always => true,
+        FollowupMode::Question => reply_text.trim_end().ends_with(['?', '？']),
+    }
+}
 
 /// Câu đọc khi có lỗi: lỗi ngắn, dễ hiểu thì đọc nguyên; lỗi kỹ thuật thì chỉ báo chung, chi tiết xem trên màn hình.
 fn spoken_error(message: &str) -> String {
@@ -1160,6 +1262,9 @@ pub(crate) mod fakes {
         fn stop(&mut self) {
             self.0.push("speech:stop".into());
         }
+        fn earcon(&mut self, kind: islet_audio::Earcon) {
+            self.0.push(format!("speech:earcon:{kind:?}"));
+        }
     }
 
     pub struct FakeExec(pub Log);
@@ -1232,6 +1337,8 @@ Recall: { builtin: recall }
                 speak_typed: false,
                 speak_max_chars: 300,
                 speak_linger: Duration::from_millis(5),
+                earcon: false,
+                followup: FollowupMode::Question,
                 yolo: Arc::new(AtomicBool::new(false)),
             };
             let ports = Ports {
@@ -1244,6 +1351,7 @@ Recall: { builtin: recall }
                 inputs: in_tx,
                 store: Some(Arc::new(Store::open_in_memory().unwrap())),
                 state_name: Arc::new(Mutex::new("idle".into())),
+                mic_paused: Arc::new(AtomicBool::new(false)),
             };
             let core = Core::new(cfg, Arc::new(Actions::from_yaml(ACTIONS).unwrap()), ports);
             log.take();
@@ -1858,5 +1966,76 @@ Recall: { builtin: recall }
         assert_eq!(h.log.take(), ["audio:Listen"]);
         h.core.handle(Input::Audio(AudioEvt::NoSpeech));
         assert_eq!(h.log.take(), ["audio:WaitWake"]);
+    }
+
+    #[tokio::test]
+    async fn stop_speaking_silences_tts_but_keeps_card_open() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("viết câu chào");
+        h.pump(20).await;
+        h.core.handle(Input::Agent(AgentEvt::Delta("Chào bạn. Hôm nay trời mát.".into())));
+        h.core.handle(Input::Agent(AgentEvt::Done { text: String::new() }));
+        assert_eq!(h.core.state(), "done");
+        assert!(h.core.speaking);
+        h.core.handle(Input::StopSpeaking);
+        assert!(!h.core.speaking);
+        assert_eq!(h.core.state(), "done");
+        assert_eq!(h.logged("speech:stop").len(), 1);
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+    }
+
+    #[tokio::test]
+    async fn mic_paused_uses_paused_audio_mode_when_idle() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SetMicPaused(true));
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Paused"));
+        assert!(h.core.p.mic_paused.load(Ordering::Relaxed));
+        // Vẫn gọi thủ công được; xong lượt thì quay lại Paused.
+        h.core.handle(Input::Activate);
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+        h.core.handle(Input::Audio(AudioEvt::NoSpeech));
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Paused"));
+        h.core.handle(Input::SetMicPaused(false));
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+    }
+
+    #[tokio::test]
+    async fn followup_question_reopens_listening_after_speech_finishes() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("hôm nay có gì");
+        h.pump(20).await;
+        h.core.handle(Input::Agent(AgentEvt::Delta("Có ba việc. Bạn muốn xem chi tiết không?".into())));
+        h.core.handle(Input::Agent(AgentEvt::Done { text: String::new() }));
+        assert_eq!(h.core.state(), "done");
+        // Đọc xong câu hỏi thì tự chuyển sang nghe tiếp với cờ followup = true.
+        h.speech_done();
+        assert_eq!(h.core.state(), "listening");
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+        let followup = std::iter::from_fn(|| h.ui.try_recv().ok()).any(|m| {
+            matches!(
+                m,
+                UiMsg::State { state: "listening", data }
+                    if data.iter().any(|(k, v)| *k == "followup" && *v == UiVal::Bool(true))
+            )
+        });
+        assert!(followup, "thiếu cờ followup trong StateChanged(listening)");
+    }
+
+    #[tokio::test]
+    async fn earcon_fires_on_wake_confirm_and_error() {
+        let mut h = H::speaking();
+        h.core.cfg.earcon = true;
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        h.say("tắt máy");
+        assert_eq!(h.core.state(), "confirm");
+        h.core.handle(Input::Cancel);
+        h.core.handle(Input::Activate);
+        h.core.handle(Input::Audio(AudioEvt::Error("mất micro".into())));
+        assert_eq!(
+            h.logged("speech:earcon:"),
+            ["speech:earcon:Wake", "speech:earcon:Confirm", "speech:earcon:Wake", "speech:earcon:Error"]
+        );
     }
 }

@@ -30,7 +30,7 @@ pub use keywords::{KeywordCheck, check_keywords, label as keyword_label};
 pub use online_tts::OnlineTts;
 pub use source::{AEC_SOURCE, Input, list_input_devices, read_wav};
 pub use spm::SpmModel;
-pub use tts::{SpeakEvent, Speaker, Voice, list_output_devices, write_wav};
+pub use tts::{Earcon, SpeakEvent, Speaker, Voice, list_output_devices, synthesize_earcon, write_wav};
 pub use voice::{
     DEFAULT_VOICE_THRESHOLD, EnrollStep, Enrollment, VOICE_KEYWORD, VoiceSpotter, frame_scores, trim_speech,
 };

@@ -134,6 +134,43 @@ impl Voice {
     }
 }
 
+/// Âm báo ngắn tổng hợp bằng sóng sine mềm (không cần file âm thanh ngoài).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Earcon {
+    /// Bắt được từ đánh thức / bắt đầu nghe.
+    Wake,
+    /// Bắt đầu hỏi xác nhận hoặc quyền dùng tool.
+    Confirm,
+    /// Báo lỗi.
+    Error,
+}
+
+/// Tổng hợp âm báo hai nốt mượt có envelope cosine (không click/pop).
+pub fn synthesize_earcon(kind: Earcon, rate: u32) -> Vec<f32> {
+    let rate = rate.max(8_000);
+    let notes: &[(f32, u32, f32)] = match kind {
+        Earcon::Wake => &[(587.33, 65, 0.16), (880.0, 85, 0.14)],
+        Earcon::Confirm => &[(659.25, 60, 0.14), (783.99, 70, 0.13)],
+        Earcon::Error => &[(440.0, 80, 0.15), (329.63, 100, 0.14)],
+    };
+    let gap = (rate as f32 * 0.018) as usize;
+    let mut out = Vec::new();
+    for (idx, &(freq, ms, amp)) in notes.iter().enumerate() {
+        if idx > 0 {
+            out.extend(std::iter::repeat_n(0.0, gap));
+        }
+        let n = ((rate as u64 * u64::from(ms)) / 1000).max(1) as usize;
+        for i in 0..n {
+            let t = i as f32 / rate as f32;
+            let p = i as f32 / n as f32;
+            let env = 0.5 * (1.0 - (std::f32::consts::TAU * p).cos());
+            let sample = (std::f32::consts::TAU * freq * t).sin() * env * amp;
+            out.push(sample);
+        }
+    }
+    out
+}
+
 /// Sự kiện của [`Speaker`], gọi từ luồng riêng của nó.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SpeakEvent {
@@ -180,6 +217,11 @@ struct Ctl {
     last_active: Instant,
 }
 
+enum SynthMsg {
+    Speak(Job),
+    Earcon(Earcon),
+}
+
 struct Job {
     epoch: u64,
     text: String,
@@ -188,7 +230,7 @@ struct Job {
 /// Bộ đọc của daemon.
 pub struct Speaker {
     shared: Arc<Shared>,
-    tx: Mutex<Option<mpsc::Sender<Job>>>,
+    tx: Mutex<Option<mpsc::Sender<SynthMsg>>>,
     threads: Mutex<Vec<JoinHandle<()>>>,
 }
 
@@ -221,7 +263,7 @@ impl Speaker {
             level: AtomicU32::new(0),
         });
         let on_event = Arc::new(Mutex::new(on_event));
-        let (tx, rx) = mpsc::channel::<Job>();
+        let (tx, rx) = mpsc::channel::<SynthMsg>();
 
         let synth = {
             let shared = shared.clone();
@@ -273,7 +315,7 @@ impl Speaker {
             c.epoch
         };
         if let Some(tx) = lock(&self.tx).as_ref() {
-            let _ = tx.send(Job { epoch, text: text.to_owned() });
+            let _ = tx.send(SynthMsg::Speak(Job { epoch, text: text.to_owned() }));
         }
     }
 
@@ -281,7 +323,14 @@ impl Speaker {
     pub fn warm(&self) {
         let epoch = lock(&self.shared.ctl).epoch;
         if let Some(tx) = lock(&self.tx).as_ref() {
-            let _ = tx.send(Job { epoch, text: String::new() });
+            let _ = tx.send(SynthMsg::Speak(Job { epoch, text: String::new() }));
+        }
+    }
+
+    /// Phát âm báo ngắn mà không đổi trạng thái đọc (`active`/`pending`) hay phát `Finished`.
+    pub fn play_earcon(&self, earcon: Earcon) {
+        if let Some(tx) = lock(&self.tx).as_ref() {
+            let _ = tx.send(SynthMsg::Earcon(earcon));
         }
     }
 
@@ -377,20 +426,37 @@ struct SynthLoop {
 }
 
 impl SynthLoop {
-    fn run(mut self, rx: mpsc::Receiver<Job>, mut emit: impl FnMut(SpeakEvent)) {
+    fn run(mut self, rx: mpsc::Receiver<SynthMsg>, mut emit: impl FnMut(SpeakEvent)) {
         loop {
             match rx.recv_timeout(Duration::from_millis(500)) {
-                Ok(job) => {
+                Ok(SynthMsg::Speak(job)) => {
                     if let Err(e) = self.speak(&job) {
                         tracing::warn!("đọc thành tiếng lỗi: {e}");
                         self.abandon(job.epoch);
                         emit(SpeakEvent::Error(e.to_string()));
                     }
                 }
+                Ok(SynthMsg::Earcon(kind)) => {
+                    if let Err(e) = self.play_earcon(kind) {
+                        tracing::debug!("phát âm báo lỗi: {e}");
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => self.release_idle(),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+    }
+
+    fn play_earcon(&mut self, kind: Earcon) -> Result<(), AudioError> {
+        let out_rate = self.ensure_output(24_000)?;
+        let volume = self.cfg.volume.clamp(0.0, 2.0);
+        let mut samples = synthesize_earcon(kind, out_rate);
+        for s in &mut samples {
+            *s = (*s * volume).clamp(-1.0, 1.0);
+        }
+        lock(&self.shared.buf).extend(samples);
+        lock(&self.shared.ctl).last_active = Instant::now();
+        Ok(())
     }
 
     fn online_in_cooldown(&self) -> bool {
@@ -618,4 +684,18 @@ pub fn list_output_devices(choice: crate::HostChoice) -> Result<Vec<String>, Aud
     let host = pick_host(choice).map_err(|e| AudioError::Output(e.to_string()))?;
     let devices = host.output_devices().map_err(|e| AudioError::Output(e.to_string()))?;
     Ok(devices.map(|d| d.to_string()).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earcons_are_short_finite_and_quiet() {
+        for kind in [Earcon::Wake, Earcon::Confirm, Earcon::Error] {
+            let pcm = synthesize_earcon(kind, 24_000);
+            assert!(pcm.len() > 2_000 && pcm.len() < 12_000, "{kind:?}: len={}", pcm.len());
+            assert!(pcm.iter().all(|s| s.is_finite() && s.abs() <= 0.3), "{kind:?}");
+        }
+    }
 }

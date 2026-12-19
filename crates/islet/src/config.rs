@@ -124,6 +124,19 @@ hiện trên một thẻ nhỏ và đoạn đầu tiên được đọc thành t
 chính, viết như lời nói: không markdown, không mã, không đường dẫn, không bảng. Chi tiết, nếu cần, đặt sau một dòng \
 trống.";
 
+/// Tự mở nghe tiếp sau khi agent trả lời xong.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FollowupMode {
+    /// Không tự mở nghe tiếp.
+    Off,
+    /// Chỉ tự nghe tiếp khi câu trả lời của agent kết thúc bằng dấu `?`.
+    #[default]
+    Question,
+    /// Luôn tự nghe tiếp sau mọi lượt giọng nói với agent.
+    Always,
+}
+
 /// Đọc thành tiếng. Giọng, tốc độ, loa nằm ở `[audio.tts]`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -135,11 +148,22 @@ pub struct SpeechConfig {
     pub max_chars: usize,
     /// Đọc xong mà đã quá giờ thu thì hiện thêm chừng này (ms) rồi thu.
     pub linger_ms: u64,
+    /// Phát âm báo ngắn (earcon) khi nghe từ đánh thức, hỏi xác nhận và báo lỗi.
+    pub earcon: bool,
+    /// Tự động nghe câu nối tiếp sau khi agent trả lời xong.
+    pub followup: FollowupMode,
 }
 
 impl Default for SpeechConfig {
     fn default() -> Self {
-        Self { enabled: true, speak_typed: false, max_chars: 500, linger_ms: 1500 }
+        Self {
+            enabled: true,
+            speak_typed: false,
+            max_chars: 500,
+            linger_ms: 1500,
+            earcon: true,
+            followup: FollowupMode::Question,
+        }
     }
 }
 

@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {createActions} from './lib/actions.js';
 import {DaemonClient} from './lib/daemon.js';
+import {IsletIndicator} from './lib/indicator.js';
 import {Overlay} from './lib/overlay.js';
 import {ShellService} from './lib/shellService.js';
 
@@ -23,8 +24,14 @@ export default class IsletExtension extends Extension {
 
         this._overlay = new Overlay(this._readOptions());
         this._overlay.connect('cancel-requested', () => this._daemonCall(d => d.cancel()));
+        this._overlay.connect('stop-speaking-requested', () => this._daemonCall(d => d.stopSpeaking()));
+        this._overlay.connect('submit-text', (_o, text) => this._daemonCall(d => d.submitText(text)));
+        this._overlay.connect('activate-requested', () => this._daemonCall(d => d.activate()));
         this._overlay.connect('respond', (_o, id, choice) => this._daemonCall(d => d.respond(id, choice)));
         this._overlay.connect('visibility-changed', (_o, visible) => this._onOverlayVisible(visible));
+        this._overlay.connect('card-hover', (_o, hovered) => {
+            this._syncCopyKey(hovered && this._overlay.visible && this._overlay.hasReply && !this._overlay.isEditing);
+        });
 
         this._daemon = new DaemonClient();
         this._daemon.connect('appeared', (_d, state) => {
@@ -32,7 +39,10 @@ export default class IsletExtension extends Extension {
                 this._overlay.setState(state, {});
         });
         this._daemon.connect('vanished', () => this._overlay.daemonGone());
-        this._daemon.connect('state-changed', (_d, state, data) => this._overlay.setState(state, data));
+        this._daemon.connect('state-changed', (_d, state, data) => {
+            this._overlay.setState(state, data);
+            this._syncConfirmKey(this._overlay.visible && state === 'confirm');
+        });
         this._daemon.connect('level', (_d, level) => this._overlay.setLevel(level));
         this._daemon.connect('transcript', (_d, text, final) => this._overlay.setTranscript(text, final));
         this._daemon.connect('reply-delta', (_d, text) => this._overlay.appendReply(text));
@@ -52,26 +62,41 @@ export default class IsletExtension extends Extension {
             this._settings.connect('changed', () => {
                 this._overlay.configure(this._readOptions());
                 this._applyTheme();
+                this._syncIndicator();
             }),
         ];
         this._ifaceId = this._ifaceSettings.connect('changed::color-scheme', () => this._applyTheme());
         this._applyTheme();
+        this._indicator = null;
+        this._syncIndicator();
 
         this._escAction = Meta.KeyBindingAction.NONE;
+        this._returnAction = Meta.KeyBindingAction.NONE;
+        this._copyAction = Meta.KeyBindingAction.NONE;
         this._unredirectDisabled = false;
         this._blockingBanners = false;
         this._accelId = global.display.connect('accelerator-activated', (_d, action) => {
-            if (action === this._escAction && this._escAction !== Meta.KeyBindingAction.NONE)
-                this._overlay.dismiss();
+            if (action === this._escAction && this._escAction !== Meta.KeyBindingAction.NONE) {
+                if (this._overlay.isEditing)
+                    this._overlay.cancelEdit();
+                else
+                    this._overlay.dismiss();
+            } else if (action === this._returnAction && this._returnAction !== Meta.KeyBindingAction.NONE) {
+                this._overlay.confirmDefault();
+            } else if (action === this._copyAction && this._copyAction !== Meta.KeyBindingAction.NONE) {
+                if (this._overlay.isCardHovered && this._overlay.hasReply && !this._overlay.isEditing)
+                    this._overlay.copyReply();
+            }
         });
     }
 
     disable() {
         Main.wm.removeKeybinding(KEYBINDING);
         global.display.disconnect(this._accelId);
-        this._ungrabEscape();
+        this._ungrabOverlayKeys();
         this._setUnredirect(true);
         this._setBannersBlocked(false);
+        this._destroyIndicator();
         for (const id of this._settingsIds)
             this._settings.disconnect(id);
         this._ifaceSettings.disconnect(this._ifaceId);
@@ -84,7 +109,35 @@ export default class IsletExtension extends Extension {
 
     _readOptions() {
         const s = this._settings;
-        return {topOffset: s.get_int('top-offset')};
+        return {topOffset: s.get_int('top-offset'), avatar: s.get_string('avatar')};
+    }
+
+    _syncIndicator() {
+        const want = this._settings.get_boolean('show-indicator');
+        if (want && !this._indicator) {
+            this._indicator = new IsletIndicator({
+                daemon: this._daemon,
+                onActivate: () => this._daemonCall(d => d.activate()),
+                onType: () => this._overlay?.openTextInput(),
+                onOpenPrefs: () => {
+                    try {
+                        this.openPreferences();
+                    } catch (e) {
+                        console.warn(`Islet: mở cửa sổ Cài đặt lỗi: ${e.message}`);
+                    }
+                },
+            });
+            Main.panel.addToStatusArea('islet', this._indicator, 0, 'right');
+        } else if (!want && this._indicator) {
+            this._destroyIndicator();
+        }
+    }
+
+    _destroyIndicator() {
+        if (this._indicator) {
+            this._indicator.destroy();
+            this._indicator = null;
+        }
     }
 
     _applyTheme() {
@@ -114,10 +167,12 @@ export default class IsletExtension extends Extension {
     }
 
     _onOverlayVisible(visible) {
-        if (visible)
+        if (visible) {
             this._grabEscape();
-        else
-            this._ungrabEscape();
+            this._syncConfirmKey(this._overlay.state === 'confirm');
+        } else {
+            this._ungrabOverlayKeys();
+        }
         // Để hòn đảo hiện được cả trên cửa sổ toàn màn hình (game, video).
         this._setUnredirect(!visible);
         // Thông báo của GNOME cũng hiện ở giữa mép trên: cho chúng chờ tới khi hòn đảo thu lại.
@@ -161,6 +216,44 @@ export default class IsletExtension extends Extension {
         this._escAction = Meta.KeyBindingAction.NONE;
         Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
         global.display.ungrab_accelerator(action);
+    }
+
+    _syncConfirmKey(active) {
+        if (active && this._returnAction === Meta.KeyBindingAction.NONE) {
+            const action = global.display.grab_accelerator('Return', Meta.KeyBindingFlags.NONE);
+            if (action !== Meta.KeyBindingAction.NONE) {
+                this._returnAction = action;
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+                    Shell.ActionMode.NORMAL | Shell.ActionMode.POPUP);
+            }
+        } else if (!active && this._returnAction !== Meta.KeyBindingAction.NONE) {
+            const action = this._returnAction;
+            this._returnAction = Meta.KeyBindingAction.NONE;
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+            global.display.ungrab_accelerator(action);
+        }
+    }
+
+    _syncCopyKey(active) {
+        if (active && this._copyAction === Meta.KeyBindingAction.NONE) {
+            const action = global.display.grab_accelerator('<Control>c', Meta.KeyBindingFlags.NONE);
+            if (action !== Meta.KeyBindingAction.NONE) {
+                this._copyAction = action;
+                Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action),
+                    Shell.ActionMode.NORMAL | Shell.ActionMode.POPUP);
+            }
+        } else if (!active && this._copyAction !== Meta.KeyBindingAction.NONE) {
+            const action = this._copyAction;
+            this._copyAction = Meta.KeyBindingAction.NONE;
+            Main.wm.allowKeybinding(Meta.external_binding_name_for_action(action), Shell.ActionMode.NONE);
+            global.display.ungrab_accelerator(action);
+        }
+    }
+
+    _ungrabOverlayKeys() {
+        this._ungrabEscape();
+        this._syncConfirmKey(false);
+        this._syncCopyKey(false);
     }
 
     _setUnredirect(enabled) {

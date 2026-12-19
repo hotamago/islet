@@ -153,12 +153,16 @@ tạo interface `…2`.
 | `Cancel()` | method | Huỷ việc đang làm ở mọi trạng thái, đưa về `idle` |
 | `Respond(s request_id, s choice)` | method | Trả lời câu hỏi đang chờ; `choice` là `allow` hoặc `deny` |
 | `SubmitText(s text)` | method | Đưa thẳng một câu vào bước 5, bỏ qua micro (gõ phím, kiểm thử). Đang bận thì câu huỷ huỷ việc đang làm, câu khác dừng việc đó rồi mở lượt mới (khác câu nói, lúc bận chỉ nhận câu huỷ) |
+| `StopSpeaking()` | method | Cắt tiếng TTS đang đọc ngay nhưng giữ nguyên trạng thái và thẻ trên màn hình |
+| `SetMicPaused(b paused)` | method | Tạm tắt hoặc bật lại micro khi rảnh (chế độ riêng tư) |
 | `State` | property `s` | Trạng thái hiện tại |
-| `StateChanged(s state, a{sv} data)` | signal | Đổi trạng thái. Khoá có thể có trong `data`: `transcript` (s), `intent` (s), `message` (s), `icon` (s, tên icon theme), `request_id` (s), `detail` (s), `layer` (u: 1 hoặc 2) |
+| `MicPaused` | property `b` | Trạng thái tạm tắt micro hiện tại |
+| `StateChanged(s state, a{sv} data)` | signal | Đổi trạng thái. Khoá có thể có trong `data`: `transcript` (s), `intent` (s), `message` (s), `icon` (s, tên icon theme), `request_id` (s), `detail` (s), `layer` (u: 1 hoặc 2), `agent` (s), `followup` (b) |
 | `Level(d level)` | signal | Mức âm 0..1, khoảng 20–25 lần mỗi giây. Phát khi `listening` (mức micro) và khi đang đọc (mức giọng đọc) |
 | `Transcript(s text, b final)` | signal | Chữ nhận dạng được |
 | `ReplyDelta(s text)` | signal | Phần chữ Claude vừa trả thêm |
 | `Speaking(b speaking)` | signal | Bắt đầu (`true`) hoặc thôi (`false`) đọc thành tiếng. Giữa hai lần, `Level` là mức giọng đọc; giao diện cho quả cầu nhịp theo nó |
+| `MicPaused(b paused)` | signal | Phát khi trạng thái tạm tắt micro thay đổi |
 
 ### Daemon: cài đặt, interface `io.github.hotamago.Islet1.Settings` (cùng tên bus và object)
 

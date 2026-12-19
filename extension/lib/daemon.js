@@ -20,6 +20,7 @@ export class DaemonClient extends Signals.EventEmitter {
     constructor() {
         super();
         this._owner = null;
+        this._micPaused = false;
         this._proxy = null;
         this._proxySignals = [];
         this._cancellable = null;
@@ -36,6 +37,10 @@ export class DaemonClient extends Signals.EventEmitter {
 
     get connected() {
         return this._proxy !== null;
+    }
+
+    get micPaused() {
+        return this._micPaused;
     }
 
     _onAppeared(owner) {
@@ -60,8 +65,14 @@ export class DaemonClient extends Signals.EventEmitter {
                     this.emit('transcript', text, final)),
                 proxy.connectSignal('ReplyDelta', (_p, _s, [text]) => this.emit('reply-delta', text)),
                 proxy.connectSignal('Speaking', (_p, _s, [speaking]) => this.emit('speaking', speaking)),
+                proxy.connectSignal('MicPaused', (_p, _s, [paused]) => {
+                    this._micPaused = !!paused;
+                    this.emit('mic-paused', this._micPaused);
+                }),
             ];
+            this._micPaused = !!proxy.MicPaused;
             this.emit('appeared', proxy.State ?? 'idle');
+            this.emit('mic-paused', this._micPaused);
         }, cancellable, Gio.DBusProxyFlags.DO_NOT_AUTO_START);
     }
 
@@ -100,6 +111,18 @@ export class DaemonClient extends Signals.EventEmitter {
 
     respond(requestId, choice) {
         return this._call('Respond', requestId, choice);
+    }
+
+    submitText(text) {
+        return this._call('SubmitText', text);
+    }
+
+    stopSpeaking() {
+        return this._call('StopSpeaking');
+    }
+
+    setMicPaused(paused) {
+        return this._call('SetMicPaused', !!paused);
     }
 
     destroy() {

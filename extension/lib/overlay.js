@@ -153,9 +153,19 @@ export class Overlay extends Signals.EventEmitter {
         this._layoutQueued = 0;
         this._stickBottom = true;
         this._captureHidden = false;
+        this._light = false;
+        this._pinned = false;
+        this._cardCollapsed = false;
+        this._editing = false;
+        this._turnStartUs = 0;
+        this._toolSteps = [];
+        this._elapsedTimer = 0;
+        this._copyResetTimer = 0;
+        this._followup = false;
 
         this._buildPill();
         this._buildCard();
+        this._orb.setAvatar(this._opts.avatar ?? 'neko');
         this._animator = new Animator(this._pill, [this._orb, this._glow]);
 
         for (const actor of [this._card, this._pill])
@@ -188,6 +198,14 @@ export class Overlay extends Signals.EventEmitter {
 
         this._pillRow = new St.BoxLayout({style_class: 'islet-pill-row', x_expand: true, y_expand: true});
         this._orb = new Orb();
+        this._orb.reactive = true;
+        this._orb.connect('button-press-event', () => {
+            if (this._speaking) {
+                this.emit('stop-speaking-requested');
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
         this._pillRow.add_child(this._orb);
 
         this._pillText = new St.Label({
@@ -204,6 +222,41 @@ export class Overlay extends Signals.EventEmitter {
             visible: false,
         });
         this._pillRow.add_child(this._statusIcon);
+
+        this._muteButton = new St.Button({
+            name: 'islet-mute',
+            style_class: 'islet-pill-btn',
+            can_focus: false,
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({icon_name: 'audio-volume-high-symbolic', style_class: 'islet-close-icon'}),
+        });
+        this._muteButton.connect('clicked', () => this.emit('stop-speaking-requested'));
+        this._pillRow.add_child(this._muteButton);
+
+        this._expandButton = new St.Button({
+            name: 'islet-expand',
+            style_class: 'islet-pill-btn',
+            can_focus: false,
+            visible: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({icon_name: 'pan-down-symbolic', style_class: 'islet-close-icon'}),
+        });
+        this._expandButton.connect('clicked', () => {
+            this._cardCollapsed = false;
+            this._render();
+        });
+        this._pillRow.add_child(this._expandButton);
+
+        this._typeButton = new St.Button({
+            name: 'islet-type',
+            style_class: 'islet-pill-btn',
+            can_focus: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({icon_name: 'input-keyboard-symbolic', style_class: 'islet-close-icon'}),
+        });
+        this._typeButton.connect('clicked', () => this.startEdit());
+        this._pillRow.add_child(this._typeButton);
 
         this._closeButton = new St.Button({
             name: 'islet-close',
@@ -225,19 +278,112 @@ export class Overlay extends Signals.EventEmitter {
         this._card = new RevealBin({
             name: 'islet-card-frame',
             style_class: 'islet-card-frame',
+            clip_to_allocation: false,
             reactive: true,
             track_hover: true,
             visible: false,
         });
+        this._card.connect('notify::hover', () => this.emit('card-hover', this._card.hover));
         const card = new St.BoxLayout({
             style_class: 'islet-card',
             orientation: Clutter.Orientation.VERTICAL,
         });
         this._cardBox = card;
 
-        this._query = new St.Label({style_class: 'islet-card-query'});
+        this._cardHeader = new St.BoxLayout({style_class: 'islet-card-header', x_expand: true});
+        this._query = new St.Label({style_class: 'islet-card-query', x_expand: true, reactive: true});
         this._setWrap(this._query);
-        card.add_child(this._query);
+        this._query.connect('button-press-event', () => {
+            if (this._transcript && this._state !== 'confirm') {
+                this.startEdit();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        this._cardHeader.add_child(this._query);
+
+        this._cardActions = new St.BoxLayout({
+            style_class: 'islet-card-actions',
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._copyIcon = new St.Icon({icon_name: 'edit-copy-symbolic', style_class: 'islet-action-icon'});
+        this._copyButton = new St.Button({
+            name: 'islet-copy',
+            style_class: 'islet-action-btn',
+            can_focus: false,
+            visible: false,
+            child: this._copyIcon,
+        });
+        this._copyButton.connect('clicked', () => this.copyReply());
+        this._cardActions.add_child(this._copyButton);
+
+        this._pinButton = new St.Button({
+            name: 'islet-pin',
+            style_class: 'islet-action-btn',
+            can_focus: false,
+            child: new St.Icon({icon_name: 'view-pin-symbolic', style_class: 'islet-action-icon'}),
+        });
+        this._pinButton.connect('clicked', () => {
+            this._pinned = !this._pinned;
+            if (this._pinned)
+                this._pinButton.add_style_class_name('islet-action-active');
+            else
+                this._pinButton.remove_style_class_name('islet-action-active');
+            if (!this._pinned && this._daemonState === 'idle')
+                this._onIdle();
+        });
+        this._cardActions.add_child(this._pinButton);
+
+        this._collapseButton = new St.Button({
+            name: 'islet-collapse',
+            style_class: 'islet-action-btn',
+            can_focus: false,
+            child: new St.Icon({icon_name: 'pan-up-symbolic', style_class: 'islet-action-icon'}),
+        });
+        this._collapseButton.connect('clicked', () => {
+            this._cardCollapsed = true;
+            this._render();
+        });
+        this._cardActions.add_child(this._collapseButton);
+
+        this._followupButton = new St.Button({
+            name: 'islet-followup',
+            style_class: 'islet-action-btn',
+            can_focus: false,
+            visible: false,
+            child: new St.Icon({icon_name: 'audio-input-microphone-symbolic', style_class: 'islet-action-icon'}),
+        });
+        this._followupButton.connect('clicked', () => this.emit('activate-requested'));
+        this._cardActions.add_child(this._followupButton);
+
+        this._cardHeader.add_child(this._cardActions);
+        card.add_child(this._cardHeader);
+
+        this._editEntry = new St.Entry({
+            name: 'islet-edit-entry',
+            style_class: 'islet-edit-entry',
+            hint_text: 'Gõ câu hỏi hoặc sửa câu vừa nghe…',
+            can_focus: true,
+            visible: false,
+        });
+        this._editEntry.clutter_text.connect('activate', () => {
+            const text = this._editEntry.get_text().trim();
+            this._endEdit();
+            if (text)
+                this.emit('submit-text', text);
+        });
+        this._editEntry.clutter_text.connect('key-press-event', (_actor, event) => {
+            if (event.get_key_symbol() === Clutter.KEY_Escape) {
+                this._endEdit();
+                return Clutter.EVENT_STOP;
+            }
+            return Clutter.EVENT_PROPAGATE;
+        });
+        card.add_child(this._editEntry);
+
+        this._activityLabel = new St.Label({style_class: 'islet-activity', visible: false});
+        this._setWrap(this._activityLabel);
+        card.add_child(this._activityLabel);
 
         this._replyLabel = new St.Label({style_class: 'islet-reply'});
         this._setWrap(this._replyLabel);
@@ -311,18 +457,104 @@ export class Overlay extends Signals.EventEmitter {
         return this._state;
     }
 
+    get isEditing() {
+        return this._editing;
+    }
+
+    get hasReply() {
+        return this._reply.length > 0;
+    }
+
+    get isCardHovered() {
+        return this._card.hover;
+    }
+
     configure(opts) {
         Object.assign(this._opts, opts);
+        if (opts.avatar !== undefined)
+            this._orb.setAvatar(opts.avatar);
         this._relayout(false);
     }
 
     setLight(light) {
+        this._light = !!light;
         for (const w of [this._card, this._cardBox]) {
             if (light)
                 w.add_style_class_name('islet-light');
             else
                 w.remove_style_class_name('islet-light');
         }
+        if (this._shown && this._reply.length > 0)
+            this._render();
+    }
+
+    /** Mở chế độ sửa/gõ câu hỏi ngay trên thẻ (không cướp focus trừ khi người dùng chủ động gọi). */
+    startEdit() {
+        this._editing = true;
+        this._cardCollapsed = false;
+        this._editEntry.set_text(this._transcript || '');
+        this._editEntry.visible = true;
+        this._wantCard = true;
+        this._show();
+        this._render();
+        const laters = global.compositor.get_laters();
+        laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            if (this._editing && this._editEntry.mapped) {
+                global.stage.set_key_focus(this._editEntry);
+                this._editEntry.clutter_text.set_cursor_position(-1);
+            }
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /** Mở ô gõ câu hỏi (gọi từ menu thanh trên cùng). */
+    openTextInput() {
+        if (!this._shown) {
+            this._resetTurn();
+            this._state = 'idle';
+            this._data = {};
+            this._show();
+        }
+        this.startEdit();
+    }
+
+    cancelEdit() {
+        this._endEdit();
+    }
+
+    _endEdit() {
+        if (!this._editing)
+            return;
+        this._editing = false;
+        this._editEntry.visible = false;
+        if (this._shown)
+            this._render();
+        if (this._daemonState === 'idle' && !this._pinned)
+            this._onIdle();
+    }
+
+    copyReply() {
+        if (!this._reply)
+            return false;
+        St.Clipboard.get_default().set_text(St.ClipboardType.CLIPBOARD, this._reply);
+        this._copyIcon.icon_name = 'object-select-symbolic';
+        if (this._copyResetTimer)
+            GLib.source_remove(this._copyResetTimer);
+        this._copyResetTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1200, () => {
+            this._copyResetTimer = 0;
+            this._copyIcon.icon_name = 'edit-copy-symbolic';
+            return GLib.SOURCE_REMOVE;
+        });
+        return true;
+    }
+
+    confirmDefault() {
+        if (this._state !== 'confirm' || this._editing)
+            return false;
+        if (!this._allowButton.reactive)
+            return false;
+        this._respond('allow');
+        return true;
     }
 
     /** Trạng thái daemon gửi qua StateChanged (hoặc đọc từ property State khi daemon vừa xuất hiện). */
@@ -359,16 +591,19 @@ export class Overlay extends Signals.EventEmitter {
             }
             data = {...kept, ...data};
         }
-        // Lượt mới: hòn đảo đang ẩn, bắt đầu nghe, đang hiện kết quả mà daemon chuyển sang việc khác, hoặc câu của
-        // trạng thái mới khác câu trước (lượt gõ bằng SubmitText không qua listening). Xoá mọi thứ của lượt trước.
+        // Lượt mới: hòn đảo đang ẩn, bắt đầu nghe (trừ follow-up giữ thẻ câu trả lời cũ), đang hiện kết quả mà
+        // daemon chuyển sang việc khác, hoặc câu của trạng thái mới khác câu trước.
+        const isFollowup = state === 'listening' && !!data.followup;
         const prevSaid = this._data.transcript;
-        const newTurn = !this._shown ||
+        const newTurn = !isFollowup && (
+            !this._shown ||
             (state === 'listening' && prev !== 'listening') ||
             (RESULT_STATES.has(prev) && !RESULT_STATES.has(state)) ||
             (prev !== 'listening' && prevSaid !== undefined && data.transcript !== undefined &&
-                data.transcript !== prevSaid);
+                data.transcript !== prevSaid));
         if (newTurn)
             this._resetTurn();
+        this._followup = isFollowup;
         if (data.transcript !== undefined)
             this._transcript = data.transcript;
         // Daemon gửi icon lúc executing; kết quả done cùng lượt dùng lại icon đó.
@@ -376,6 +611,23 @@ export class Overlay extends Signals.EventEmitter {
             this._turnIcon = data.icon;
         if (state === 'confirm' && (prev !== 'confirm' || data.request_id !== this._data.request_id))
             this._confirmTitle = data.message ?? '';
+        // Theo dõi Live Activity cho các bước công cụ của agent lớp 2.
+        if (LAYER2_STATES.has(state)) {
+            if (!this._turnStartUs)
+                this._turnStartUs = GLib.get_monotonic_time();
+            this._startElapsedTimer();
+            if (data.message && !/^Gửi /.test(data.message)) {
+                const step = data.message.replace(/^Đang\s+/, '').replace(/…$/, '').trim();
+                const short = step.length > 26 ? `${step.slice(0, 25)}…` : step;
+                if (short && this._toolSteps[this._toolSteps.length - 1] !== short) {
+                    this._toolSteps.push(short);
+                    if (this._toolSteps.length > 4)
+                        this._toolSteps.shift();
+                }
+            }
+        } else {
+            this._stopElapsedTimer();
+        }
         this._data = {...data};
         this._state = state;
         this._cancelHideTimer();
@@ -389,6 +641,41 @@ export class Overlay extends Signals.EventEmitter {
         this._confirmTitle = '';
         this._respondedId = null;
         this._turnIcon = null;
+        this._cardCollapsed = false;
+        this._followup = false;
+        this._turnStartUs = 0;
+        this._toolSteps = [];
+        this._stopElapsedTimer();
+        if (this._editing) {
+            this._editing = false;
+            this._editEntry.visible = false;
+        }
+    }
+
+    _startElapsedTimer() {
+        if (this._elapsedTimer)
+            return;
+        this._elapsedTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000, () => {
+            if (!this._shown || !LAYER2_STATES.has(this._state)) {
+                this._elapsedTimer = 0;
+                return GLib.SOURCE_REMOVE;
+            }
+            this._render();
+            return GLib.SOURCE_CONTINUE;
+        });
+    }
+
+    _stopElapsedTimer() {
+        if (this._elapsedTimer) {
+            GLib.source_remove(this._elapsedTimer);
+            this._elapsedTimer = 0;
+        }
+    }
+
+    _elapsedSeconds() {
+        if (!this._turnStartUs)
+            return 0;
+        return Math.floor((GLib.get_monotonic_time() - this._turnStartUs) / 1e6);
     }
 
     /** Daemon biến mất khỏi bus: thu lại, quên trạng thái của nó. */
@@ -423,6 +710,7 @@ export class Overlay extends Signals.EventEmitter {
         if (!speaking)
             this._animator.setLevel(0);
         this._animator.mode = speaking ? Mode.LISTEN : MODE_OF[this._state] ?? Mode.CALM;
+        this._muteButton.visible = !!speaking;
     }
 
     appendReply(text) {
@@ -464,6 +752,12 @@ export class Overlay extends Signals.EventEmitter {
     /** Thu lại ngay, không chờ. */
     collapse() {
         this._cancelHideTimer();
+        this._stopElapsedTimer();
+        this._pinned = false;
+        this._pinButton.remove_style_class_name('islet-action-active');
+        this._cardCollapsed = false;
+        this._editing = false;
+        this._editEntry.visible = false;
         this._state = 'idle';
         this._data = {};
         this._hide();
@@ -492,11 +786,19 @@ export class Overlay extends Signals.EventEmitter {
         let text = d.message || pillText(s, d.agent);
         let dim = false;
         if (s === 'listening') {
-            text = this._transcript || 'Đang nghe…';
-            dim = !this._transcript;
+            if (this._followup && !this._transcript) {
+                text = d.message || 'Đang nghe tiếp…';
+                dim = true;
+            } else {
+                text = this._transcript || 'Đang nghe…';
+                dim = !this._transcript;
+            }
         } else if ((s === 'transcribing' || s === 'executing') && !d.message && this._transcript) {
             text = this._transcript;
         }
+        const elapsed = LAYER2_STATES.has(s) ? this._elapsedSeconds() : 0;
+        if (elapsed >= 2 && text)
+            text = `${text} · ${elapsed}s`;
         this._pillText.text = text;
         if (dim)
             this._pillText.add_style_class_name('islet-dim');
@@ -508,12 +810,14 @@ export class Overlay extends Signals.EventEmitter {
         this._statusIcon.visible = icon !== null;
         if (icon)
             this._statusIcon.icon_name = icon;
+        this._muteButton.visible = this._speaking;
         this._pill.remove_style_class_name('islet-error');
         this._glow.remove_style_class_name('islet-error');
         if (s === 'error') {
             this._pill.add_style_class_name('islet-error');
             this._glow.add_style_class_name('islet-error');
         }
+        this._orb.setError(s === 'error');
         this._animator.mode = this._speaking ? Mode.LISTEN : MODE_OF[s] ?? Mode.CALM;
 
         // Thẻ
@@ -521,17 +825,31 @@ export class Overlay extends Signals.EventEmitter {
         const confirm = s === 'confirm';
         const waiting = s === 'thinking' && layer2;
         const errorDetail = s === 'error' && (d.detail || this._reply);
-        const wantCard = confirm || waiting || this._reply.length > 0 || errorDetail;
+        const hasCardContent = confirm || waiting || this._reply.length > 0 || errorDetail || this._editing;
+        const wantCard = hasCardContent && !this._cardCollapsed;
+        this._expandButton.visible = hasCardContent && this._cardCollapsed;
 
         // Xác nhận lớp 1 (lệnh hệ thống): daemon để câu người dùng nói trong `detail`; hiện như câu hỏi, không như mã.
         const spoken = confirm && d.layer !== 2 ? d.transcript || d.detail || '' : '';
         const query = spoken || (layer2 ? this._transcript : '');
-        this._query.visible = query.length > 0;
+        this._query.visible = query.length > 0 && !this._editing;
         this._query.text = query ? `“${query}”` : '';
+        this._copyButton.visible = this._reply.length > 0 && !confirm;
+        this._followupButton.visible = RESULT_STATES.has(s) && !confirm;
+        this._cardActions.visible = !confirm && !this._editing;
+        this._cardHeader.visible = this._query.visible || this._cardActions.visible;
+
+        if (this._toolSteps.length > 0 && LAYER2_STATES.has(s)) {
+            const trail = this._toolSteps.join(' → ');
+            this._activityLabel.text = elapsed >= 2 ? `${trail} · ${elapsed}s` : trail;
+            this._activityLabel.visible = true;
+        } else {
+            this._activityLabel.visible = false;
+        }
 
         this._replyScroll.visible = this._reply.length > 0;
         if (this._reply.length > 0) {
-            const markup = markdownToPango(this._reply);
+            const markup = markdownToPango(this._reply, this._light);
             this._replyLabel.clutter_text.set_markup(`<span line_height="1.35">${markup}</span>`);
         } else {
             this._replyLabel.text = '';
@@ -698,6 +1016,7 @@ export class Overlay extends Signals.EventEmitter {
         const p = this._pill;
         p.remove_all_transitions();
         this._pillInner.remove_all_transitions();
+        p.clip_to_allocation = true;
         p.childWidth = g.w - chrome(p).h;
         // Bắt đầu là một chấm tròn phía trên mép màn hình, rơi xuống rồi nở thành viên thuốc.
         p.set_position(g.x + Math.round((g.w - g.h) / 2), g.y);
@@ -727,6 +1046,10 @@ export class Overlay extends Signals.EventEmitter {
             delay: 120,
             duration: 420,
             mode: Clutter.AnimationMode.EASE_OUT_QUINT,
+            onStopped: isFinished => {
+                if (isFinished && this._shown)
+                    p.clip_to_allocation = false;
+            },
         });
         this._pillInner.ease({
             opacity: 255,
@@ -745,6 +1068,7 @@ export class Overlay extends Signals.EventEmitter {
         this._hideCard();
         const g = this._pillGeometry();
         const p = this._pill;
+        p.clip_to_allocation = true;
         this._pillInner.ease({opacity: 0, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
         p.ease({
             x: g.x + Math.round((g.w - g.h) / 2),
@@ -795,8 +1119,8 @@ export class Overlay extends Signals.EventEmitter {
     _onIdle() {
         if (!this._shown)
             return;
-        // Người dùng đang rê chuột lên để đọc: giữ thêm, kiểm lại sau.
-        if (this._hovered()) {
+        // Người dùng đang rê chuột lên để đọc, đang ghim hoặc đang sửa câu: giữ thêm, kiểm lại sau.
+        if (this._hovered() || this._pinned || this._editing) {
             this._scheduleHide(HOVER_RECHECK_MS);
             return;
         }
@@ -811,7 +1135,7 @@ export class Overlay extends Signals.EventEmitter {
         this._cancelHideTimer();
         this._hideTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
             this._hideTimer = 0;
-            if (this._hovered()) {
+            if (this._hovered() || this._pinned || this._editing) {
                 this._scheduleHide(HOVER_RECHECK_MS);
                 return GLib.SOURCE_REMOVE;
             }
@@ -836,6 +1160,11 @@ export class Overlay extends Signals.EventEmitter {
 
     destroy() {
         this._cancelHideTimer();
+        this._stopElapsedTimer();
+        if (this._copyResetTimer) {
+            GLib.source_remove(this._copyResetTimer);
+            this._copyResetTimer = 0;
+        }
         this._endSuppress();
         if (this._layoutQueued) {
             global.compositor.get_laters().remove(this._layoutQueued);

@@ -11,6 +11,11 @@ const THEMES = [
     ['light', 'Sáng'],
 ];
 
+const AVATARS = [
+    ['neko', 'Mèo Neko'],
+    ['orb', 'Quả cầu Orb'],
+];
+
 export const AppearancePage = GObject.registerClass(
 class AppearancePage extends Adw.PreferencesPage {
     _init(settings) {
@@ -29,6 +34,21 @@ class AppearancePage extends Adw.PreferencesPage {
         this.themeRow.set_model(Gtk.StringList.new(THEMES.map(([, label]) => label)));
         this.themeRow.connect('notify::selected', () => this._onTheme());
         this.appearanceGroup.add(this.themeRow);
+
+        this.avatarRow = new Adw.ComboRow({
+            title: 'Biểu tượng hòn đảo',
+            subtitle: 'Mèo Neko hoặc quả cầu Orb bên trái viên thuốc',
+        });
+        this.avatarRow.set_model(Gtk.StringList.new(AVATARS.map(([, label]) => label)));
+        this.avatarRow.connect('notify::selected', () => this._onAvatar());
+        this.appearanceGroup.add(this.avatarRow);
+
+        this.indicatorSwitch = new Adw.SwitchRow({
+            title: 'Hiện biểu tượng trên thanh trên cùng',
+            subtitle: 'Bật/tắt nhanh micro, YOLO và mở Cài đặt',
+        });
+        this.indicatorSwitch.connect('notify::active', () => this._onIndicator());
+        this.appearanceGroup.add(this.indicatorSwitch);
 
         this.offsetRow = new Adw.SpinRow({
             title: 'Khoảng cách từ thanh trên cùng',
@@ -67,6 +87,10 @@ class AppearancePage extends Adw.PreferencesPage {
         const theme = this._settings.get_string('theme');
         const index = THEMES.findIndex(([value]) => value === theme);
         this.themeRow.set_selected(index >= 0 ? index : 0);
+        const avatar = this._settings.get_string('avatar');
+        const avatarIndex = AVATARS.findIndex(([value]) => value === avatar);
+        this.avatarRow.set_selected(avatarIndex >= 0 ? avatarIndex : 0);
+        this.indicatorSwitch.set_active(this._settings.get_boolean('show-indicator'));
         this.offsetRow.set_value(this._settings.get_int('top-offset'));
         const shortcuts = this._settings.get_strv('activate-shortcut');
         this.shortcutRow.set_text(shortcuts[0] ?? '');
@@ -80,6 +104,21 @@ class AppearancePage extends Adw.PreferencesPage {
         if (!entry)
             return;
         this._settings.set_string('theme', entry[0]);
+    }
+
+    _onAvatar() {
+        if (this._guard)
+            return;
+        const entry = AVATARS[this.avatarRow.get_selected()];
+        if (!entry)
+            return;
+        this._settings.set_string('avatar', entry[0]);
+    }
+
+    _onIndicator() {
+        if (this._guard)
+            return;
+        this._settings.set_boolean('show-indicator', this.indicatorSwitch.get_active());
     }
 
     _onOffset() {
