@@ -11,6 +11,7 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use crate::actions::{Actions, Executor, Outcome};
 use crate::bus::{UiMsg, UiVal};
+use crate::speech::{self, Feed};
 use crate::store::{InteractionRecord, Store};
 
 /// Chế độ nghe của lớp âm thanh.
@@ -55,6 +56,16 @@ pub enum ClaudeEvt {
     Error(String),
 }
 
+/// Sự kiện của bộ đọc thành tiếng.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpeechEvt {
+    /// Mức âm đang phát (0..1).
+    Level(f32),
+    /// Đã đọc hết các đoạn của lượt có mã này (mã là `epoch` của lõi lúc đưa vào).
+    Finished(u64),
+    Error(String),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimerKind {
     Hide,
@@ -70,6 +81,7 @@ pub enum Input {
     SubmitText(String),
     Audio(AudioEvt),
     Claude(ClaudeEvt),
+    Speech(SpeechEvt),
     ActionDone { epoch: u64, outcome: Outcome },
     Timer { epoch: u64, kind: TimerKind },
 }
@@ -84,6 +96,17 @@ pub trait ClaudePort: Send {
     fn send(&mut self, text: String);
     fn respond(&mut self, id: String, allow: bool);
     fn interrupt(&mut self);
+}
+
+pub trait SpeechPort: Send {
+    /// Có giọng đọc dùng được không.
+    fn available(&self) -> bool;
+    /// Đưa một đoạn vào hàng đọc của lượt `id`; gọi nhiều lần thì đọc nối tiếp.
+    fn say(&mut self, id: u64, text: &str);
+    /// Cắt tiếng ngay, bỏ mọi đoạn đang chờ.
+    fn stop(&mut self);
+    /// Sắp cần đọc (lượt gọi bằng giọng vừa bắt đầu): nạp giọng trước.
+    fn warm(&mut self) {}
 }
 
 pub trait NluPort: Send + Sync {
@@ -103,6 +126,14 @@ pub struct CoreConfig {
     pub reply_hide_min: Duration,
     pub reply_hide_max: Duration,
     pub reply_ms_per_char: u64,
+    /// Đọc thành tiếng kết quả và câu trả lời của lượt gọi bằng giọng nói.
+    pub speak: bool,
+    /// Đọc cả lượt gõ chữ (`islet say`, ô nhập).
+    pub speak_typed: bool,
+    /// Đọc tối đa chừng này ký tự của câu trả lời Claude (đoạn đầu).
+    pub speak_max_chars: usize,
+    /// Đọc xong thì hiện thêm chừng này rồi mới thu (khi đã quá giờ thu trong lúc đọc).
+    pub speak_linger: Duration,
 }
 
 impl CoreConfig {
@@ -118,6 +149,10 @@ impl CoreConfig {
             reply_hide_min: Duration::from_millis(c.ui.reply_hide_min_ms),
             reply_hide_max: Duration::from_millis(c.ui.reply_hide_max_ms),
             reply_ms_per_char: c.ui.reply_ms_per_char,
+            speak: c.speech.enabled,
+            speak_typed: c.speech.speak_typed,
+            speak_max_chars: c.speech.max_chars,
+            speak_linger: Duration::from_millis(c.speech.linger_ms),
         }
     }
 }
@@ -188,6 +223,7 @@ struct Turn {
 pub struct Ports {
     pub audio: Box<dyn AudioPort>,
     pub claude: Box<dyn ClaudePort>,
+    pub speech: Box<dyn SpeechPort>,
     pub nlu: Arc<dyn NluPort>,
     pub exec: Arc<dyn Executor>,
     pub ui: UnboundedSender<UiMsg>,
@@ -208,6 +244,16 @@ pub struct Core {
     last_action: Option<RenderedAction>,
     cancel_intents: Vec<String>,
     confirm_intents: Vec<String>,
+    /// Lượt hiện tại được đọc thành tiếng (gọi bằng giọng nói). Giữ cả sau khi lượt đã ghi nhật ký.
+    turn_voice: bool,
+    /// Đang đọc: micro chỉ dò từ đánh thức, để không nghe lại chính giọng đọc.
+    speaking: bool,
+    /// Đã quá giờ thu trong lúc đọc: thu khi đọc xong.
+    hide_pending: bool,
+    /// Câu trả lời của Claude đang chảy về, chọn câu để đọc.
+    feed: Option<Feed>,
+    /// Chế độ micro đã đặt lần cuối.
+    audio_mode: AudioMode,
 }
 
 impl Core {
@@ -226,6 +272,11 @@ impl Core {
             last_action: None,
             cancel_intents,
             confirm_intents,
+            turn_voice: false,
+            speaking: false,
+            hide_pending: false,
+            feed: None,
+            audio_mode: AudioMode::WaitWake,
         }
     }
 
@@ -279,14 +330,17 @@ impl Core {
                 }
             }
             Input::Claude(evt) => self.on_claude(evt),
+            Input::Speech(evt) => self.on_speech(evt),
             Input::ActionDone { epoch, outcome } => {
                 if epoch == self.epoch && self.st == St::Executing {
                     if outcome.ok {
                         self.finish("ok");
-                        self.show_done(outcome.message, 1, self.cfg.done_hide);
+                        self.show_done(outcome.message.clone(), 1, self.cfg.done_hide);
+                        self.speak(&outcome.message);
                     } else {
                         self.finish("action_error");
-                        self.show_error(outcome.message);
+                        self.show_error(outcome.message.clone());
+                        self.speak(&spoken_error(&outcome.message));
                     }
                 }
             }
@@ -304,6 +358,11 @@ impl Core {
         if self.turn.is_some() {
             self.finish("superseded");
         }
+        self.stop_speaking();
+        self.turn_voice = self.cfg.speak && self.p.speech.available() && (source != "text" || self.cfg.speak_typed);
+        if self.turn_voice {
+            self.p.speech.warm();
+        }
         self.epoch += 1;
         self.reply_chars = 0;
         self.turn =
@@ -320,6 +379,12 @@ impl Core {
     /// Câu gõ (`islet say`, D-Bus `SubmitText`). Người gõ chủ ý nên khác câu nghe lỏm lúc bận: câu huỷ thì huỷ,
     /// câu khác thì dừng việc cũ và mở lượt mới.
     fn on_text(&mut self, text: String) {
+        if !self.cfg.speak_typed {
+            // Gõ chữ vào lượt đang mở bằng giọng (phím tắt rồi gõ, gõ câu trả lời xác nhận): từ đây không đọc nữa.
+            self.stop_speaking();
+            self.turn_voice = false;
+            self.apply_audio();
+        }
         match self.st {
             St::Confirm { .. } => self.on_confirm_text(text),
             St::Listening => self.on_utterance(text),
@@ -344,7 +409,7 @@ impl Core {
         }
         if text.is_empty() {
             self.finish("empty");
-            return self.show_done("Không nghe rõ".into(), 1, self.cfg.done_hide);
+            return self.say_done("Không nghe rõ", 1);
         }
         let m =
             self.p.nlu.recognize(&text, None).filter(|m| m.score >= self.cfg.min_score && self.actions.has(&m.intent));
@@ -360,14 +425,14 @@ impl Core {
             Some(B_CANCEL) => return self.cancel(true),
             Some(B_ALLOW | B_DENY) => {
                 self.finish("nothing_to_confirm");
-                return self.show_done("Không có gì cần xác nhận".into(), 1, self.cfg.done_hide);
+                return self.say_done("Không có gì cần xác nhận", 1);
             }
             Some(B_REPEAT) => {
                 return match self.last_action.clone() {
                     Some(a) => self.execute(a),
                     None => {
                         self.finish("nothing_to_repeat");
-                        self.show_done("Chưa có lệnh nào để lặp lại".into(), 1, self.cfg.done_hide)
+                        self.say_done("Chưa có lệnh nào để lặp lại", 1)
                     }
                 };
             }
@@ -377,18 +442,22 @@ impl Core {
             Ok(a) => a,
             Err(e) => {
                 self.finish("render_error");
-                return self.show_error(format!("{e:#}"));
+                let msg = format!("{e:#}");
+                self.show_error(msg.clone());
+                return self.speak(&spoken_error(&msg));
             }
         };
         if let Some(q) = action.confirm.clone() {
             let st = St::Confirm {
                 request_id: format!("c{}", self.epoch),
                 pending: Pending::Action { action },
-                message: q,
+                message: q.clone(),
                 detail: text,
             };
             self.set_state(st, vec![]);
             self.arm(TimerKind::ConfirmTimeout, self.cfg.confirm_timeout);
+            // Chỉ đọc câu hỏi, không đọc "đồng ý/huỷ": micro nghe câu trả lời ngay sau khi đọc xong.
+            self.speak(&q);
             return;
         }
         self.execute(action);
@@ -418,7 +487,7 @@ impl Core {
         }
         if !self.cfg.claude_enabled || !self.p.claude.available() {
             self.finish("no_match");
-            return self.show_done("Chưa có lệnh này".into(), 2, self.cfg.done_hide);
+            return self.say_done("Chưa có lệnh này", 2);
         }
         self.set_state(
             St::Grace { text: text.clone() },
@@ -440,6 +509,7 @@ impl Core {
                     self.set_state(St::Answering, vec![("layer", UiVal::U32(2))]);
                 }
                 self.reply_chars += t.chars().count();
+                self.feed_speech(Some(&t));
                 self.ui(UiMsg::ReplyDelta(t));
             }
             ClaudeEvt::Tool { name, summary } if busy && !waiting_permission => {
@@ -461,6 +531,7 @@ impl Core {
                 };
                 self.set_state(st, vec![]);
                 self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
+                self.speak(&format!("Claude xin dùng {tool}."));
             }
             ClaudeEvt::PermissionCancelled(id) => {
                 if matches!(&self.st, St::Confirm { pending: Pending::Permission { claude_id }, .. } if *claude_id == id)
@@ -472,8 +543,10 @@ impl Core {
             ClaudeEvt::Done { text } if busy => {
                 if self.reply_chars == 0 && !text.is_empty() {
                     self.reply_chars = text.chars().count();
+                    self.feed_speech(Some(&text));
                     self.ui(UiMsg::ReplyDelta(text));
                 }
+                self.feed_speech(None);
                 self.finish("ok");
                 let hide = Duration::from_millis(self.reply_chars as u64 * self.cfg.reply_ms_per_char)
                     .clamp(self.cfg.reply_hide_min, self.cfg.reply_hide_max);
@@ -481,7 +554,8 @@ impl Core {
             }
             ClaudeEvt::Error(e) if busy => {
                 self.finish("claude_error");
-                self.show_error(e);
+                self.show_error(e.clone());
+                self.speak(&spoken_error(&e));
             }
             _ => {}
         }
@@ -538,6 +612,7 @@ impl Core {
             return;
         }
         self.abort_claude_work();
+        self.stop_speaking();
         self.finish("cancelled");
         // Epoch mới để hẹn giờ và kết quả hành động của việc vừa huỷ không còn tác dụng.
         self.epoch += 1;
@@ -565,7 +640,13 @@ impl Core {
         match kind {
             TimerKind::Hide => {
                 if matches!(self.st, St::Done | St::Error) {
-                    self.go_idle();
+                    if self.speaking && !self.hide_pending {
+                        // Còn đang đọc: thu khi đọc xong. Hẹn thêm một lần phòng bộ đọc treo không báo xong.
+                        self.hide_pending = true;
+                        self.arm(TimerKind::Hide, SPEECH_MAX_WAIT);
+                    } else {
+                        self.go_idle();
+                    }
                 }
             }
             TimerKind::ClaudeGrace => {
@@ -614,6 +695,7 @@ impl Core {
     }
 
     fn go_idle(&mut self) {
+        self.stop_speaking();
         self.turn = None;
         self.set_state(St::Idle, vec![]);
     }
@@ -650,18 +732,121 @@ impl Core {
             }
             _ => {}
         }
-        let mode = match st {
-            St::Idle | St::Done | St::Error => AudioMode::WaitWake,
-            St::Listening | St::Confirm { .. } => AudioMode::Listen,
-            St::Executing | St::Grace { .. } | St::Thinking | St::Answering => AudioMode::Barge,
-        };
         self.st = st;
         let name = self.st.name();
         if let Ok(mut s) = self.p.state_name.lock() {
             name.clone_into(&mut s);
         }
-        self.p.audio.set_mode(mode);
+        // Mỗi lần đổi trạng thái đều đặt lại chế độ micro (vào lại `Listen` là bắt đầu nghe câu mới).
+        self.audio_mode = self.wanted_audio_mode();
+        self.p.audio.set_mode(self.audio_mode);
         self.ui(UiMsg::State { state: name, data });
+    }
+
+    /// Chế độ micro theo trạng thái. Đang đọc thì chỉ dò từ đánh thức: "hey xbot" vẫn ngắt được lời đọc, còn câu
+    /// đang đọc không bị nhận dạng thành lệnh (nhất là "đồng ý" lúc đang hỏi lại).
+    fn wanted_audio_mode(&self) -> AudioMode {
+        if self.speaking {
+            return AudioMode::WaitWake;
+        }
+        match self.st {
+            St::Idle | St::Done | St::Error => AudioMode::WaitWake,
+            St::Listening | St::Confirm { .. } => AudioMode::Listen,
+            St::Executing | St::Grace { .. } | St::Thinking | St::Answering => AudioMode::Barge,
+        }
+    }
+
+    /// Đặt lại chế độ micro khi việc đọc bắt đầu hay kết thúc (chỉ khi đổi).
+    fn apply_audio(&mut self) {
+        let mode = self.wanted_audio_mode();
+        if mode != self.audio_mode {
+            self.audio_mode = mode;
+            self.p.audio.set_mode(mode);
+        }
+    }
+
+    // ---- đọc thành tiếng ----
+
+    /// Đọc `text` (đã bỏ markdown) nếu lượt này được đọc.
+    fn speak(&mut self, text: &str) {
+        if !self.turn_voice {
+            return;
+        }
+        let t = speech::spoken(text);
+        if !t.is_empty() {
+            self.say_now(&t);
+        }
+    }
+
+    fn say_now(&mut self, text: &str) {
+        self.p.speech.say(self.epoch, text);
+        if !self.speaking {
+            self.speaking = true;
+            self.ui(UiMsg::Speaking(true));
+            self.apply_audio();
+        }
+    }
+
+    /// Hiện kết quả lớp 1 và đọc nó.
+    fn say_done(&mut self, message: &str, layer: u32) {
+        self.show_done(message.into(), layer, self.cfg.done_hide);
+        self.speak(message);
+    }
+
+    /// Chữ Claude trả về: nhả câu của đoạn đầu để đọc. `None`: câu trả lời đã hết.
+    fn feed_speech(&mut self, delta: Option<&str>) {
+        if !self.turn_voice {
+            return;
+        }
+        let max = self.cfg.speak_max_chars;
+        let feed = self.feed.get_or_insert_with(|| Feed::new(max));
+        let sentences = match delta {
+            Some(d) => feed.push(d),
+            None => feed.finish(),
+        };
+        for s in sentences {
+            self.say_now(&s);
+        }
+    }
+
+    fn stop_speaking(&mut self) {
+        self.feed = None;
+        self.hide_pending = false;
+        if self.speaking {
+            self.p.speech.stop();
+            self.speaking = false;
+            self.ui(UiMsg::Speaking(false));
+        }
+    }
+
+    fn on_speech(&mut self, evt: SpeechEvt) {
+        match evt {
+            SpeechEvt::Level(l) => {
+                if self.speaking {
+                    self.ui(UiMsg::Level(f64::from(l.clamp(0.0, 1.0))));
+                }
+            }
+            SpeechEvt::Finished(id) => {
+                if id == self.epoch && self.speaking {
+                    self.speaking_ended();
+                }
+            }
+            SpeechEvt::Error(e) => {
+                tracing::warn!("đọc thành tiếng lỗi: {e}");
+                if self.speaking {
+                    self.speaking_ended();
+                }
+            }
+        }
+    }
+
+    fn speaking_ended(&mut self) {
+        self.speaking = false;
+        self.ui(UiMsg::Speaking(false));
+        self.apply_audio();
+        if std::mem::take(&mut self.hide_pending) {
+            self.arm(TimerKind::Hide, self.cfg.speak_linger);
+        }
     }
 
     fn arm(&self, kind: TimerKind, after: Duration) {
@@ -694,6 +879,19 @@ impl Core {
                 tracing::warn!("ghi nhật ký lỗi: {e:#}");
             }
         }
+    }
+}
+
+/// Đọc xong mà bộ đọc không báo (treo, lỗi âm thanh) thì sau chừng này vẫn thu hòn đảo.
+const SPEECH_MAX_WAIT: Duration = Duration::from_secs(30);
+
+/// Câu đọc khi có lỗi: lỗi ngắn, dễ hiểu thì đọc nguyên; lỗi kỹ thuật thì chỉ báo chung, chi tiết xem trên màn hình.
+fn spoken_error(message: &str) -> String {
+    let technical = message.contains(['`', ':', '/', '{', '(']) || message.chars().count() > 80;
+    if message.trim().is_empty() || technical {
+        "Không làm được, xem chi tiết trên màn hình.".into()
+    } else {
+        message.to_owned()
     }
 }
 
@@ -787,6 +985,19 @@ pub(crate) mod fakes {
         }
     }
 
+    pub struct FakeSpeech(pub Log, pub bool);
+    impl SpeechPort for FakeSpeech {
+        fn available(&self) -> bool {
+            self.1
+        }
+        fn say(&mut self, id: u64, text: &str) {
+            self.0.push(format!("speech:say:{id}:{text}"));
+        }
+        fn stop(&mut self) {
+            self.0.push("speech:stop".into());
+        }
+    }
+
     pub struct FakeExec(pub Log);
     impl Executor for FakeExec {
         fn run(&self, action: RenderedAction) -> crate::actions::BoxFuture<Outcome> {
@@ -820,6 +1031,15 @@ Again: { builtin: repeat }
 
     impl H {
         fn new(claude_ok: bool) -> Self {
+            Self::build(claude_ok, false)
+        }
+
+        /// Có bộ đọc thành tiếng.
+        fn speaking() -> Self {
+            Self::build(true, true)
+        }
+
+        fn build(claude_ok: bool, speak: bool) -> Self {
             let log = Log::default();
             let (ui_tx, ui) = mpsc::unbounded_channel();
             let (in_tx, inputs) = mpsc::unbounded_channel();
@@ -842,10 +1062,15 @@ Again: { builtin: repeat }
                 reply_hide_min: Duration::from_millis(5),
                 reply_hide_max: Duration::from_millis(10),
                 reply_ms_per_char: 1,
+                speak,
+                speak_typed: false,
+                speak_max_chars: 300,
+                speak_linger: Duration::from_millis(5),
             };
             let ports = Ports {
                 audio: Box::new(FakeAudio(log.clone())),
                 claude: Box::new(FakeClaude(log.clone(), claude_ok)),
+                speech: Box::new(FakeSpeech(log.clone(), speak)),
                 nlu: Arc::new(nlu),
                 exec: Arc::new(FakeExec(log.clone())),
                 ui: ui_tx,
@@ -870,6 +1095,21 @@ Again: { builtin: repeat }
             }
         }
 
+        /// Bộ đọc báo đã đọc xong lượt hiện tại.
+        fn speech_done(&mut self) {
+            let id = self.core.epoch;
+            self.core.handle(Input::Speech(SpeechEvt::Finished(id)));
+        }
+
+        /// Các dòng log bắt đầu bằng `prefix`.
+        fn logged(&self, prefix: &str) -> Vec<String> {
+            self.log.0.lock().unwrap().iter().filter(|l| l.starts_with(prefix)).cloned().collect()
+        }
+
+        fn last_audio(&self) -> Option<String> {
+            self.logged("audio:").last().cloned()
+        }
+
         fn states(&mut self) -> Vec<String> {
             let mut v = vec![];
             while let Ok(m) = self.ui.try_recv() {
@@ -879,6 +1119,123 @@ Again: { builtin: repeat }
             }
             v
         }
+    }
+
+    #[tokio::test]
+    async fn voice_turn_reads_the_result_and_hides_after_reading() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        h.say("chụp màn hình");
+        h.pump(40).await;
+        // Giờ thu đã qua nhưng còn đang đọc: chưa thu, micro chỉ dò từ đánh thức.
+        assert_eq!(h.core.state(), "done");
+        assert_eq!(h.logged("speech:"), [format!("speech:say:{}:Xong", h.core.epoch)]);
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+        h.speech_done();
+        h.pump(40).await;
+        assert_eq!(h.core.state(), "idle");
+        let ui: Vec<UiMsg> = std::iter::from_fn(|| h.ui.try_recv().ok()).collect();
+        assert!(ui.contains(&UiMsg::Speaking(true)) && ui.contains(&UiMsg::Speaking(false)), "{ui:?}");
+    }
+
+    #[tokio::test]
+    async fn typed_turn_is_not_read() {
+        let mut h = H::speaking();
+        h.core.handle(Input::SubmitText("chụp màn hình".into()));
+        h.pump(40).await;
+        assert_eq!(h.core.state(), "idle");
+        assert!(h.logged("speech:say").is_empty());
+    }
+
+    #[tokio::test]
+    async fn typing_into_an_open_voice_turn_is_not_read() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.core.handle(Input::SubmitText("tắt máy".into()));
+        assert_eq!(h.core.state(), "confirm");
+        assert!(h.logged("speech:say").is_empty());
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+    }
+
+    #[tokio::test]
+    async fn confirm_listens_only_after_the_question_is_read() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        assert_eq!(h.core.state(), "confirm");
+        assert_eq!(h.logged("speech:say"), [format!("speech:say:{}:Tắt máy nhé?", h.core.epoch)]);
+        // Trong lúc đọc câu hỏi micro không nghe câu trả lời, để không tự nghe thấy chính mình.
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+        h.speech_done();
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+        h.say("không");
+        h.pump(20).await;
+        assert!(h.logged("exec:").is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancel_and_wake_word_cut_the_reading() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        h.core.handle(Input::Cancel);
+        assert_eq!(h.logged("speech:stop").len(), 1);
+        assert_eq!(h.core.state(), "idle");
+
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        assert_eq!(h.logged("speech:stop").len(), 2);
+        assert_eq!(h.core.state(), "listening");
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+    }
+
+    #[tokio::test]
+    async fn claude_reply_reads_the_first_paragraph_sentence_by_sentence() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("viết một bài thơ");
+        h.pump(20).await;
+        assert_eq!(h.core.state(), "thinking");
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("Đây là **bài thơ**. Nó".into())));
+        let id = h.core.epoch;
+        assert_eq!(h.logged("speech:say"), [format!("speech:say:{id}:Đây là bài thơ.")]);
+        // Đang đọc thì không nghe chen "huỷ" bằng ASR (chỉ còn từ đánh thức).
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
+        h.core.handle(Input::Claude(ClaudeEvt::Delta(" ngắn thôi.\n\n## Bài thơ\nTrăng sáng.".into())));
+        h.core.handle(Input::Claude(ClaudeEvt::Done { text: String::new() }));
+        assert_eq!(
+            h.logged("speech:say"),
+            [format!("speech:say:{id}:Đây là bài thơ."), format!("speech:say:{id}:Nó ngắn thôi.")]
+        );
+        h.speech_done();
+        h.pump(40).await;
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn speech_without_a_finish_still_hides_eventually() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("chụp màn hình");
+        h.pump(40).await;
+        assert_eq!(h.core.state(), "done");
+        // Giả bộ đọc treo: hẹn giờ dự phòng thu hòn đảo và cắt tiếng.
+        h.core.handle(Input::Timer { epoch: h.core.epoch, kind: TimerKind::Hide });
+        assert_eq!(h.core.state(), "idle");
+        assert_eq!(h.logged("speech:stop").len(), 1);
+    }
+
+    #[tokio::test]
+    async fn stale_finish_from_an_old_turn_is_ignored() {
+        let mut h = H::speaking();
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        let old = h.core.epoch;
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        h.say("tắt máy");
+        h.core.handle(Input::Speech(SpeechEvt::Finished(old)));
+        assert_eq!(h.last_audio().as_deref(), Some("audio:WaitWake"));
     }
 
     #[tokio::test]

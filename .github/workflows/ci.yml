@@ -39,7 +39,7 @@ jobs:
       - name: Cài gói hệ thống
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config
+          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config libespeak-ng1
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - uses: actions/cache@v4
@@ -52,7 +52,7 @@ jobs:
         # `shell: bash` bật pipefail, để test lỗi không bị `tee` che mất.
         shell: bash
         run: |
-          ISLET_MODELS=$HOME/islet-models cargo test -p islet-audio --test fixtures -- --nocapture 2>&1 | tee audio-test.log
+          ISLET_MODELS=$HOME/islet-models cargo test -p islet-audio --test fixtures --test tts -- --nocapture 2>&1 | tee audio-test.log
           if grep -q 'bỏ qua' audio-test.log; then
             echo "::error::Test âm thanh bị bỏ qua vì thiếu model"
             exit 1

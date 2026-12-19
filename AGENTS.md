@@ -8,11 +8,12 @@ D-Bus. Đọc `docs/design.md` trước khi sửa: nó là hợp đồng giữa 
 | Đường dẫn | Là gì |
 |---|---|
 | `crates/islet-nlu` | Khớp câu mẫu (cú pháp hassil) và chuẩn hoá tiếng Việt. Thuần Rust, không I/O ngoài đọc file |
-| `crates/islet-audio` | Thu âm, KWS, VAD, ASR qua sherpa-onnx |
+| `crates/islet-audio` | Thu âm, KWS, VAD, ASR, đọc thành tiếng qua sherpa-onnx; âm vị qua libespeak-ng |
 | `crates/islet-claude` | Giữ tiến trình `claude` stream-json, ghim phiên |
 | `crates/islet` | Binary `islet`: daemon (`islet run`) và CLI điều khiển |
 | `extension/` | Extension GNOME Shell `islet@hotamago.github.io`: giao diện và hành động trong shell |
 | `data/` | Thư viện câu `intents/vi`, `actions.yaml`, cấu hình mẫu |
+| `packaging/` | Unit systemd --user, module khử vọng PipeWire |
 | `scripts/` | Tải model, cài đặt, chạy thử |
 | `docs/` | Thiết kế và hướng dẫn |
 
@@ -44,4 +45,6 @@ commit. Claude review diff, chạy lại test, sửa rồi mới commit.
   phải bắt và log, không để văng ra làm hỏng shell.
 - **Thử extension** trong `~/work/personal/tools/gnome-headless-test` trước khi bật trong phiên thật.
 - **Không ghi chữ người dùng nói vào log ở mức info.** Không in token, mật khẩu.
+- **Test không phát tiếng ra loa thật:** thử giọng đọc bằng `islet speak --out`, ví dụ `speak --asr`, hoặc một sink
+  null của PipeWire.
 - Commit không ghi attribution AI.

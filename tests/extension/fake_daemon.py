@@ -49,6 +49,7 @@ XML = """
     <signal name="Level"><arg type="d" name="level"/></signal>
     <signal name="Transcript"><arg type="s" name="text"/><arg type="b" name="final"/></signal>
     <signal name="ReplyDelta"><arg type="s" name="text"/></signal>
+    <signal name="Speaking"><arg type="b" name="speaking"/></signal>
   </interface>
 </node>
 """
@@ -117,6 +118,9 @@ class Daemon:
 
     def reply(self, text: str) -> None:
         self.emit("ReplyDelta", "(s)", text)
+
+    def speaking(self, on: bool) -> None:
+        self.emit("Speaking", "(b)", on)
 
     # --- gọi ra ngoài ---
     def call(self, name, path, iface, method, args, ret, conn=None):
@@ -350,7 +354,18 @@ def scenario(d: Daemon):
     d.reply("\n\nĐã xong.")
     yield 0.3
     d.set_state("done", layer=2)
-    yield 0.4
+    yield 0.2
+    # Daemon đọc đoạn đầu: quả cầu nhịp theo giọng đọc, đọc xong thì về yên.
+    d.speaking(True)
+    for v in (0.2, 0.7, 0.4, 0.8):
+        d.level(v)
+        yield 0.05
+    insp = d.inspect()
+    d.check("đang đọc thì quả cầu nhịp theo giọng", insp["orbMode"] == "listen", insp["orbMode"])
+    d.speaking(False)
+    yield 0.2
+    insp = d.inspect()
+    d.check("đọc xong quả cầu về yên", insp["orbMode"] == "calm", insp["orbMode"])
     d.check("rê chuột lên thẻ", d.hover("islet-card-frame"))
     yield 0.4
     d.set_state("idle")

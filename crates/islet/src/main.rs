@@ -6,6 +6,7 @@ mod config;
 mod core;
 mod doctor;
 mod glue;
+mod speech;
 mod store;
 
 use std::path::PathBuf;
@@ -44,6 +45,9 @@ enum Cmd {
         /// Không mở phiên Claude (lớp 2 tắt).
         #[arg(long)]
         no_claude: bool,
+        /// Không đọc thành tiếng.
+        #[arg(long)]
+        no_speech: bool,
     },
     /// Bắt đầu nghe như vừa gọi từ đánh thức.
     Activate,
@@ -57,6 +61,13 @@ enum Cmd {
     Respond { request_id: String, choice: String },
     /// Thử khớp câu ở lớp 1, không cần daemon.
     Nlu { text: Vec<String> },
+    /// Đọc thử một câu bằng giọng đã cấu hình, không cần daemon.
+    Speak {
+        /// Ghi ra file wav thay vì phát ra loa.
+        #[arg(long)]
+        out: Option<PathBuf>,
+        text: Vec<String>,
+    },
     /// Phiên Claude đang ghim.
     Session {
         #[command(subcommand)]
@@ -100,17 +111,20 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     // Daemon log mức info; lệnh CLI chỉ in cảnh báo để không lẫn vào kết quả.
     let default_level = if matches!(cli.cmd, Cmd::Run { .. }) { "info" } else { "warn" };
+    // Client Pulse của cpal ghi ERROR "Client disconnected" mỗi lần đóng kết nối bình thường (đóng loa sau khi đọc).
+    let default_level = format!("{default_level},pulseaudio::client::reactor=off");
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_level)),
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(&default_level)),
         )
         .with_target(false)
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .init();
     let cfg = Config::load(cli.config.as_deref())?;
     match cli.cmd {
-        Cmd::Run { no_audio, wav, no_claude } => run(cfg, no_audio, wav, no_claude).await,
+        Cmd::Run { no_audio, wav, no_claude, no_speech } => run(cfg, no_audio, wav, no_claude, no_speech).await,
+        Cmd::Speak { out, text } => speak(&cfg, &text.join(" "), out.as_deref()),
         Cmd::Activate => Ok(client().await?.activate().await?),
         Cmd::Cancel => Ok(client().await?.cancel().await?),
         Cmd::State => {
@@ -213,7 +227,35 @@ fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
     Ok(())
 }
 
-async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool) -> Result<()> {
+/// `islet speak`: đọc thử một câu (ra loa hoặc ra file).
+fn speak(cfg: &Config, text: &str, out: Option<&std::path::Path>) -> Result<()> {
+    anyhow::ensure!(!text.trim().is_empty(), "cần câu để đọc");
+    let acfg = glue::audio::audio_config(cfg)?;
+    let text = speech::spoken(text);
+    if let Some(path) = out {
+        let voice = islet_audio::Voice::new(&acfg.tts, &acfg.models_dir)?;
+        let samples = voice.synth(&text)?;
+        islet_audio::write_wav(path, &samples, voice.sample_rate())?;
+        println!("đã ghi {}", path.display());
+        return Ok(());
+    }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let speaker = islet_audio::Speaker::start(acfg.tts, acfg.models_dir, move |e| {
+        let _ = tx.send(e);
+    })?;
+    speaker.say(1, &text);
+    loop {
+        match rx.recv_timeout(std::time::Duration::from_secs(120)).context("đọc quá lâu")? {
+            islet_audio::SpeakEvent::Finished(_) => break,
+            islet_audio::SpeakEvent::Error(e) => anyhow::bail!(e),
+            islet_audio::SpeakEvent::Level(_) => {}
+        }
+    }
+    speaker.shutdown();
+    Ok(())
+}
+
+async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool, no_speech: bool) -> Result<()> {
     let actions = Arc::new(glue::load_actions(&cfg)?);
     let nlu = Arc::new(glue::load_nlu(&cfg)?);
     let store = Arc::new(open_store()?);
@@ -241,9 +283,12 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool)
         glue::start_claude(&cfg, &store, in_tx.clone())
     };
 
+    let speech = if no_speech { glue::no_speech() } else { glue::start_speech(&cfg, in_tx.clone()) };
+
     let ports = Ports {
         audio,
         claude,
+        speech,
         nlu,
         exec: Arc::new(RealExecutor { shell, conn: Some(conn.clone()), help: actions.titles() }),
         ui: ui_tx,

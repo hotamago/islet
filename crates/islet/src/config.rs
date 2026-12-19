@@ -14,6 +14,7 @@ pub struct Config {
     pub nlu: NluConfig,
     pub claude: ClaudeConfig,
     pub ui: UiConfig,
+    pub speech: SpeechConfig,
     /// Chuyển nguyên cho `islet-audio`.
     pub audio: toml::Table,
 }
@@ -40,8 +41,37 @@ pub struct ClaudeConfig {
     pub default_cwd: PathBuf,
     /// Phiên ghim lần đầu khi DB chưa có phiên nào.
     pub initial_session: Option<SessionSeed>,
+    /// Dặn thêm tiến trình Claude của daemon (`--append-system-prompt`): câu trả lời hiện trên thẻ nhỏ và đoạn
+    /// đầu được đọc thành tiếng. Chỉ áp cho tiến trình của Islet, không đổi phiên khi mở trong terminal. Trống thì
+    /// không dặn.
+    pub voice_prompt: String,
     /// Chuyển nguyên cho `islet-claude` (đường dẫn claude, model, permission_mode, đối số thêm).
     pub process: toml::Table,
+}
+
+/// Mặc định của `[claude] voice_prompt`.
+pub const VOICE_PROMPT: &str = "Câu hỏi này đến từ Islet, trợ lý giọng nói trên máy của người dùng. Câu trả lời \
+hiện trên một thẻ nhỏ và đoạn đầu tiên được đọc thành tiếng. Hãy mở đầu bằng một hoặc hai câu ngắn trả lời thẳng ý \
+chính, viết như lời nói: không markdown, không mã, không đường dẫn, không bảng. Chi tiết, nếu cần, đặt sau một dòng \
+trống.";
+
+/// Đọc thành tiếng. Giọng, tốc độ, loa nằm ở `[audio.tts]`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct SpeechConfig {
+    pub enabled: bool,
+    /// Đọc cả lượt gõ chữ (`islet say`, ô nhập của hòn đảo). Mặc định chỉ đọc lượt gọi bằng giọng nói.
+    pub speak_typed: bool,
+    /// Đọc tối đa chừng này ký tự của câu trả lời Claude (chỉ đoạn đầu).
+    pub max_chars: usize,
+    /// Đọc xong mà đã quá giờ thu thì hiện thêm chừng này (ms) rồi thu.
+    pub linger_ms: u64,
+}
+
+impl Default for SpeechConfig {
+    fn default() -> Self {
+        Self { enabled: true, speak_typed: false, max_chars: 300, linger_ms: 1500 }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -71,6 +101,7 @@ impl Default for Config {
             nlu: NluConfig::default(),
             claude: ClaudeConfig::default(),
             ui: UiConfig::default(),
+            speech: SpeechConfig::default(),
             audio: toml::Table::new(),
         }
     }
@@ -90,6 +121,7 @@ impl Default for ClaudeConfig {
             confirm_timeout_ms: 20_000,
             default_cwd: home(),
             initial_session: None,
+            voice_prompt: VOICE_PROMPT.into(),
             process: toml::Table::new(),
         }
     }

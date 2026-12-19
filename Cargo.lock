@@ -945,6 +945,7 @@ dependencies = [
  "crossbeam-channel",
  "libc",
  "serde",
+ "serde_json",
  "sherpa-onnx",
  "thiserror 2.0.21",
  "toml",

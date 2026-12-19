@@ -16,6 +16,8 @@ crossbeam-channel = "0.5"
 libc = "0.2"
 unicode-normalization = "0.1"
 serde = { version = "1", features = ["derive"] }
+# Đọc file cấu hình Piper (`x.onnx.json`) đi kèm giọng.
+serde_json = "1"
 thiserror = "2"
 tracing = "0.1"
 

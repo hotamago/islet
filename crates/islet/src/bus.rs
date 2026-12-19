@@ -82,6 +82,10 @@ impl IsletIface {
 
     #[zbus(signal, name = "ReplyDelta")]
     async fn emit_reply_delta(emitter: &SignalEmitter<'_>, text: &str) -> zbus::Result<()>;
+
+    /// Bắt đầu hoặc thôi đọc thành tiếng. Trong lúc đọc, `Level` là mức âm của giọng đọc.
+    #[zbus(signal, name = "Speaking")]
+    async fn emit_speaking(emitter: &SignalEmitter<'_>, speaking: bool) -> zbus::Result<()>;
 }
 
 /// Hành động trong shell, do extension làm.
@@ -109,6 +113,7 @@ pub enum UiMsg {
     Level(f64),
     Transcript { text: String, is_final: bool },
     ReplyDelta(String),
+    Speaking(bool),
 }
 
 /// Phát tin giao diện ra D-Bus theo đúng thứ tự nhận.
@@ -136,6 +141,7 @@ pub async fn run_emitter(iface: InterfaceRef<IsletIface>, mut rx: mpsc::Unbounde
             UiMsg::Level(l) => IsletIface::emit_level(&emitter, l).await,
             UiMsg::Transcript { text, is_final } => IsletIface::emit_transcript(&emitter, &text, is_final).await,
             UiMsg::ReplyDelta(t) => IsletIface::emit_reply_delta(&emitter, &t).await,
+            UiMsg::Speaking(b) => IsletIface::emit_speaking(&emitter, b).await,
         };
         if let Err(e) = res {
             tracing::warn!("phát tín hiệu D-Bus lỗi: {e}");

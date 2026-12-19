@@ -4,7 +4,7 @@
 
 Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey xbot" hoặc phím tắt, một hòn đảo nhỏ thả
 xuống từ mép trên màn hình. Lớp 1 làm lệnh nhanh ngay trên máy. Lớp 2 chuyển câu không khớp cho một phiên Claude Code
-cố định.
+cố định. Kết quả và đoạn đầu câu trả lời được đọc thành tiếng bằng giọng chạy cục bộ.
 
 ## Cách hoạt động
 
@@ -15,10 +15,10 @@ gọi: "hey xbot" hoặc phím tắt
   -> nghe, cắt câu khi im lặng (VAD)
   -> nhận dạng tiếng Việt, chạy cục bộ (ASR)
   -> khớp câu mẫu (lớp 1)
-       khớp      -> chạy hành động, hiện kết quả ngắn
+       khớp      -> chạy hành động, hiện và đọc kết quả ngắn
        không khớp -> hiện câu 1,2 s cho kịp huỷ, rồi gửi phiên Claude (lớp 2)
-                     chữ trả về chảy dần vào hòn đảo
-  -> huỷ được ở mọi bước: nói "huỷ", Esc, bấm nút đóng
+                     chữ trả về chảy dần vào hòn đảo, đoạn đầu được đọc lên
+  -> huỷ được ở mọi bước: nói "huỷ", Esc, bấm nút đóng; "hey xbot" cắt lời đọc
 ```
 
 Daemon Rust chạy dưới systemd --user, giữ micro và các model. Extension GNOME Shell vẽ hòn đảo và làm các việc chỉ
@@ -27,26 +27,29 @@ shell làm được. Hai bên nói chuyện qua D-Bus.
 ## Cần gì
 
 - GNOME Shell 50 trên Wayland. Chỉ hỗ trợ cấu hình này.
-- Micro.
+- Micro và loa (PipeWire).
 - Rust để build.
+- `libespeak-ng1` cho giọng đọc (Ubuntu thường có sẵn cùng speech-dispatcher). Không có thì Islet chỉ không đọc.
 - Claude Code CLI cho lớp 2. Không có thì lớp 1 vẫn chạy.
 
 ## Cài đặt
 
-1. Tải model. Script tải KWS, VAD, ASR tiếng Việt về `/data/ai/islet/models`.
+1. Tải model. Script tải KWS, VAD, ASR tiếng Việt và giọng đọc về `/data/ai/islet/models`.
 
    ```sh
    scripts/fetch-models.sh
    ```
 
 2. Cài. Script build bản release, cài binary vào `~/.local/bin`, dữ liệu vào `~/.local/share/islet`, cấu hình mẫu vào
-   `~/.config/islet/config.toml`, unit systemd --user, rồi bật daemon.
+   `~/.config/islet/config.toml`, module khử vọng PipeWire vào `~/.config/pipewire/pipewire.conf.d`, unit systemd
+   --user, rồi bật daemon.
 
    ```sh
    scripts/install.sh
    ```
 
-   Thêm `--no-start` nếu chưa muốn bật daemon.
+   Thêm `--no-start` nếu chưa muốn bật daemon, `--no-aec` nếu không muốn cài module khử vọng. Module khử vọng giúp
+   "hey xbot" vẫn bắt được khi loa đang đọc; nó có hiệu lực sau khi đăng nhập lại.
 
 3. Bật extension. `install.sh` đã chép extension qua `scripts/install-extension.sh`.
 
@@ -77,19 +80,24 @@ Huỷ ở mọi lúc: nói "huỷ", bấm Esc, hoặc bấm nút đóng.
 
 Câu không khớp lớp 1 thì sang lớp 2. Hòn đảo hiện câu sẽ gửi trong 1,2 s. Huỷ trong lúc đó thì câu không được gửi.
 
+Lượt gọi bằng giọng nói được đọc thành tiếng: kết quả lớp 1, câu hỏi lại, và đoạn đầu câu trả lời của Claude (thẻ vẫn
+hiện đủ). Lượt gõ chữ thì không đọc. Nói "hey xbot", bấm Esc hay nút đóng để cắt lời đọc. Tắt hẳn bằng
+`[speech] enabled = false` trong cấu hình.
+
 ## Lệnh CLI
 
 Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để dùng file cấu hình khác.
 
 | Lệnh | Việc |
 |---|---|
-| `islet run` | Chạy daemon (systemd --user gọi lệnh này). Có `--no-audio`, `--wav <file>`, `--no-claude` |
+| `islet run` | Chạy daemon (systemd --user gọi lệnh này). Có `--no-audio`, `--wav <file>`, `--no-claude`, `--no-speech` |
 | `islet activate` | Bắt đầu nghe như vừa gọi từ đánh thức |
 | `islet cancel` | Huỷ việc đang làm |
 | `islet state` | In trạng thái hiện tại của daemon |
 | `islet say <câu>` | Gửi một câu như vừa nói (bỏ qua micro) |
 | `islet respond <request_id> <choice>` | Trả lời câu hỏi xác nhận đang chờ; `choice` là `allow` hoặc `deny` |
 | `islet nlu <câu>` | Thử khớp câu ở lớp 1, không cần daemon |
+| `islet speak [--out <file.wav>] <câu>` | Đọc thử một câu bằng giọng đã cấu hình, không cần daemon |
 | `islet session show` | In phiên đang ghim |
 | `islet session pin <id> [--cwd <dir>]` | Ghim một phiên Claude Code có sẵn |
 | `islet session new` | Bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới |
@@ -102,7 +110,8 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 |---|---|
 | `~/.config/islet/config.toml` | Cấu hình người dùng. Mẫu ở `data/config.example.toml` |
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi |
-| `/data/ai/islet/models` | Model KWS, VAD, ASR |
+| `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc |
+| `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng; xoá file này rồi đăng nhập lại để gỡ |
 | `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu |
 | `~/.config/islet/intents/*.yaml` | Câu mẫu riêng, nạp sau thư viện chính |
 | `~/.config/islet/actions.yaml` | Hành động riêng; intent trùng tên thì bản này thắng |
@@ -125,8 +134,8 @@ Islet cảnh báo khi thấy tiến trình khác đang giữ phiên.
 
 ## Riêng tư
 
-Âm thanh xử lý cục bộ: dò từ đánh thức, cắt câu, nhận dạng đều chạy trên máy. Chỉ câu rơi xuống lớp 2 mới được gửi
-lên Claude.
+Âm thanh xử lý cục bộ: dò từ đánh thức, cắt câu, nhận dạng, đọc thành tiếng đều chạy trên máy. Chỉ câu rơi xuống lớp 2
+mới được gửi lên Claude.
 
 ## Gỡ lỗi
 
@@ -136,6 +145,7 @@ lên Claude.
 | Xem log daemon | `journalctl --user -u islet -f` |
 | Xem câu rơi xuống lớp 2 | `islet log unmatched` |
 | Extension không hiện | `journalctl --user -b /usr/bin/gnome-shell \| grep -i islet` |
+| Thử giọng đọc, loa | `islet speak "xin chào"` |
 
 Daemon chạy dưới systemd --user. Khởi động lại bằng `systemctl --user restart islet`.
 
@@ -161,4 +171,5 @@ Báo lỗi, thêm câu lệnh tiếng Việt, sửa code: xem `CONTRIBUTING.md`.
 ## Giấy phép
 
 MIT, xem `LICENSE`. File âm thanh trong `tests/fixtures` sinh bằng giọng Piper `en_US-amy-low` (dữ liệu Mimic 3 của
-Mycroft) và `vi_VN-vais1000-medium` (bộ VAIS-1000, CC BY 4.0).
+Mycroft) và `vi_VN-vais1000-medium` (bộ VAIS-1000, CC BY 4.0). Giọng đọc mặc định cũng là `vi_VN-vais1000-medium`, tải
+về lúc cài, không nằm trong repo.

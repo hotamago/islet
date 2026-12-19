@@ -27,7 +27,10 @@ impl AudioPort for AudioBridge {
 
 /// Đọc mục `[audio]` của cấu hình.
 pub fn audio_config(cfg: &Config) -> Result<AudioConfig> {
-    toml::Value::Table(cfg.audio.clone()).try_into().context("mục [audio] trong cấu hình sai")
+    let mut acfg: AudioConfig =
+        toml::Value::Table(cfg.audio.clone()).try_into().context("mục [audio] trong cấu hình sai")?;
+    acfg.models_dir = crate::config::expand_tilde(&acfg.models_dir);
+    Ok(acfg)
 }
 
 /// Mở engine. `wav`: đọc file thay micro (theo nhịp thật), để thử cả đường đi mà không cần nói.

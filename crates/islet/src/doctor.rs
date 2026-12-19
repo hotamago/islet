@@ -147,9 +147,47 @@ fn check_audio(cfg: &Config, r: &mut Report) {
                 Some(d) => r.ok("micro", d.clone()),
                 None => r.err("micro", format!("không thấy \"{want}\"; có: {}", devices.join(", "))),
             },
-            None => r.ok("micro", format!("nguồn mặc định ({} thiết bị)", devices.len())),
+            None if acfg.input.prefer_aec && devices.iter().any(|d| d == islet_audio::AEC_SOURCE) => {
+                r.ok("micro", format!("{} (khử vọng của PipeWire)", islet_audio::AEC_SOURCE));
+            }
+            None => {
+                r.ok("micro", format!("nguồn mặc định ({} thiết bị)", devices.len()));
+                if acfg.input.prefer_aec {
+                    r.warn(
+                        "khử vọng",
+                        format!(
+                            "chưa có nguồn \"{}\": cài packaging/pipewire/islet-echo-cancel.conf (scripts/install.sh \
+                             làm sẵn) rồi đăng nhập lại; thiếu nó thì tiếng loa dễ lọt vào micro",
+                            islet_audio::AEC_SOURCE
+                        ),
+                    );
+                }
+            }
         },
         Err(e) => r.err("micro", e.to_string()),
+    }
+    check_speech(cfg, &acfg, &dir, r);
+}
+
+fn check_speech(cfg: &Config, acfg: &islet_audio::AudioConfig, dir: &std::path::Path, r: &mut Report) {
+    if !cfg.speech.enabled {
+        r.warn("giọng đọc", "đã tắt trong cấu hình ([speech] enabled = false)");
+        return;
+    }
+    match islet_audio::Voice::check(&acfg.tts, dir) {
+        Ok(()) => r.ok("giọng đọc", format!("{} (âm vị qua libespeak-ng)", acfg.tts.model)),
+        Err(e) => r.err("giọng đọc", e.to_string()),
+    }
+    match islet_audio::list_output_devices(acfg.tts.host) {
+        Ok(devices) if devices.is_empty() => r.err("loa", "không thấy thiết bị phát nào"),
+        Ok(devices) => match &acfg.tts.device {
+            Some(want) => match devices.iter().find(|d| d.to_lowercase().contains(&want.to_lowercase())) {
+                Some(d) => r.ok("loa", d.clone()),
+                None => r.err("loa", format!("không thấy \"{want}\"; có: {}", devices.join(", "))),
+            },
+            None => r.ok("loa", format!("loa mặc định ({} thiết bị)", devices.len())),
+        },
+        Err(e) => r.err("loa", e.to_string()),
     }
 }
 

@@ -128,6 +128,7 @@ export class Overlay extends Signals.EventEmitter {
         this._suppressTimer = 0;
         this._respondedId = null;
         this._turnIcon = null;
+        this._speaking = false;
         // Trạng thái cuối daemon gửi (khác trạng thái đang vẽ khi còn giữ kết quả cho người đang rê chuột đọc).
         this._daemonState = 'idle';
         this._layoutQueued = 0;
@@ -371,6 +372,7 @@ export class Overlay extends Signals.EventEmitter {
     /** Daemon biến mất khỏi bus: thu lại, quên trạng thái của nó. */
     daemonGone() {
         this._daemonState = 'idle';
+        this._speaking = false;
         this._endSuppress();
         this.collapse();
     }
@@ -391,6 +393,14 @@ export class Overlay extends Signals.EventEmitter {
 
     setLevel(level) {
         this._animator.setLevel(level);
+    }
+
+    /** Daemon đang đọc thành tiếng: quả cầu nhịp theo mức âm của giọng đọc (tín hiệu `Level`). */
+    setSpeaking(speaking) {
+        this._speaking = speaking;
+        if (!speaking)
+            this._animator.setLevel(0);
+        this._animator.mode = speaking ? Mode.LISTEN : MODE_OF[this._state] ?? Mode.CALM;
     }
 
     appendReply(text) {
@@ -479,7 +489,7 @@ export class Overlay extends Signals.EventEmitter {
         this._pill.remove_style_class_name('islet-error');
         if (s === 'error')
             this._pill.add_style_class_name('islet-error');
-        this._animator.mode = MODE_OF[s] ?? Mode.CALM;
+        this._animator.mode = this._speaking ? Mode.LISTEN : MODE_OF[s] ?? Mode.CALM;
 
         // Thẻ
         const layer2 = this._isLayer2();

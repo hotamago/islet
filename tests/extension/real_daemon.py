@@ -115,7 +115,7 @@ class Harness:
 
     def start_daemon(self) -> None:
         out = open(self.daemon_log_path, "w", encoding="utf-8")
-        self.daemon = subprocess.Popen([ISLET, "--config", self.config, "run", "--no-audio", "--no-claude"],
+        self.daemon = subprocess.Popen([ISLET, "--config", self.config, "run", "--no-audio", "--no-claude", "--no-speech"],
                                        env=self.env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
         log(f"daemon pid {self.daemon.pid}")
 

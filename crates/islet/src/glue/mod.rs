@@ -3,6 +3,7 @@
 pub mod audio;
 pub mod claude;
 pub mod nlu;
+pub mod speech;
 
 pub use nlu::{Nlu, load_actions, load_nlu, watch_shell_apps};
 
@@ -12,7 +13,7 @@ use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
 use crate::config::Config;
-use crate::core::{AudioEvt, AudioMode, AudioPort, ClaudePort, Input};
+use crate::core::{AudioEvt, AudioMode, AudioPort, ClaudePort, Input, SpeechPort};
 use crate::store::Store;
 
 struct NoAudio;
@@ -69,4 +70,20 @@ pub fn no_claude() -> Box<dyn ClaudePort> {
 
 pub fn start_claude(cfg: &Config, store: &Arc<Store>, inputs: UnboundedSender<Input>) -> Box<dyn ClaudePort> {
     claude::start(cfg, store, inputs)
+}
+
+pub use speech::no_speech;
+
+/// Bộ đọc thành tiếng; thiếu giọng hay espeak-ng thì daemon vẫn chạy, chỉ không đọc.
+pub fn start_speech(cfg: &Config, inputs: UnboundedSender<Input>) -> Box<dyn SpeechPort> {
+    if !cfg.speech.enabled {
+        return no_speech();
+    }
+    match speech::start(cfg, inputs) {
+        Ok(s) => s,
+        Err(e) => {
+            tracing::warn!("không đọc thành tiếng được: {e:#}");
+            no_speech()
+        }
+    }
 }

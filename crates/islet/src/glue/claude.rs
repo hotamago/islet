@@ -48,9 +48,13 @@ impl ClaudePort for ClaudeBridge {
     }
 }
 
-/// Đọc cấu hình tiến trình `claude` từ mục `[claude.process]`.
+/// Đọc cấu hình tiến trình `claude` từ mục `[claude.process]`, thêm lời dặn của Islet (`voice_prompt`).
 pub fn proc_config(cfg: &Config) -> anyhow::Result<ProcConfig> {
-    Ok(toml::Value::Table(cfg.claude.process.clone()).try_into()?)
+    let mut pc: ProcConfig = toml::Value::Table(cfg.claude.process.clone()).try_into()?;
+    if !cfg.claude.voice_prompt.trim().is_empty() {
+        pc.extra_args.extend(["--append-system-prompt".to_owned(), cfg.claude.voice_prompt.clone()]);
+    }
+    Ok(pc)
 }
 
 pub fn start(cfg: &Config, store: &Arc<Store>, inputs: UnboundedSender<Input>) -> Box<dyn ClaudePort> {

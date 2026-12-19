@@ -59,6 +59,7 @@ export class DaemonClient extends Signals.EventEmitter {
                 proxy.connectSignal('Transcript', (_p, _s, [text, final]) =>
                     this.emit('transcript', text, final)),
                 proxy.connectSignal('ReplyDelta', (_p, _s, [text]) => this.emit('reply-delta', text)),
+                proxy.connectSignal('Speaking', (_p, _s, [speaking]) => this.emit('speaking', speaking)),
             ];
             this.emit('appeared', proxy.State ?? 'idle');
         }, cancellable, Gio.DBusProxyFlags.DO_NOT_AUTO_START);

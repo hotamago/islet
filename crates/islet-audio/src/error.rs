@@ -18,6 +18,9 @@ pub enum AudioError {
     /// Không mở được micro hoặc luồng thu bị ngắt.
     #[error("thiết bị thu âm: {0}")]
     Input(String),
+    /// Không mở được loa để đọc thành tiếng.
+    #[error("thiết bị phát âm: {0}")]
+    Output(String),
     #[error("cấu hình: {0}")]
     Config(String),
 }

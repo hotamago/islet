@@ -14,6 +14,7 @@ pub struct AudioConfig {
     pub wake: WakeConfig,
     pub vad: VadConfig,
     pub asr: AsrConfig,
+    pub tts: TtsConfig,
     /// Số lần phát mức âm mỗi giây khi đang nghe.
     pub level_hz: u32,
 }
@@ -26,6 +27,7 @@ impl Default for AudioConfig {
             wake: WakeConfig::default(),
             vad: VadConfig::default(),
             asr: AsrConfig::default(),
+            tts: TtsConfig::default(),
             level_hz: 25,
         }
     }
@@ -35,8 +37,13 @@ impl Default for AudioConfig {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct InputConfig {
-    /// Một phần tên thiết bị (không phân biệt hoa thường). Bỏ trống: nguồn mặc định của PipeWire/Pulse.
+    /// Một phần tên thiết bị (không phân biệt hoa thường). Bỏ trống: nguồn khử vọng của Islet nếu có
+    /// (xem `prefer_aec`), không thì nguồn mặc định của PipeWire/Pulse.
     pub device: Option<String>,
+    /// Khi `device` trống, dùng nguồn ảo "Islet echo-cancel" (module khử vọng của PipeWire, cài bằng
+    /// `scripts/install.sh`) nếu nó có mặt. Nguồn đó trừ tiếng đang phát ra loa khỏi micro, nên giọng đọc của
+    /// Islet và nhạc không lọt vào từ đánh thức và nhận dạng.
+    pub prefer_aec: bool,
     /// `auto` (Pulse trước, ALSA sau), `pulseaudio` hoặc `alsa`.
     pub host: HostChoice,
     /// Độ dài mỗi đoạn thu. Đoạn dài thì ít lần thức hơn (100 ms: khoảng 2 % một nhân lúc chờ, 20 ms: 4 %),
@@ -46,7 +53,7 @@ pub struct InputConfig {
 
 impl Default for InputConfig {
     fn default() -> Self {
-        Self { device: None, host: HostChoice::Auto, buffer_ms: 100 }
+        Self { device: None, prefer_aec: true, host: HostChoice::Auto, buffer_ms: 100 }
     }
 }
 
@@ -171,6 +178,41 @@ impl Default for AsrConfig {
     }
 }
 
+/// Đọc thành tiếng (giọng Piper VITS của sherpa-onnx).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct TtsConfig {
+    /// Thư mục giọng trong `models_dir` (hoặc đường dẫn tuyệt đối): file `.onnx`, `tokens.txt`, `espeak-ng-data/`.
+    pub model: String,
+    /// Tốc độ đọc: 1.0 bình thường, lớn hơn là nhanh hơn (0.5..2).
+    pub speed: f32,
+    /// Số người nói, chỉ có nghĩa với giọng nhiều người.
+    pub speaker: i32,
+    /// Nhân biên độ trước khi phát (0..2).
+    pub volume: f32,
+    pub num_threads: i32,
+    /// Một phần tên thiết bị phát (không phân biệt hoa thường). Bỏ trống: loa mặc định.
+    pub device: Option<String>,
+    pub host: HostChoice,
+    /// Bỏ giọng khỏi RAM sau chừng này giây không đọc (khoảng 60 MB). 0 thì giữ luôn.
+    pub unload_after_s: u32,
+}
+
+impl Default for TtsConfig {
+    fn default() -> Self {
+        Self {
+            model: "tts-vi-vais1000".into(),
+            speed: 1.0,
+            speaker: 0,
+            volume: 1.0,
+            num_threads: 2,
+            device: None,
+            host: HostChoice::Auto,
+            unload_after_s: 300,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -199,6 +241,8 @@ mod tests {
         assert_eq!(cfg.wake.model, "kws-gigaspeech-3.3M");
         assert_eq!(cfg.asr.unload_after_s, 0);
         assert_eq!(cfg.vad.endpoint_silence_ms, 700);
+        assert!(cfg.input.prefer_aec);
+        assert_eq!(cfg.tts.model, "tts-vi-vais1000");
     }
 
     #[test]

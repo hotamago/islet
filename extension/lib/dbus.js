@@ -33,6 +33,9 @@ export const DaemonIface = `
     <signal name="ReplyDelta">
       <arg type="s" name="text"/>
     </signal>
+    <signal name="Speaking">
+      <arg type="b" name="speaking"/>
+    </signal>
   </interface>
 </node>`;
 

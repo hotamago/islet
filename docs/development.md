@@ -7,13 +7,15 @@ Dựng từ mã nguồn, chạy thử, kiểm và phát hành. Cài đặt cho n
 Ubuntu/Debian:
 
 ```sh
-sudo apt install libasound2-dev libpulse-dev pkg-config libglib2.0-bin python3
+sudo apt install libasound2-dev libpulse-dev pkg-config libglib2.0-bin python3 libespeak-ng1
 ```
 
 - `libasound2-dev`, `libpulse-dev`: `cpal` thu âm qua Pulse của PipeWire.
 - `pkg-config`: build script của sherpa-onnx.
 - `libglib2.0-bin`: có `glib-compile-schemas`, cần cho schema của extension.
 - `python3`: test của `islet-claude` chạy `fake_claude.py`; `scripts/make-fixtures.py` sinh file wav.
+- `libespeak-ng1`: giọng đọc lấy âm vị qua thư viện này, nạp lúc chạy nên không cần bản `-dev` để build. Thiếu thì test
+  giọng đọc tự bỏ qua.
 
 Rust stable, bản 1.90 trở lên (edition 2024): `rustup toolchain install stable`.
 
@@ -27,8 +29,8 @@ cargo build --release -p islet   # bản release, như scripts/install.sh dùng
 ## Model
 
 ```sh
-scripts/fetch-models.sh          # KWS, VAD, ASR tiếng Việt
-scripts/fetch-models.sh --dev    # thêm giọng TTS để sinh tests/fixtures
+scripts/fetch-models.sh          # KWS, VAD, ASR tiếng Việt, giọng đọc vais1000
+scripts/fetch-models.sh --dev    # thêm các giọng TTS khác để sinh tests/fixtures
 ```
 
 Model về `$ISLET_MODELS`, mặc định `/data/ai/islet/models`. Muốn để chỗ khác thì đặt biến này:
@@ -45,6 +47,7 @@ Daemon chạy thẳng từ `target/debug`, không cần systemd:
 ```sh
 cargo run -p islet -- run --no-claude   # micro thật, lớp 2 tắt
 cargo run -p islet -- run --no-audio    # không mở micro, chỉ nhận lệnh qua D-Bus
+cargo run -p islet -- run --no-speech   # không đọc thành tiếng
 cargo run -p islet -- run --wav tests/fixtures/vi_chup_man_hinh_vais.wav   # âm thanh từ file wav
 ```
 
@@ -54,6 +57,17 @@ cargo run -p islet -- run --wav tests/fixtures/vi_chup_man_hinh_vais.wav   # âm
 cargo run -p islet -- say "chụp màn hình"   # gửi câu như vừa nói, bỏ qua micro
 cargo run -p islet -- state
 cargo run -p islet -- doctor
+cargo run -p islet -- speak --out /tmp/a.wav "xin chào"   # thử giọng đọc, ghi file thay vì phát
+```
+
+Câu gõ bằng `say` không được đọc (chỉ lượt gọi bằng giọng). Muốn nghe thử cả đường đọc mà không làm phiền ai, cho giọng
+đọc ra một sink null tạm của PipeWire:
+
+```sh
+pw-cli -m create-node adapter '{ factory.name=support.null-audio-sink node.name=islet_null
+  node.description="Islet null" media.class=Audio/Sink object.linger=false audio.position=[ FL FR ] }' &
+printf '[audio.tts]\ndevice = "Islet null"\n[speech]\nspeak_typed = true\n' > /tmp/islet-null.toml
+cargo run -p islet -- --config /tmp/islet-null.toml run --no-audio --no-claude
 ```
 
 `islet nlu` thử khớp câu ở lớp 1, không cần daemon:

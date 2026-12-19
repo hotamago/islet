@@ -21,6 +21,9 @@ default_cwd = "~"
 # Phiên ghim lần đầu, khi cơ sở dữ liệu chưa ghim phiên nào. Sau đó đổi bằng `islet session pin <id>`.
 # Phiên này không còn thì Islet tạo phiên mới trong default_cwd và ghim phiên mới.
 # initial_session = { id = "00000000-0000-0000-0000-000000000000", cwd = "~/my-workspace" }
+# Lời dặn thêm cho tiến trình claude của Islet (--append-system-prompt): mở đầu ngắn, viết như lời nói, để đoạn đầu
+# đọc thành tiếng được. Bỏ dòng này là dùng lời dặn mặc định; "" là không dặn gì.
+# voice_prompt = "Trả lời mở đầu bằng một câu ngắn, không markdown."
 
 [claude.process]
 # Chương trình claude. Daemon chạy dưới systemd --user nên PATH thường không có ~/.local/bin: đặt rõ thì chắc hơn.
@@ -49,6 +52,16 @@ reply_ms_per_char = 60
 # Chờ "đồng ý" / "huỷ" cho lệnh cần xác nhận (tắt máy, đăng xuất…) bao lâu (ms).
 confirm_timeout_ms = 10000
 
+[speech]
+# Đọc thành tiếng kết quả lớp 1, câu hỏi lại và đoạn đầu câu trả lời của Claude. Giọng, tốc độ, loa: [audio.tts].
+enabled = true
+# Đọc cả lượt gõ chữ (islet say, ô nhập trên hòn đảo). Mặc định chỉ đọc lượt gọi bằng giọng nói.
+speak_typed = false
+# Đọc tối đa bao nhiêu ký tự của câu trả lời Claude (chỉ đoạn đầu, cắt ở hết câu).
+max_chars = 300
+# Đọc xong mà đã quá giờ thu thì hiện thêm bao lâu (ms) rồi thu.
+linger_ms = 1500
+
 [audio]
 # Thư mục model (scripts/fetch-models.sh tải về đây). Chi tiết từng khoá: docs/audio.md
 models_dir = "/data/ai/islet/models"
@@ -59,6 +72,8 @@ models_dir = "/data/ai/islet/models"
 # device = "USB Audio"
 # Độ dài mỗi đoạn thu (ms): ngắn thì trễ ít hơn nhưng tốn CPU hơn.
 buffer_ms = 100
+# Không đặt device: dùng nguồn khử vọng "Islet echo-cancel" (packaging/pipewire) nếu có, để tiếng loa không lọt vào.
+prefer_aec = true
 
 [audio.wake]
 # Từ đánh thức, ghi bằng chữ. Vài cách viết thì bắt được nhiều cách đọc hơn.
@@ -80,4 +95,16 @@ max_utterance_ms = 10000
 # Ưu tiên các cụm từ trong thư viện câu mẫu khi nhận dạng; 0 là tắt.
 hotwords_score = 1.5
 # Bỏ model nhận dạng khỏi RAM sau bao lâu (giây) không dùng; 0 là giữ luôn.
+unload_after_s = 300
+
+[audio.tts]
+# Thư mục giọng trong models_dir: giọng Piper/VITS của sherpa-onnx (model .onnx, tokens.txt, .onnx.json).
+model = "tts-vi-vais1000"
+# Lớn hơn 1 là đọc nhanh hơn.
+speed = 1.0
+# Nhân âm lượng giọng đọc (0..2), trước âm lượng của hệ thống.
+volume = 1.0
+# Một phần tên loa. Bỏ trống: loa mặc định. Xem tên: islet doctor
+# device = "Built-in Audio"
+# Bỏ giọng khỏi RAM sau bao lâu (giây) không đọc; 0 là giữ luôn.
 unload_after_s = 300

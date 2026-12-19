@@ -41,7 +41,7 @@ pub fn list_input_devices(choice: HostChoice) -> Result<Vec<String>, AudioError>
     Ok(devices.map(|d| d.to_string()).collect())
 }
 
-fn pick_host(choice: HostChoice) -> Result<cpal::Host, AudioError> {
+pub(crate) fn pick_host(choice: HostChoice) -> Result<cpal::Host, AudioError> {
     let pulse = || cpal::host_from_id(cpal::HostId::PulseAudio);
     let alsa = || cpal::host_from_id(cpal::HostId::Alsa);
     let r = match choice {
@@ -50,6 +50,13 @@ fn pick_host(choice: HostChoice) -> Result<cpal::Host, AudioError> {
         HostChoice::Auto => pulse().or_else(|_| alsa()),
     };
     r.map_err(|e| AudioError::Input(format!("không mở được host âm thanh: {e}")))
+}
+
+/// Tên nguồn ảo của module khử vọng PipeWire mà `packaging/pipewire/islet-echo-cancel.conf` tạo ra.
+pub const AEC_SOURCE: &str = "Islet echo-cancel";
+
+fn find_input(host: &cpal::Host, name: &str) -> Option<cpal::Device> {
+    host.input_devices().ok()?.find(|d| d.to_string() == name)
 }
 
 /// Micro đang mở. Phải giữ trong luồng đã tạo nó (cpal::Stream không chuyển luồng được ở mọi backend).
@@ -62,7 +69,10 @@ impl Mic {
     pub(crate) fn open(cfg: &InputConfig, tx: Sender<Chunk>) -> Result<Self, AudioError> {
         let host = pick_host(cfg.host)?;
         let device = match &cfg.device {
-            None => host.default_input_device(),
+            None => {
+                let aec = if cfg.prefer_aec { find_input(&host, AEC_SOURCE) } else { None };
+                aec.or_else(|| host.default_input_device())
+            }
             Some(want) => {
                 let want = want.to_lowercase();
                 host.input_devices()

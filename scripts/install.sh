@@ -2,14 +2,17 @@
 # Cài Islet cho user hiện tại: binary, dữ liệu, cấu hình mẫu, unit systemd --user và extension GNOME Shell.
 #   scripts/install.sh            build release, cài, khởi động lại daemon
 #   scripts/install.sh --no-start cài nhưng không bật daemon
+#   scripts/install.sh --no-aec   không cài module khử vọng của PipeWire (packaging/pipewire)
 # Gói phát hành có sẵn bin/islet thì dùng luôn, không build lại.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 START=1
+AEC=1
 for a in "$@"; do
     case $a in
         --no-start) START=0 ;;
+        --no-aec) AEC=0 ;;
         *) echo "đối số lạ: $a" >&2; exit 2 ;;
     esac
 done
@@ -42,6 +45,16 @@ else
     echo "== giữ nguyên $CONF_DIR/config.toml"
 fi
 mkdir -p "$CONF_DIR/intents"
+
+if [ "$AEC" = 1 ]; then
+    PW_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d
+    if [ -f "$PW_DIR/islet-echo-cancel.conf" ] && cmp -s "$ROOT/packaging/pipewire/islet-echo-cancel.conf" "$PW_DIR/islet-echo-cancel.conf"; then
+        echo "== khử vọng PipeWire: đã có"
+    else
+        echo "== khử vọng PipeWire: $PW_DIR/islet-echo-cancel.conf (có hiệu lực sau khi đăng nhập lại)"
+        install -Dm644 "$ROOT/packaging/pipewire/islet-echo-cancel.conf" "$PW_DIR/islet-echo-cancel.conf"
+    fi
+fi
 
 echo "== unit systemd --user"
 install -Dm644 "$ROOT/packaging/systemd/islet.service" "$UNIT_DIR/islet.service"

@@ -36,6 +36,7 @@ export default class IsletExtension extends Extension {
         this._daemon.connect('level', (_d, level) => this._overlay.setLevel(level));
         this._daemon.connect('transcript', (_d, text, final) => this._overlay.setTranscript(text, final));
         this._daemon.connect('reply-delta', (_d, text) => this._overlay.appendReply(text));
+        this._daemon.connect('speaking', (_d, speaking) => this._overlay.setSpeaking(speaking));
 
         this._service = new ShellService({
             daemonOwner: () => this._daemon.owner,

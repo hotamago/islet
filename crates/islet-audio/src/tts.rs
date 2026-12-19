@@ -1,0 +1,513 @@
+//! Đọc thành tiếng: giọng Piper (VITS) qua sherpa-onnx, phát ra loa qua cpal.
+//!
+//! [`Voice`] chỉ tổng hợp, dùng riêng được cho kiểm thử và công cụ dòng lệnh. Daemon dùng [`Speaker`]: một luồng
+//! nạp giọng khi cần, đọc lần lượt các đoạn được đưa vào (câu đầu phát ngay khi tổng hợp xong, không chờ cả đoạn),
+//! và [`Speaker::stop`] cắt tiếng tức thì.
+
+use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use sherpa_onnx::{
+    GenerationConfig, LinearResampler, OfflineTts, OfflineTtsConfig, OfflineTtsModelConfig, OfflineTtsVitsModelConfig,
+};
+
+use crate::AudioError;
+use crate::config::TtsConfig;
+use crate::models::{model_dir, path_str, pick_onnx, require, sherpa_debug};
+use crate::source::pick_host;
+
+/// Các file của một giọng, tìm sẵn để kiểm lúc khởi động mà chưa nạp.
+struct VoiceFiles {
+    dir: PathBuf,
+    model: PathBuf,
+    tokens: PathBuf,
+    /// Giọng espeak-ng dùng để lấy âm vị, ghi trong `<model>.onnx.json` của Piper.
+    espeak_voice: String,
+}
+
+impl VoiceFiles {
+    fn find(cfg: &TtsConfig, models_dir: &Path) -> Result<Self, AudioError> {
+        let dir = model_dir(models_dir, &cfg.model)?;
+        let model = pick_onnx(&dir, "", None, true)?;
+        let tokens = require(&dir, "tokens.txt")?;
+        let espeak_voice = espeak_voice_of(&model)?;
+        Ok(Self { model, tokens, espeak_voice, dir })
+    }
+}
+
+/// Đọc `espeak.voice` trong file cấu hình Piper đi kèm model (`x.onnx.json`).
+fn espeak_voice_of(model: &Path) -> Result<String, AudioError> {
+    let mut json = model.as_os_str().to_owned();
+    json.push(".json");
+    let json = PathBuf::from(json);
+    let text = std::fs::read_to_string(&json).map_err(|e| AudioError::io(&json, e))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| AudioError::Model(format!("{}: {e}", json.display())))?;
+    v.pointer("/espeak/voice")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .ok_or_else(|| AudioError::Model(format!("{}: thiếu espeak.voice (chỉ hỗ trợ giọng Piper)", json.display())))
+}
+
+/// Một giọng đã nạp.
+pub struct Voice {
+    tts: OfflineTts,
+    rate: u32,
+    params: GenerationConfig,
+    espeak_voice: String,
+}
+
+impl Voice {
+    /// Kiểm giọng có đủ file và espeak-ng dùng được, mà không nạp model.
+    pub fn check(cfg: &TtsConfig, models_dir: &Path) -> Result<(), AudioError> {
+        VoiceFiles::find(cfg, models_dir)?;
+        crate::phonemize::check()
+    }
+
+    pub fn new(cfg: &TtsConfig, models_dir: &Path) -> Result<Self, AudioError> {
+        let f = VoiceFiles::find(cfg, models_dir)?;
+        let config = OfflineTtsConfig {
+            model: OfflineTtsModelConfig {
+                vits: OfflineTtsVitsModelConfig {
+                    model: path_str(&f.model),
+                    tokens: path_str(&f.tokens),
+                    ..Default::default()
+                },
+                num_threads: cfg.num_threads.max(1),
+                debug: sherpa_debug(),
+                ..Default::default()
+            },
+            // Mỗi câu một lần gọi lại, để câu đầu phát được ngay.
+            max_num_sentences: 1,
+            ..Default::default()
+        };
+        let tts = OfflineTts::create(&config)
+            .ok_or_else(|| AudioError::Model(format!("không nạp được giọng {}", f.dir.display())))?;
+        let rate = u32::try_from(tts.sample_rate()).ok().filter(|r| *r > 0).unwrap_or(22_050);
+        let params = GenerationConfig { speed: cfg.speed.clamp(0.5, 2.0), sid: cfg.speaker, ..Default::default() };
+        crate::phonemize::check()?;
+        Ok(Self { tts, rate, params, espeak_voice: f.espeak_voice })
+    }
+
+    /// Tham số đọc cho `text`: âm vị lấy từ espeak-ng, mỗi câu một phần tử.
+    fn params_for(&self, text: &str) -> Result<GenerationConfig, AudioError> {
+        let sentences = crate::phonemize::phonemize(&self.espeak_voice, text)?;
+        if sentences.is_empty() {
+            return Err(AudioError::Model(format!("không lấy được âm vị của {text:?}")));
+        }
+        Ok(GenerationConfig { phoneme_codepoints: Some(sentences), ..self.params.clone() })
+    }
+
+    /// Tần số mẫu của giọng.
+    pub fn sample_rate(&self) -> u32 {
+        self.rate
+    }
+
+    /// Đọc `text`; `on_chunk` nhận mẫu của từng câu ngay khi xong, trả `false` để dừng giữa chừng.
+    pub fn synth_streaming<F>(&self, text: &str, on_chunk: F) -> Result<(), AudioError>
+    where
+        F: FnMut(&[f32]) -> bool + 'static,
+    {
+        let mut on_chunk = on_chunk;
+        let cb = move |samples: &[f32], _progress: f32| on_chunk(samples);
+        let params = self.params_for(text)?;
+        self.tts
+            .generate_with_config(text, &params, Some(cb))
+            .map(|_| ())
+            .ok_or_else(|| AudioError::Model("tổng hợp giọng nói thất bại".into()))
+    }
+
+    /// Đọc `text`, trả toàn bộ mẫu (để ghi file, kiểm thử).
+    pub fn synth(&self, text: &str) -> Result<Vec<f32>, AudioError> {
+        let params = self.params_for(text)?;
+        self.tts
+            .generate_with_config::<fn(&[f32], f32) -> bool>(text, &params, None)
+            .map(|a| a.samples().to_vec())
+            .ok_or_else(|| AudioError::Model("tổng hợp giọng nói thất bại".into()))
+    }
+}
+
+/// Sự kiện của [`Speaker`], gọi từ luồng riêng của nó.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SpeakEvent {
+    /// Mức âm đang phát (0..1), khoảng 20 lần mỗi giây khi đang đọc.
+    Level(f32),
+    /// Đã phát hết mọi đoạn đưa vào với mã `id`. Không có sự kiện này khi bị [`Speaker::stop`].
+    Finished(u64),
+    Error(String),
+}
+
+/// Rảnh bao lâu thì đóng luồng phát (để PipeWire không thấy Islet giữ loa).
+const OUTPUT_IDLE: Duration = Duration::from_secs(3);
+/// Đệm phát nhỏ để `stop` cắt tiếng ngay.
+const OUTPUT_BUFFER_MS: u32 = 60;
+/// Hàng đợi cạn rồi chờ thêm chừng này mới báo xong. Phải dài hơn đệm phát (PipeWire còn giữ chừng
+/// `OUTPUT_BUFFER_MS`) cộng `vad.pre_roll_ms` (200 ms): daemon chuyển sang nghe ngay khi nhận `Finished`, và engine lấy
+/// lùi `pre_roll` âm thanh trước đó, nên đuôi câu vừa đọc không được lọt vào câu nghe tiếp theo.
+const DRAIN_TAIL: Duration = Duration::from_millis(350);
+const TICK: Duration = Duration::from_millis(50);
+
+/// Trạng thái dùng chung giữa luồng gọi, luồng tổng hợp, luồng phát và luồng theo dõi.
+struct Shared {
+    ctl: Mutex<Ctl>,
+    /// Bản sao `Ctl::epoch` để hàm gọi lại của bộ tổng hợp đọc nhanh, không khoá.
+    epoch: AtomicU64,
+    /// Mẫu chờ phát, mono, ở tần số của luồng phát.
+    buf: Mutex<VecDeque<f32>>,
+    /// Mức âm của khối vừa phát (bit của f32).
+    level: AtomicU32,
+}
+
+struct Ctl {
+    epoch: u64,
+    /// Số đoạn đã đưa vào mà chưa tổng hợp xong.
+    pending: usize,
+    /// Đang có lượt đọc chưa báo xong.
+    active: bool,
+    id: u64,
+    drained_since: Option<Instant>,
+    last_active: Instant,
+}
+
+struct Job {
+    epoch: u64,
+    text: String,
+}
+
+/// Bộ đọc của daemon.
+pub struct Speaker {
+    shared: Arc<Shared>,
+    tx: Mutex<Option<mpsc::Sender<Job>>>,
+    threads: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl Speaker {
+    /// Kiểm giọng có đủ file rồi chạy luồng nền. Giọng chỉ nạp ở lần đọc đầu.
+    pub fn start<F>(cfg: TtsConfig, models_dir: PathBuf, on_event: F) -> Result<Self, AudioError>
+    where
+        F: FnMut(SpeakEvent) + Send + 'static,
+    {
+        Voice::check(&cfg, &models_dir)?;
+        let shared = Arc::new(Shared {
+            ctl: Mutex::new(Ctl {
+                epoch: 0,
+                pending: 0,
+                active: false,
+                id: 0,
+                drained_since: None,
+                last_active: Instant::now(),
+            }),
+            epoch: AtomicU64::new(0),
+            buf: Mutex::new(VecDeque::new()),
+            level: AtomicU32::new(0),
+        });
+        let on_event = Arc::new(Mutex::new(on_event));
+        let (tx, rx) = mpsc::channel::<Job>();
+
+        let synth = {
+            let shared = shared.clone();
+            let on_event = on_event.clone();
+            std::thread::Builder::new()
+                .name("islet-tts".into())
+                .spawn(move || {
+                    let emit = move |e: SpeakEvent| {
+                        if let Ok(mut f) = on_event.lock() {
+                            f(e);
+                        }
+                    };
+                    SynthLoop { cfg, models_dir, shared, voice: None, out: None }.run(rx, emit);
+                })
+                .map_err(|e| AudioError::Output(e.to_string()))?
+        };
+        let monitor = {
+            let shared = shared.clone();
+            std::thread::Builder::new()
+                .name("islet-tts-mon".into())
+                .spawn(move || monitor(&shared, |e| on_event.lock().map(|mut f| f(e)).unwrap_or(())))
+                .map_err(|e| AudioError::Output(e.to_string()))?
+        };
+        Ok(Self { shared, tx: Mutex::new(Some(tx)), threads: Mutex::new(vec![synth, monitor]) })
+    }
+
+    /// Đưa một đoạn vào hàng đọc của lượt `id`. Gọi nhiều lần để đọc nối tiếp (câu trả lời đang chảy về).
+    pub fn say(&self, id: u64, text: &str) {
+        let text = text.trim();
+        if text.is_empty() {
+            return;
+        }
+        let epoch = {
+            let mut c = lock(&self.shared.ctl);
+            c.pending += 1;
+            c.active = true;
+            c.id = id;
+            c.drained_since = None;
+            c.epoch
+        };
+        if let Some(tx) = lock(&self.tx).as_ref() {
+            let _ = tx.send(Job { epoch, text: text.to_owned() });
+        }
+    }
+
+    /// Nạp giọng trước (khoảng 0,8 s), ví dụ lúc vừa nghe từ đánh thức, để câu đọc đầu tiên không phải chờ.
+    pub fn warm(&self) {
+        let epoch = lock(&self.shared.ctl).epoch;
+        if let Some(tx) = lock(&self.tx).as_ref() {
+            let _ = tx.send(Job { epoch, text: String::new() });
+        }
+    }
+
+    /// Dừng ngay: bỏ đoạn đang chờ, cắt phần đang phát. Không phát `Finished`.
+    pub fn stop(&self) {
+        {
+            let mut c = lock(&self.shared.ctl);
+            c.epoch += 1;
+            c.pending = 0;
+            c.active = false;
+            c.drained_since = None;
+            c.last_active = Instant::now();
+            self.shared.epoch.store(c.epoch, Ordering::SeqCst);
+        }
+        lock(&self.shared.buf).clear();
+        self.shared.level.store(0, Ordering::Relaxed);
+    }
+
+    /// Đang có lượt đọc chưa xong.
+    pub fn is_speaking(&self) -> bool {
+        lock(&self.shared.ctl).active
+    }
+
+    /// Dừng và chờ các luồng nền kết thúc.
+    pub fn shutdown(&self) {
+        self.stop();
+        // Đóng kênh: luồng tổng hợp thoát; luồng theo dõi thấy kênh đóng qua `epoch` = u64::MAX.
+        lock(&self.tx).take();
+        self.shared.epoch.store(u64::MAX, Ordering::SeqCst);
+        for t in lock(&self.threads).drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Speaker {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Báo mức âm khi đang đọc và báo xong khi mọi đoạn đã phát hết.
+fn monitor(shared: &Shared, mut emit: impl FnMut(SpeakEvent)) {
+    while shared.epoch.load(Ordering::SeqCst) != u64::MAX {
+        std::thread::sleep(TICK);
+        let finished = {
+            let mut c = lock(&shared.ctl);
+            if !c.active {
+                continue;
+            }
+            let drained = c.pending == 0 && lock(&shared.buf).is_empty();
+            if !drained {
+                c.drained_since = None;
+                None
+            } else if c.drained_since.get_or_insert_with(Instant::now).elapsed() >= DRAIN_TAIL {
+                c.active = false;
+                c.drained_since = None;
+                c.last_active = Instant::now();
+                Some(c.id)
+            } else {
+                None
+            }
+        };
+        match finished {
+            Some(id) => {
+                shared.level.store(0, Ordering::Relaxed);
+                emit(SpeakEvent::Level(0.0));
+                emit(SpeakEvent::Finished(id));
+            }
+            None => emit(SpeakEvent::Level(f32::from_bits(shared.level.load(Ordering::Relaxed)))),
+        }
+    }
+}
+
+/// Luồng phát đang mở. Giữ trong luồng đã tạo nó (cpal::Stream không chuyển luồng được ở mọi backend).
+struct Output {
+    _stream: cpal::Stream,
+    rate: u32,
+}
+
+struct SynthLoop {
+    cfg: TtsConfig,
+    models_dir: PathBuf,
+    shared: Arc<Shared>,
+    voice: Option<Voice>,
+    out: Option<Output>,
+}
+
+impl SynthLoop {
+    fn run(mut self, rx: mpsc::Receiver<Job>, mut emit: impl FnMut(SpeakEvent)) {
+        loop {
+            match rx.recv_timeout(Duration::from_millis(500)) {
+                Ok(job) => {
+                    if let Err(e) = self.speak(&job) {
+                        tracing::warn!("đọc thành tiếng lỗi: {e}");
+                        self.abandon(job.epoch);
+                        emit(SpeakEvent::Error(e.to_string()));
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => self.release_idle(),
+                Err(RecvTimeoutError::Disconnected) => break,
+            }
+        }
+    }
+
+    fn speak(&mut self, job: &Job) -> Result<(), AudioError> {
+        if job.epoch != self.shared.epoch.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        if self.voice.is_none() {
+            let t0 = Instant::now();
+            self.voice = Some(Voice::new(&self.cfg, &self.models_dir)?);
+            tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp giọng đọc");
+        }
+        if job.text.is_empty() {
+            // Chỉ nạp trước (`warm`); tính là vừa dùng để không bị bỏ ngay.
+            lock(&self.shared.ctl).last_active = Instant::now();
+            return Ok(());
+        }
+        let voice = self.voice.as_ref().expect("vừa nạp");
+        if self.out.is_none() {
+            self.out = Some(open_output(&self.cfg, voice.sample_rate(), self.shared.clone())?);
+        }
+        let out_rate = self.out.as_ref().expect("vừa mở").rate;
+        let resampler = if out_rate == voice.sample_rate() {
+            None
+        } else {
+            Some(LinearResampler::create(voice.sample_rate() as i32, out_rate as i32).ok_or_else(|| {
+                AudioError::Output(format!("không đổi được {} Hz sang {out_rate} Hz", voice.sample_rate()))
+            })?)
+        };
+        let shared = self.shared.clone();
+        let epoch = job.epoch;
+        let volume = self.cfg.volume.clamp(0.0, 2.0);
+        voice.synth_streaming(&job.text, move |samples| {
+            if shared.epoch.load(Ordering::SeqCst) != epoch {
+                return false;
+            }
+            let mut chunk = match &resampler {
+                Some(r) => r.resample(samples, false),
+                None => samples.to_vec(),
+            };
+            for s in &mut chunk {
+                *s = (*s * volume).clamp(-1.0, 1.0);
+            }
+            lock(&shared.buf).extend(chunk);
+            true
+        })?;
+        let mut c = lock(&self.shared.ctl);
+        if c.epoch == job.epoch {
+            c.pending = c.pending.saturating_sub(1);
+        }
+        Ok(())
+    }
+
+    /// Đoạn lỗi: bỏ cả lượt để không treo ở trạng thái đang đọc.
+    fn abandon(&self, epoch: u64) {
+        let mut c = lock(&self.shared.ctl);
+        if c.epoch == epoch {
+            c.pending = 0;
+        }
+    }
+
+    fn release_idle(&mut self) {
+        let idle = {
+            let c = lock(&self.shared.ctl);
+            if c.active { None } else { Some(c.last_active.elapsed()) }
+        };
+        let Some(idle) = idle else { return };
+        if self.out.is_some() && idle >= OUTPUT_IDLE {
+            self.out = None;
+            tracing::debug!("đóng luồng phát");
+        }
+        let unload = self.cfg.unload_after_s;
+        if self.voice.is_some() && unload > 0 && idle >= Duration::from_secs(u64::from(unload)) {
+            self.voice = None;
+            tracing::info!("bỏ giọng đọc khỏi RAM sau {unload} s rảnh");
+        }
+    }
+}
+
+/// Mở loa. Với Pulse (PipeWire) xin đúng tần số của giọng, mono; ALSA thì theo cấu hình mặc định của thiết bị.
+fn open_output(cfg: &TtsConfig, voice_rate: u32, shared: Arc<Shared>) -> Result<Output, AudioError> {
+    let host = pick_host(cfg.host).map_err(|e| AudioError::Output(e.to_string()))?;
+    let device = match &cfg.device {
+        None => host.default_output_device(),
+        Some(want) => {
+            let want = want.to_lowercase();
+            host.output_devices()
+                .map_err(|e| AudioError::Output(e.to_string()))?
+                .find(|d| d.to_string().to_lowercase().contains(&want))
+        }
+    }
+    .ok_or_else(|| AudioError::Output(format!("không thấy loa {:?}", cfg.device)))?;
+    let name = device.to_string();
+    let (config, channels, rate) = if host.id() == cpal::HostId::PulseAudio {
+        let c = cpal::StreamConfig {
+            channels: 1,
+            sample_rate: voice_rate,
+            buffer_size: cpal::BufferSize::Fixed(voice_rate * OUTPUT_BUFFER_MS / 1000),
+        };
+        (c, 1usize, voice_rate)
+    } else {
+        let d = device.default_output_config().map_err(|e| AudioError::Output(format!("{name}: {e}")))?;
+        let c = d.config();
+        (c, usize::from(c.channels.max(1)), c.sample_rate)
+    };
+    let stream = device
+        .build_output_stream::<f32, _, _>(
+            config,
+            move |data: &mut [f32], _| {
+                let mut buf = lock(&shared.buf);
+                let mut sum = 0.0f32;
+                for frame in data.chunks_mut(channels) {
+                    let s = buf.pop_front().unwrap_or(0.0);
+                    sum += s * s;
+                    frame.fill(s);
+                }
+                drop(buf);
+                let frames = (data.len() / channels).max(1) as f32;
+                let level = ((sum / frames).sqrt() * 4.0).min(1.0);
+                shared.level.store(level.to_bits(), Ordering::Relaxed);
+            },
+            |e| tracing::warn!("luồng phát lỗi: {e}"),
+            Some(Duration::from_secs(5)),
+        )
+        .map_err(|e| AudioError::Output(format!("{name}: {e}")))?;
+    stream.play().map_err(|e| AudioError::Output(format!("{name}: {e}")))?;
+    tracing::debug!(device = %name, rate, "đã mở luồng phát");
+    Ok(Output { _stream: stream, rate })
+}
+
+/// Ghi mẫu mono ra file wav.
+pub fn write_wav(path: &Path, samples: &[f32], rate: u32) -> Result<(), AudioError> {
+    let p = path.to_string_lossy();
+    if sherpa_onnx::write(&p, samples, rate as i32) {
+        Ok(())
+    } else {
+        Err(AudioError::Output(format!("không ghi được {p}")))
+    }
+}
+
+/// Danh sách tên thiết bị phát có thể dùng cho `tts.device`.
+pub fn list_output_devices(choice: crate::HostChoice) -> Result<Vec<String>, AudioError> {
+    let host = pick_host(choice).map_err(|e| AudioError::Output(e.to_string()))?;
+    let devices = host.output_devices().map_err(|e| AudioError::Output(e.to_string()))?;
+    Ok(devices.map(|d| d.to_string()).collect())
+}

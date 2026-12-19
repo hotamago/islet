@@ -1,12 +1,14 @@
 # Lớp âm thanh (`islet-audio`)
 
 Mọi thứ chạy cục bộ qua [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (crate `sherpa-onnx` chính thức, liên kết
-tĩnh) và thu âm bằng `cpal`. Không gửi âm thanh đi đâu.
+tĩnh), thu âm và phát bằng `cpal`. Không gửi âm thanh đi đâu.
 
 ```
-micro (Pulse của PipeWire, đoạn 100 ms, 16 kHz mono)
+micro (Pulse của PipeWire, đoạn 100 ms, 16 kHz mono; ưu tiên nguồn khử vọng "Islet echo-cancel")
   └─> cổng VAD Silero ──có tiếng nói──> KWS "hey xbot" ──bắt được──> chế độ Listen
                                                                      └─> VAD cắt câu ─> ASR tiếng Việt ─> Utterance
+
+câu cần đọc ─> libespeak-ng (âm vị IPA) ─> VITS vais1000 (22,05 kHz) ─> loa mặc định   (từng câu, nối tiếp)
 ```
 
 ## Model
@@ -18,8 +20,9 @@ Tải bằng `scripts/fetch-models.sh` về `/data/ai/islet/models` (kiểm sha2
 | Từ đánh thức | `kws-gigaspeech-3.3M` (zipformer streaming, BPE tiếng Anh) | Bắt đủ 6/6 mẫu "hey ex bot"; bản `kws-zh-en-3M` (âm vị) bỏ sót 6/8 |
 | Cắt câu | `vad-silero` (`silero_vad.onnx`) | Chỉ tốn 0,17 % một nhân khi chạy liên tục |
 | Nhận dạng | `asr-vi-int8-2025-04-20` (zipformer offline, 70 nghìn giờ tiếng Việt) | 27/45 câu lệnh đúng nguyên văn, bản `asr-vi-30M-int8` 24/45 |
+| Đọc thành tiếng | `tts-vi-vais1000` (Piper `vi_VN-vais1000-medium`, int8, CC BY 4.0) | Rõ dấu nhất trong ba giọng Piper tiếng Việt; chính ASR ở trên nghe lại đúng nguyên văn phần lớn câu |
 
-`--alt` tải thêm hai model để so sánh, `--dev` tải giọng TTS để sinh file kiểm thử.
+`--alt` tải thêm hai model để so sánh, `--dev` tải thêm các giọng TTS khác để sinh file kiểm thử.
 
 Model tiếng Việt là offline: VAD cắt xong câu thì mới giải mã. Câu lệnh ngắn nên giải mã chỉ 15–25 ms.
 
@@ -34,6 +37,7 @@ models_dir = "/data/ai/islet/models"
 [audio.input]
 device = "USB Audio"        # một phần tên micro; bỏ trống là nguồn mặc định. Xem: listen --devices
 buffer_ms = 100             # đoạn thu; ngắn hơn thì trễ ít hơn nhưng tốn CPU hơn
+prefer_aec = true           # không ghi device: dùng nguồn "Islet echo-cancel" nếu có, không thì nguồn mặc định
 
 [audio.wake]
 keywords = ["HEY X BOT", "HEY EX BOT", "HEY XBOT"]
@@ -48,6 +52,13 @@ max_utterance_ms = 10000
 [audio.asr]
 hotwords_score = 1.5        # ưu tiên các cụm từ trong thư viện câu mẫu; 0 là tắt
 unload_after_s = 300        # bỏ model khỏi RAM sau 5 phút không dùng; 0 là giữ luôn
+
+[audio.tts]
+model = "tts-vi-vais1000"   # thư mục giọng trong models_dir (giọng Piper/VITS bất kỳ của sherpa-onnx)
+speed = 1.0                 # lớn hơn là đọc nhanh hơn
+volume = 1.0                # nhân biên độ, 0..2
+device = "Built-in"         # một phần tên loa; bỏ trống là loa mặc định. Xem: islet doctor
+unload_after_s = 300        # bỏ giọng khỏi RAM sau 5 phút không đọc; 0 là giữ luôn
 ```
 
 **Từ đánh thức** ghi bằng chữ; Islet tự tách thành token của model KWS (SentencePiece cho model BPE, từ điển phát âm cho
@@ -76,6 +87,30 @@ viết, hoặc đặt `vad_gate = false` nếu lỡ là do âm đầu bị nuố
 - `Barge`: nhận dạng mọi câu nói, gửi `Utterance { mode: Barge }` để daemon xét có phải câu huỷ không; không tự đổi chế độ.
 - `Paused`: dừng luồng thu, biểu tượng micro của GNOME tắt.
 - Rút micro ra thì phát `Error` và cứ 2 s thử mở lại.
+
+## Đọc thành tiếng
+
+`Speaker` chạy hai luồng: một luồng tổng hợp từng câu rồi đẩy vào bộ đệm của loa, một luồng theo dõi bộ đệm để báo mức
+âm (`Level`) và báo đọc xong (`Finished`) khi bộ đệm đã cạn thêm 350 ms. Khoảng chờ đó lớn hơn bộ đệm loa (60 ms) cộng
+phần 200 ms VAD lấy lùi lúc bắt đầu nghe, nên câu trả lời đầu tiên sau câu hỏi không lẫn đuôi giọng đọc. `stop()` bỏ câu
+đang chờ và xoá bộ đệm ngay, không báo `Finished`.
+
+**Âm vị.** sherpa-onnx từ 2.0 không còn kèm espeak-ng, nên giọng Piper cần âm vị đưa từ ngoài vào. `islet-audio` nạp
+`libespeak-ng.so.1` lúc chạy (gói `libespeak-ng1`, thường đã có cùng speech-dispatcher), lấy âm vị IPA theo từng câu
+giống Piper, kể cả đọc số ("20%" là "hai mươi phần trăm"). Thiếu thư viện thì bộ đọc tắt, phần còn lại vẫn chạy.
+
+**Khử vọng.** Loa và micro cùng mở thì tiếng đọc lọt vào micro. Trong lúc đọc daemon chỉ dò từ đánh thức, nhưng để "hey
+xbot" vẫn bắt được khi loa đang phát, nên cài module khử vọng WebRTC của PipeWire:
+`packaging/pipewire/islet-echo-cancel.conf` chép vào `~/.config/pipewire/pipewire.conf.d/` (`scripts/install.sh` làm
+sẵn, `--no-aec` để bỏ). Nó tạo nguồn "Islet echo-cancel" lấy tham chiếu từ monitor của loa mặc định, nên không phải đổi
+loa của app nào. Nguồn mặc định của máy không đổi; chỉ Islet dùng nguồn này. Tắt tự chỉnh âm lượng và lọc ồn để tiếng
+nói giữ như model nhận dạng đã quen.
+
+```sh
+islet speak "Xin chào, tôi là Islet."              # đọc ra loa
+islet speak --out /tmp/a.wav "Xin chào."           # ghi file, không phát
+cargo run -p islet-audio --release --example speak -- --asr "Tắt máy nhé?"   # tổng hợp rồi cho ASR nghe lại
+```
 
 ## Công cụ
 
@@ -108,11 +143,17 @@ Cột `kind`: `wake` (phải bắt từ khoá), `neg` (không được bắt), `
 | Giải mã một câu lệnh | 15–25 ms (RTF khoảng 0,015) |
 | Từ đánh thức đến lúc báo | khoảng 0,6 s sau khi nói xong từ khoá |
 | Nói xong đến lúc có chữ | `endpoint_silence_ms` (0,7 s) cộng thời gian giải mã |
+| Nạp giọng đọc | khoảng 0,8 s (nạp sẵn khi lượt giọng nói bắt đầu) |
+| Tổng hợp giọng | 3,5 s tiếng trong khoảng 0,3 s (RTF khoảng 0,09), tính cả ba câu |
+| RAM khi giọng đang nạp | `islet speak` một mình đỉnh 117 MB |
 
 Phần lớn CPU lúc chờ là của host Pulse trong `cpal` (luồng hỏi độ trễ định kỳ). Host PipeWire gốc của `cpal` cần
 `libpipewire-0.3-dev` và clang lúc build, chưa dùng.
 
 ## Giới hạn đã biết
+
+- **Giọng đọc đọc sai vài câu ngắn.** Qua ASR nghe lại, 4/5 câu đúng nguyên văn; "Tắt máy nhé?" bị nghe thành "các máy
+  dán". Tai người nghe rõ hơn ASR, nhưng câu hỏi ngắn nên viết đủ ý.
 
 - **Kiểm thử dùng giọng TTS.** Fixture tiếng Việt chỉ dùng giọng `vais1000` vì hai giọng Piper còn lại bỏ mất dấu thanh
   với espeak-ng đi kèm sherpa-onnx 1.13.8. Câu dài đúng hết; câu lệnh ngắn hay sai dấu ("tác âm thanh") và lớp khớp câu

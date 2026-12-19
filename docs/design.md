@@ -2,13 +2,15 @@
 
 Islet là trợ lý giọng nói cho GNOME. Gọi bằng từ đánh thức ("hey xbot") hoặc phím tắt, một "hòn đảo" nhỏ thả xuống
 từ giữa mép trên màn hình, nghe câu lệnh rồi làm ngay (lớp 1) hoặc chuyển cho một phiên Claude Code cố định (lớp 2).
+Kết quả và đoạn đầu câu trả lời được đọc thành tiếng.
 
 ## Mục tiêu và giới hạn
 
 - **Nhẹ khi chờ:** lúc chờ chỉ chạy VAD Silero; có tiếng nói mới chạy mô hình dò từ khoá. Model nhận dạng chỉ nạp khi
   cần và bỏ khỏi RAM sau 5 phút không dùng. Đo ngày 2026-12-19 (`islet-audio` một mình, micro thật): khoảng 2 % một
   nhân và 62 MB RAM lúc chờ, thêm khoảng 140 MB khi model nhận dạng đang nạp. Chi tiết: `docs/audio.md`.
-- **Lệnh nhanh không cần mạng:** nhận dạng tiếng nói và khớp câu chạy cục bộ. Chỉ lớp 2 gửi chữ lên Claude.
+- **Lệnh nhanh không cần mạng:** nhận dạng tiếng nói, khớp câu và đọc thành tiếng chạy cục bộ. Chỉ lớp 2 gửi chữ lên
+  Claude.
 - **Thư viện câu là dữ liệu:** thêm lệnh mới bằng cách sửa YAML, không sửa code, trừ khi cần một loại hành động mới.
 - **Huỷ được ở mọi trạng thái:** nói "huỷ", bấm Esc, bấm vào nút đóng, hoặc hết thời gian chờ.
 - **Chỉ GNOME Shell 50 trên Wayland.** Mutter không có layer-shell, nên app thường không ghim được một khung luôn nằm
@@ -22,12 +24,13 @@ từ giữa mép trên màn hình, nghe câu lệnh rồi làm ngay (lớp 1) ho
    +-----------------v------------------+        D-Bus phiên        +---------------------------+
    | islet (daemon Rust, systemd --user)|  <-------------------->   | extension GNOME Shell     |
    |                                    |  io.github.hotamago.Islet  | islet@hotamago.github.io  |
-   |  islet-audio: KWS, VAD, ASR        |                            |  - vẽ hòn đảo, hiệu ứng   |
+   |  islet-audio: KWS, VAD, ASR, TTS   |                            |  - vẽ hòn đảo, hiệu ứng   |
    |  islet-nlu:   khớp câu mẫu          |  io.github.hotamago.       |  - phím tắt, Esc, bấm     |
    |  islet-claude: phiên Claude Code   |    Islet.Shell             |  - hành động trong shell: |
    |  actions, store SQLite, state máy  |  ------------------------> |    chụp màn hình, cửa sổ, |
    +------------------------------------+                            |    workspace, mở app      |
                      |                                               +---------------------------+
+                     +-----> loa (giọng đọc VITS/Piper, cpal)
                      v
        claude -p (stream-json, chạy liên tục, --resume phiên đã ghim)
 ```
@@ -35,12 +38,13 @@ từ giữa mép trên màn hình, nghe câu lệnh rồi làm ngay (lớp 1) ho
 | Thành phần | Thư mục | Việc |
 |---|---|---|
 | `islet-nlu` | `crates/islet-nlu` | Đọc thư viện câu mẫu YAML (cú pháp hassil), chuẩn hoá tiếng Việt, khớp câu, trích slot |
-| `islet-audio` | `crates/islet-audio` | Thu âm, đổi về 16 kHz mono, dò từ đánh thức, cắt câu bằng VAD, nhận dạng tiếng Việt |
+| `islet-audio` | `crates/islet-audio` | Thu âm, đổi về 16 kHz mono, dò từ đánh thức, cắt câu bằng VAD, nhận dạng tiếng Việt; đọc thành tiếng |
 | `islet-claude` | `crates/islet-claude` | Chạy và giữ tiến trình `claude` stream-json, gửi câu, nhận chữ trả về từng phần, hỏi quyền, ngắt |
 | `islet` | `crates/islet` | Daemon và CLI: máy trạng thái, dịch vụ D-Bus, thực thi hành động, SQLite, cấu hình |
 | extension | `extension/` | Giao diện hòn đảo và các hành động chỉ shell làm được |
 
-Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD Silero, ASR Zipformer; `cpal` thu âm;
+Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD Silero, ASR Zipformer và giọng đọc VITS;
+`libespeak-ng` (nạp lúc chạy) đổi chữ thành âm vị cho giọng đọc; `cpal` thu âm và phát;
 `zbus` cho D-Bus; `tokio`; `rusqlite` (bundled); `serde_yaml_ng`/`toml` cho dữ liệu; `tracing` cho log.
 
 ## Luồng một lần gọi
@@ -59,6 +63,44 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
    (`StateChanged("confirm")`).
 7. **Huỷ:** ở mọi trạng thái. Trong lúc Claude đang chạy, micro vẫn nghe ở chế độ "chen ngang": chỉ khớp nhóm câu huỷ.
    Nói lại từ đánh thức cũng huỷ việc đang làm và bắt đầu lượt mới.
+8. **Đọc thành tiếng:** kết quả lớp 1 và đoạn đầu câu trả lời của Claude được đọc; xem mục dưới.
+
+## Đọc thành tiếng
+
+Daemon tự đọc, không qua extension hay Claude: giọng VITS (Piper) chạy cục bộ trong `islet-audio`, phát ra loa mặc
+định. Chỉ lượt gọi bằng giọng nói (từ đánh thức hoặc phím tắt rồi nói) được đọc. Lượt gõ chữ (`SubmitText`, `islet say`)
+không đọc, kể cả khi gõ vào một lượt đang mở bằng giọng; bật `[speech] speak_typed` để đọc cả lượt gõ.
+
+| Lúc | Đọc gì |
+|---|---|
+| Lớp 1 xong | `message` của `done` ("Đã chụp màn hình", "11 giờ 49 phút"), các câu báo "Không nghe rõ", "Chưa có lệnh này" |
+| Hỏi lại lớp 1 | Chỉ câu hỏi ("Tắt máy nhé?"), không đọc "nói đồng ý hoặc huỷ" |
+| Claude xin quyền | "Claude xin dùng {tool}." |
+| Claude trả lời | Đoạn đầu (tới dòng trống, tiêu đề hay khối mã đầu tiên), tối đa `[speech] max_chars` ký tự, cắt ở hết câu. Đọc từng câu ngay khi câu đó về đủ, không chờ hết câu trả lời |
+| Lỗi | Lỗi ngắn, dễ hiểu thì đọc nguyên; lỗi kỹ thuật chỉ đọc "Không làm được, xem chi tiết trên màn hình." |
+
+Chữ đọc được bỏ markdown (đậm, mã, liên kết, bảng, gạch đầu dòng); đường link đọc là "đường link". Thẻ trên hòn đảo vẫn
+hiện đủ câu trả lời.
+
+**Lời dặn cho Claude.** Tiến trình `claude` của daemon được chạy thêm `--append-system-prompt` với `[claude]
+voice_prompt`: mở đầu bằng một hai câu ngắn trả lời thẳng, viết như lời nói, chi tiết đặt sau dòng trống. Lời dặn chỉ
+áp cho tiến trình của Islet; mở cùng phiên trong terminal thì không có. Đặt `voice_prompt = ""` để bỏ.
+
+**Không tự nghe mình.** Trong lúc đọc, micro chỉ dò từ đánh thức (chế độ `WaitWake`), không nhận dạng câu, nên câu đang
+đọc không thành lệnh và "đồng ý" không tự trả lời câu hỏi. Đọc xong (thêm 350 ms cho đuôi tiếng trong bộ đệm loa) micro
+mới về chế độ của trạng thái: `confirm` bắt đầu nghe câu trả lời từ đó. Câu hỏi đọc lên vì thế tránh chứa từ đồng ý.
+Từ đánh thức vẫn bắt được khi loa đang phát nhờ module khử vọng của PipeWire (`packaging/pipewire`): daemon tự dùng
+nguồn "Islet echo-cancel" khi có (`[audio.input] prefer_aec`). Thiếu module thì tiếng loa to có thể làm trượt từ đánh
+thức, khi đó dùng phím tắt hay Esc để ngắt.
+
+**Ngắt.** "hey xbot", "huỷ" (gõ hoặc bấm), Esc, nút đóng, hay một câu gõ mới cắt tiếng ngay, bỏ các câu đang chờ.
+
+**Thu hòn đảo.** Quá `done_hide_ms` mà còn đang đọc thì daemon chờ đọc xong, giữ thêm `[speech] linger_ms` rồi mới phát
+`idle`. Bộ đọc treo không báo xong thì sau 30 s vẫn thu và cắt tiếng.
+
+Giọng chỉ nạp lần đầu cần đọc (khoảng 0,8 s, nạp sẵn ngay khi một lượt giọng nói bắt đầu) và bỏ khỏi RAM sau
+`[audio.tts] unload_after_s` không dùng; loa đóng sau 3 s im lặng. Thiếu giọng hay `libespeak-ng` thì daemon vẫn chạy,
+chỉ không đọc (`islet doctor` báo).
 
 ## Trạng thái
 
@@ -76,7 +118,7 @@ Trong lần phát lại, `message` và `icon` theo lần mới (thiếu là bỏ
 chờ `claude_grace_ms` để còn huỷ), lần sau không có `message` là đã gửi.
 
 Daemon quyết định lúc thu: hiện `done`/`error` rồi phát `idle` sau `[ui] done_hide_ms` (lỗi gấp đôi, câu trả lời của
-Claude theo độ dài). Extension thu khi nhận `idle`, trừ khi chuột đang rê lên hòn đảo (thu khi rời chuột). `icon` gửi
+Claude theo độ dài), hoặc khi đọc xong nếu lúc đó còn đang đọc. Extension thu khi nhận `idle`, trừ khi chuột đang rê lên hòn đảo (thu khi rời chuột). `icon` gửi
 lúc `executing`; `done` cùng lượt không kèm `icon` thì giao diện dùng lại icon đó.
 
 Một lượt mới có thể bắt đầu thẳng bằng `executing`, `thinking` hay `confirm` (câu gõ) mà không qua `listening`. Khi đó
@@ -99,9 +141,10 @@ tạo interface `…2`.
 | `SubmitText(s text)` | method | Đưa thẳng một câu vào bước 5, bỏ qua micro (gõ phím, kiểm thử). Đang bận thì câu huỷ huỷ việc đang làm, câu khác dừng việc đó rồi mở lượt mới (khác câu nói, lúc bận chỉ nhận câu huỷ) |
 | `State` | property `s` | Trạng thái hiện tại |
 | `StateChanged(s state, a{sv} data)` | signal | Đổi trạng thái. Khoá có thể có trong `data`: `transcript` (s), `intent` (s), `message` (s), `icon` (s, tên icon theme), `request_id` (s), `detail` (s), `layer` (u: 1 hoặc 2) |
-| `Level(d level)` | signal | Mức âm 0..1, khoảng 25 lần mỗi giây, chỉ phát khi `listening` |
+| `Level(d level)` | signal | Mức âm 0..1, khoảng 20–25 lần mỗi giây. Phát khi `listening` (mức micro) và khi đang đọc (mức giọng đọc) |
 | `Transcript(s text, b final)` | signal | Chữ nhận dạng được |
 | `ReplyDelta(s text)` | signal | Phần chữ Claude vừa trả thêm |
+| `Speaking(b speaking)` | signal | Bắt đầu (`true`) hoặc thôi (`false`) đọc thành tiếng. Giữa hai lần, `Level` là mức giọng đọc; giao diện cho quả cầu nhịp theo nó |
 
 ### Extension: `io.github.hotamago.Islet.Shell`, object `/io/github/hotamago/Islet/Shell`, interface `io.github.hotamago.Islet.Shell1`
 
@@ -270,7 +313,8 @@ Chi tiết giao thức đã kiểm trên CLI thật: `docs/claude.md`.
 |---|---|
 | `~/.config/islet/config.toml` | Cấu hình người dùng; mẫu ở `data/config.example.toml` |
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi (câu nghe được, intent, điểm, lớp, độ trễ) |
-| `/data/ai/islet/models` | Model KWS, VAD, ASR; tải bằng `scripts/fetch-models.sh` (đồ nặng để trên /data) |
+| `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc; tải bằng `scripts/fetch-models.sh` (đồ nặng để trên /data) |
+| `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng của PipeWire, `scripts/install.sh` chép từ `packaging/pipewire` |
 | `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Người dùng thêm câu bằng `~/.config/islet/intents/*.yaml` và ghi đè hành động bằng `~/.config/islet/actions.yaml` (intent trùng tên thì bản người dùng thắng) |
 
 Nhật ký các câu rơi xuống lớp 2 là nguồn để bổ sung câu mẫu: `islet log unmatched` liệt kê chúng.

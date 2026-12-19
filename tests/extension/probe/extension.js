@@ -185,6 +185,8 @@ export default class IsletProbe extends Extension {
         const focus = global.display.focus_window;
         return JSON.stringify({
             extState: ext?.state ?? null,
+            // Kiểu chuyển động của quả cầu (listen/busy/calm), đọc thẳng từ extension.
+            orbMode: ext?.stateObj?._overlay?._animator?.mode ?? null,
             extError: ext?.error ?? null,
             pill: geometry(pill),
             card: geometry(card),

@@ -4,6 +4,20 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ## [Unreleased]
 
+### Thêm
+
+- Đọc thành tiếng bằng giọng Piper `vi_VN-vais1000-medium` chạy cục bộ: kết quả lớp 1, câu hỏi lại, câu xin quyền của Claude và đoạn đầu câu trả lời (đọc từng câu khi chữ còn đang về). Chỉ lượt gọi bằng giọng nói được đọc.
+- Tín hiệu D-Bus `Speaking(b)`; trong lúc đọc, `Level` là mức giọng đọc và quả cầu trên hòn đảo nhịp theo nó.
+- Lời dặn `[claude] voice_prompt` cho tiến trình Claude của Islet (`--append-system-prompt`): mở đầu ngắn, viết như lời nói.
+- Module khử vọng PipeWire `packaging/pipewire/islet-echo-cancel.conf`, `scripts/install.sh` cài sẵn (`--no-aec` để bỏ); daemon tự dùng nguồn "Islet echo-cancel" khi có.
+- Lệnh `islet speak`, cờ `islet run --no-speech`, mục giọng đọc, loa và khử vọng trong `islet doctor`.
+- Mục cấu hình `[speech]`, `[audio.tts]`, `[audio.input] prefer_aec`.
+
+### Đổi
+
+- Trong lúc đọc, micro chỉ dò từ đánh thức; hòn đảo chờ đọc xong mới thu. "hey xbot", huỷ, Esc hay câu gõ mới cắt lời đọc ngay.
+- `scripts/fetch-models.sh` tải cả giọng đọc trong bộ mặc định. Giọng đọc cần `libespeak-ng1` lúc chạy.
+
 ## [0.1.0] - 2026-12-19
 
 ### Thêm
