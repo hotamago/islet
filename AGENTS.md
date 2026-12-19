@@ -28,10 +28,11 @@ journalctl --user -u islet -f             # xem log daemon
 
 ## Giao việc cho worker
 
-Việc dễ và trung bình (thêm câu mẫu và ca test, tài liệu, script nhỏ, code theo phần đã chia) giao cho worker omp v-llm
-(`~/work/personal/docs/workers.md`), tối đa 2–3 worker cùng lúc. Mỗi việc một file đề trong `docs/tasks/`, chép từ
-`docs/tasks/TEMPLATE.md`. Worker đọc file này và file đề, chỉ sửa file đề cho phép, chạy lệnh kiểm, ghi mục "Báo
-cáo" trong file đề, không commit. Claude review diff, chạy lại test, sửa rồi mới commit.
+Việc dễ và trung bình (thêm câu mẫu và ca test, tài liệu, script nhỏ, code theo phần đã chia) giao cho worker omp v-llm,
+tối đa 2–3 worker cùng lúc. Gọi thẳng CLI `omp -p --cwd <repo>` chạy nền, không qua Orca orchestration. Lệnh đầy đủ ở
+`~/work/personal/docs/workers.md`. Mỗi việc một file đề trong `docs/tasks/`, chép từ `docs/tasks/TEMPLATE.md`.
+Worker đọc file này và file đề, chỉ sửa các file đề cho phép, chạy lệnh kiểm, ghi mục "Báo cáo" trong file đề, không
+commit. Claude review diff, chạy lại test, sửa rồi mới commit.
 
 ## Quy tắc
 
