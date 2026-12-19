@@ -1,0 +1,9 @@
+{
+  "uuid": "islet@hotamago.github.io",
+  "name": "Islet",
+  "description": "Hòn đảo trợ lý giọng nói: giao diện và các hành động trong shell cho daemon Islet.",
+  "shell-version": ["50"],
+  "settings-schema": "org.gnome.shell.extensions.islet",
+  "url": "https://github.com/hotamago/islet",
+  "version-name": "0.1.0"
+}

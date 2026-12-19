@@ -1,0 +1,20 @@
+# Hỏi giờ, ngày: daemon tự trả lời, không cần Claude.
+intents:
+  Time:
+    data:
+      - sentences:
+          - "[bây giờ|giờ|hiện tại|hiện giờ] [là] mấy giờ [rồi]"
+          - "[bây giờ|hiện tại|hiện giờ] là (mấy|bao nhiêu) giờ [rồi]"
+          - "(cho tôi biết|nói|báo|xem) [bây] giờ"
+          - "(cho tôi biết|nói|báo|xem) (thời gian|đồng hồ|giờ giấc)"
+          - "what time is it"
+
+  Date:
+    data:
+      - sentences:
+          - "hôm nay [là] (ngày|thứ) (mấy|bao nhiêu|gì|nào)"
+          - "hôm nay [là] ngày (mấy|bao nhiêu) tháng (mấy|bao nhiêu)"
+          - "(ngày|thứ) mấy [rồi] [hôm nay]"
+          - "(cho tôi biết|nói|xem) [hôm nay là] (ngày|thứ|ngày tháng|ngày mấy|thứ mấy|lịch)"
+          - "(năm nay|bây giờ) là năm (mấy|bao nhiêu)"
+          - "hôm nay là ngày gì"

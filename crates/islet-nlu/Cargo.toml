@@ -1,0 +1,13 @@
+[package]
+name = "islet-nlu"
+description = "Khớp câu lệnh tiếng Việt theo mẫu câu kiểu hassil, kèm danh mục hành động"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_yaml_ng = "0.10"
+thiserror = "2"
+unicode-normalization = "0.1"

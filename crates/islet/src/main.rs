@@ -1,0 +1,263 @@
+//! `islet`: daemon trợ lý giọng nói và CLI điều khiển nó. Xem docs/design.md.
+
+mod actions;
+mod bus;
+mod config;
+mod core;
+mod glue;
+mod store;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use anyhow::{Context, Result, bail};
+use clap::{Parser, Subcommand};
+use tokio::sync::mpsc;
+
+use crate::actions::RealExecutor;
+use crate::bus::{BUS_NAME, IsletIface, IsletIfaceProxy, OBJECT_PATH, ShellProxy};
+use crate::config::Config;
+use crate::core::{Core, CoreConfig, Ports};
+use crate::store::Store;
+
+#[derive(Parser)]
+#[command(name = "islet", version, about = "Trợ lý giọng nói kiểu dynamic island cho GNOME")]
+struct Cli {
+    /// File cấu hình (mặc định ~/.config/islet/config.toml).
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Chạy daemon (systemd --user gọi lệnh này).
+    Run {
+        /// Không mở micro; chỉ nhận lệnh qua D-Bus (SubmitText, Activate).
+        #[arg(long)]
+        no_audio: bool,
+        /// Lấy âm thanh từ file wav thay cho micro (kiểm thử).
+        #[arg(long, conflicts_with = "no_audio")]
+        wav: Option<PathBuf>,
+        /// Không mở phiên Claude (lớp 2 tắt).
+        #[arg(long)]
+        no_claude: bool,
+    },
+    /// Bắt đầu nghe như vừa gọi từ đánh thức.
+    Activate,
+    /// Huỷ việc đang làm.
+    Cancel,
+    /// In trạng thái hiện tại của daemon.
+    State,
+    /// Gửi một câu như vừa nói (bỏ qua micro).
+    Say { text: Vec<String> },
+    /// Trả lời câu hỏi xác nhận đang chờ.
+    Respond { request_id: String, choice: String },
+    /// Thử khớp câu ở lớp 1, không cần daemon.
+    Nlu { text: Vec<String> },
+    /// Phiên Claude đang ghim.
+    Session {
+        #[command(subcommand)]
+        cmd: SessionCmd,
+    },
+    /// Nhật ký các lần gọi.
+    Log {
+        #[command(subcommand)]
+        cmd: LogCmd,
+    },
+    /// Kiểm cấu hình, dữ liệu, model và kết nối.
+    Doctor,
+}
+
+#[derive(Subcommand)]
+enum SessionCmd {
+    /// In phiên đang ghim.
+    Show,
+    /// Ghim một phiên Claude Code có sẵn.
+    Pin {
+        id: String,
+        /// Thư mục làm việc của phiên (mặc định: cwd ghi trong file phiên).
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+    },
+    /// Bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới.
+    New,
+}
+
+#[derive(Subcommand)]
+enum LogCmd {
+    /// Các câu rơi xuống lớp 2, nhiều nhất trước: ứng viên để thêm câu mẫu.
+    Unmatched {
+        #[arg(long, default_value_t = 30)]
+        limit: usize,
+    },
+}
+
+#[tokio::main]
+async fn main() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_default_env()
+                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
+    let cli = Cli::parse();
+    let cfg = Config::load(cli.config.as_deref())?;
+    match cli.cmd {
+        Cmd::Run { no_audio, wav, no_claude } => run(cfg, no_audio, wav, no_claude).await,
+        Cmd::Activate => Ok(client().await?.activate().await?),
+        Cmd::Cancel => Ok(client().await?.cancel().await?),
+        Cmd::State => {
+            println!("{}", client().await?.state().await?);
+            Ok(())
+        }
+        Cmd::Say { text } => Ok(client().await?.submit_text(text.join(" ")).await?),
+        Cmd::Respond { request_id, choice } => Ok(client().await?.respond(request_id, choice).await?),
+        Cmd::Nlu { text } => nlu_try(&cfg, &text.join(" ")),
+        Cmd::Session { cmd } => session(&cfg, cmd),
+        Cmd::Log { cmd: LogCmd::Unmatched { limit } } => {
+            for r in open_store()?.unmatched(limit)? {
+                println!("{:>4}  {}  {}", r.count, &r.ts[..16.min(r.ts.len())], r.transcript);
+            }
+            Ok(())
+        }
+        Cmd::Doctor => glue::doctor(&cfg).await,
+    }
+}
+
+async fn client() -> Result<IsletIfaceProxy<'static>> {
+    let conn = zbus::Connection::session().await.context("không nối được bus phiên")?;
+    IsletIfaceProxy::new(&conn).await.context("daemon islet chưa chạy?")
+}
+
+fn open_store() -> Result<Store> {
+    Store::open(&store::default_db_path())
+}
+
+fn nlu_try(cfg: &Config, text: &str) -> Result<()> {
+    let nlu = glue::load_nlu(cfg)?;
+    let actions = glue::load_actions(cfg)?;
+    let t0 = std::time::Instant::now();
+    let ranked = nlu.rank(text, 3);
+    let took = t0.elapsed();
+    let (intents, templates, states) = nlu.summary();
+    println!("thư viện: {intents} intent, {templates} mẫu câu, {states} trạng thái");
+    println!("chuẩn hoá: {}", islet_nlu::normalize(text));
+    let Some(best) = ranked.first() else {
+        println!("không khớp: lớp 2 (Claude)");
+        println!("thời gian khớp: {took:?}");
+        return Ok(());
+    };
+    let layer1 = best.score >= cfg.nlu.min_score && actions.has(&best.intent);
+    for m in &ranked {
+        let slots: Vec<String> = m.slots.iter().map(|(k, v)| format!("{k}={} ({})", v.value, v.text)).collect();
+        println!("  {:.3}  {:<18} {}", m.score, m.intent, slots.join(", "));
+    }
+    if layer1 {
+        match actions.render(best) {
+            Ok(a) => println!("lớp 1: {:?}{}", a.kind, a.confirm.map(|c| format!("  (hỏi lại: {c})")).unwrap_or_default()),
+            Err(e) => println!("lớp 1 nhưng không điền được hành động: {e:#}"),
+        }
+    } else {
+        println!("lớp 2 (Claude): điểm dưới {} hoặc intent chưa có hành động", cfg.nlu.min_score);
+    }
+    println!("thời gian khớp: {took:?}");
+    Ok(())
+}
+
+fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
+    let store = open_store()?;
+    match cmd {
+        SessionCmd::Show => match store.pinned_session()? {
+            Some(p) => {
+                let exists = glue::claude::exists(cfg, &p.id, &p.cwd);
+                println!("id:     {}\ncwd:    {}\nghim:   {}\ncòn:    {}", p.id, p.cwd.display(), p.pinned_at, if exists { "có" } else { "không (lần sau sẽ tạo phiên mới)" });
+            }
+            None => match &cfg.claude.initial_session {
+                Some(s) => println!("chưa ghim; lần đầu sẽ ghim phiên trong cấu hình: {} ({})", s.id, s.cwd.display()),
+                None => println!("chưa ghim; lần đầu sẽ tạo phiên mới trong {}", cfg.claude.default_cwd.display()),
+            },
+        },
+        SessionCmd::Pin { id, cwd } => {
+            let Some(recorded) = glue::claude::find(cfg, &id) else {
+                bail!("không thấy phiên {id} trong ~/.claude/projects");
+            };
+            // cwd: theo đối số, không thì theo cwd ghi trong file phiên, không nữa thì thư mục hiện tại.
+            let cwd = match (cwd, recorded) {
+                (Some(c), _) => config::expand_tilde(&c),
+                (None, Some(c)) => c,
+                (None, None) => std::env::current_dir()?,
+            };
+            store.pin_session(&id, &cwd)?;
+            println!("đã ghim {id}; khởi động lại daemon để dùng: systemctl --user restart islet");
+        }
+        SessionCmd::New => {
+            store.unpin_session()?;
+            println!("đã bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới trong {}", cfg.claude.default_cwd.display());
+        }
+    }
+    Ok(())
+}
+
+async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool) -> Result<()> {
+    let actions = Arc::new(glue::load_actions(&cfg)?);
+    let nlu = Arc::new(glue::load_nlu(&cfg)?);
+    let store = Arc::new(open_store()?);
+    let (in_tx, in_rx) = mpsc::unbounded_channel();
+    let (ui_tx, ui_rx) = mpsc::unbounded_channel();
+    let state_name = Arc::new(Mutex::new("idle".to_string()));
+
+    let conn = zbus::connection::Builder::session()
+        .name(BUS_NAME)
+        .serve_at(OBJECT_PATH, IsletIface::new(in_tx.clone(), state_name.clone()))
+        .build()
+        .await
+        .context("không giữ được tên D-Bus (daemon khác đang chạy?)")?;
+    let iface = conn.object_server().interface::<_, IsletIface>(OBJECT_PATH).await?;
+    tokio::spawn(bus::run_emitter(iface, ui_rx));
+
+    // Proxy tới extension; extension chưa chạy thì lời gọi báo lỗi lúc chạy hành động, không chặn khởi động.
+    let shell = ShellProxy::builder(&conn).cache_properties(zbus::proxy::CacheProperties::No).build().await.ok();
+    glue::watch_shell_apps(conn.clone(), nlu.clone());
+
+    let audio = if no_audio {
+        glue::no_audio()
+    } else {
+        glue::start_audio(&cfg, wav, &actions, &nlu, in_tx.clone())?
+    };
+    let claude = if no_claude || !cfg.claude.enabled {
+        glue::no_claude()
+    } else {
+        glue::start_claude(&cfg, &store, in_tx.clone())
+    };
+
+    let ports = Ports {
+        audio,
+        claude,
+        nlu,
+        exec: Arc::new(RealExecutor { shell, conn: Some(conn.clone()), help: actions.titles() }),
+        ui: ui_tx,
+        inputs: in_tx,
+        store: Some(store),
+        state_name,
+    };
+    let core = Core::new(CoreConfig::from_config(&cfg), actions, ports);
+    tracing::info!("islet sẵn sàng");
+    tokio::select! {
+        _ = core.run(in_rx) => {}
+        _ = shutdown_signal() => tracing::info!("nhận tín hiệu tắt"),
+    }
+    Ok(())
+}
+
+async fn shutdown_signal() {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut term = signal(SignalKind::terminate()).expect("đăng ký SIGTERM");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = term.recv() => {}
+    }
+}

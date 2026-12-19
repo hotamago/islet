@@ -1,0 +1,70 @@
+# Âm thanh: tắt/bật tiếng, âm lượng (wpctl), điều khiển trình phát nhạc (builtin media qua MPRIS).
+intents:
+  Mute:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (tắt|câm|ngắt) <tiếng> [máy|máy tính|lại]"
+          - "[<lịch_sự>] (tắt tiếng|tắt âm|mute|câm lặng|chế độ im lặng|bật chế độ im lặng|bật im lặng)"
+        slots: { mute: "1" }
+      - sentences:
+          - "[<lịch_sự>] (bật|mở) <tiếng> [lên|lại|máy|máy tính]"
+          - "[<lịch_sự>] (bật lại tiếng|mở lại tiếng|bỏ tắt tiếng|unmute|tắt chế độ im lặng|tắt im lặng)"
+        slots: { mute: "0" }
+
+  # "tăng thêm 10%" là tăng một bước; "tăng lên 50%" là đặt mức (VolumeSet).
+  VolumeUp:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (tăng|vặn to|mở to|cho to|chỉnh to|kéo to|nâng) <âm_lượng> [lên] [thêm] [<một_chút>]"
+          - "[<lịch_sự>] (tăng|vặn to|mở to|cho to|chỉnh to|kéo to|nâng) <âm_lượng> [lên] thêm {step} [phần trăm]"
+          - "[<lịch_sự>] (tăng|nâng) <âm_lượng> {step} phần trăm"
+          - "[<lịch_sự>] (vặn|mở|cho|chỉnh) <âm_lượng> to (lên|hơn|ra) [<một_chút>]"
+          - "[<lịch_sự>] (to|lớn|tăng) (lên|hơn) [thêm] [<một_chút>]"
+          - "[<lịch_sự>] (to|lớn) <âm_lượng> [lên|hơn] [<một_chút>]"
+          - "<âm_lượng> to (lên|hơn) [<một_chút>]"
+          - "(volume up|tăng volume)"
+
+  VolumeDown:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (giảm|vặn nhỏ|chỉnh nhỏ|cho nhỏ|kéo nhỏ|vặn bé|hạ|bớt) <âm_lượng> [xuống|lại] [bớt] [<một_chút>] [thôi]"
+          - "[<lịch_sự>] (giảm|vặn nhỏ|chỉnh nhỏ|cho nhỏ|kéo nhỏ|vặn bé|hạ|bớt) <âm_lượng> [xuống] (bớt|đi) {step} [phần trăm]"
+          - "[<lịch_sự>] (giảm|hạ|bớt) <âm_lượng> {step} phần trăm"
+          - "[<lịch_sự>] (vặn|chỉnh|cho) <âm_lượng> (nhỏ|bé) (lại|xuống|hơn|bớt) [<một_chút>]"
+          - "[<lịch_sự>] (nhỏ|bé|giảm) (lại|xuống|hơn|bớt) [<một_chút>] [thôi]"
+          - "[<lịch_sự>] (nhỏ|bé) <âm_lượng> [lại|xuống|hơn|bớt] [<một_chút>] [thôi]"
+          - "<âm_lượng> (nhỏ|bé) (lại|xuống|hơn) [<một_chút>]"
+          - "(volume down|giảm volume)"
+
+  VolumeSet:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (đặt|chỉnh|để|cho|vặn|set|đưa) <âm_lượng> [ở|về|lên|xuống|thành|tới|đến|bằng] [mức] {percent} [phần trăm]"
+          - "[<lịch_sự>] (đặt|chỉnh|để|vặn|đưa) [<âm_lượng>] (ở|về|lên|xuống|tới|đến) [mức] {percent} phần trăm"
+          - "[<lịch_sự>] (tăng|giảm|hạ|nâng|vặn) <âm_lượng> (lên|xuống) [mức] {percent} [phần trăm]"
+          - "<âm_lượng> [mức] {percent} [phần trăm]"
+      - sentences:
+          - "[<lịch_sự>] (tăng|đặt|chỉnh|vặn|để|mở|cho|nâng) <âm_lượng> [lên] [mức] (tối đa|max|hết cỡ|to nhất|lớn nhất)"
+          - "<âm_lượng> (tối đa|max|to nhất|lớn nhất|hết cỡ)"
+        slots: { percent: "100" }
+
+  MediaControl:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (phát|bật|mở|chơi|tiếp tục|cho nghe|mở lại|bật lại) (nhạc|bài hát|bài|video|phim)"
+          - "[<lịch_sự>] (tiếp tục phát|tiếp tục nghe|phát tiếp|chơi tiếp|nghe tiếp|play|resume)"
+        slots: { op: play }
+      - sentences:
+          - "[<lịch_sự>] (tạm dừng|dừng|ngừng|tắt|ngưng|pause) (nhạc|bài hát|bài|video|phim|phát) [lại]"
+          - "(tạm dừng|pause|dừng phát)"
+        slots: { op: pause }
+      - sentences:
+          - "[<lịch_sự>] (chuyển|qua|sang|đổi|next|nhảy) [sang|qua|tới] (bài|bài hát|video) (tiếp|tiếp theo|kế tiếp|khác|sau|mới)"
+          - "(bài|bài hát) (tiếp|tiếp theo|kế tiếp|khác|sau)"
+          - "(next|next bài|bỏ qua bài|bỏ bài|qua bài)"
+        slots: { op: next }
+      - sentences:
+          - "[<lịch_sự>] (quay lại|trở lại|về|chuyển về|nghe lại|phát lại|mở lại|bật lại) (bài|bài hát|video) (trước|trước đó|lúc nãy|cũ|vừa nãy)"
+          - "(bài|bài hát) (trước|trước đó)"
+          - "previous"
+        slots: { op: previous }

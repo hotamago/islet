@@ -1,0 +1,1061 @@
+//! Lõi daemon: máy trạng thái của một lượt gọi (docs/design.md mục "Luồng một lần gọi" và "Trạng thái").
+//!
+//! Lõi chạy trong một task, nhận mọi thứ qua `Input` và nói chuyện với thế giới ngoài qua các cổng (trait), nên
+//! test được bằng bản giả mà không cần micro, Claude hay GNOME Shell.
+
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use islet_nlu::{Match, RenderedAction, RenderedKind};
+use tokio::sync::mpsc::UnboundedSender;
+
+use crate::actions::{Actions, Executor, Outcome};
+use crate::bus::{UiMsg, UiVal};
+use crate::store::{InteractionRecord, Store};
+
+/// Chế độ nghe của lớp âm thanh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AudioMode {
+    /// Chỉ dò từ đánh thức.
+    WaitWake,
+    /// Nghe một câu lệnh.
+    Listen,
+    /// Đang bận (Claude, hành động): vẫn dò từ đánh thức và nghe câu ngắn để bắt lệnh huỷ.
+    Barge,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum AudioEvt {
+    Wake,
+    Level(f32),
+    Utterance { text: String },
+    NoSpeech,
+    Error(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ClaudeEvt {
+    Delta(String),
+    Tool { name: String, summary: String },
+    Permission { id: String, tool: String, detail: String },
+    /// Claude rút lại một lần xin quyền (ví dụ lượt bị ngắt).
+    PermissionCancelled(String),
+    /// Thông báo ngắn hiện trên hòn đảo, không đổi trạng thái (cảnh báo, "đang suy nghĩ").
+    Notice(String),
+    Done { text: String },
+    Error(String),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimerKind {
+    Hide,
+    ClaudeGrace,
+    ConfirmTimeout,
+}
+
+#[derive(Debug)]
+pub enum Input {
+    Activate,
+    Cancel,
+    Respond { request_id: String, allow: bool },
+    SubmitText(String),
+    Audio(AudioEvt),
+    Claude(ClaudeEvt),
+    ActionDone { epoch: u64, outcome: Outcome },
+    Timer { epoch: u64, kind: TimerKind },
+}
+
+pub trait AudioPort: Send {
+    fn set_mode(&mut self, mode: AudioMode);
+}
+
+pub trait ClaudePort: Send {
+    /// Có dùng được lớp 2 không (đã cấu hình và mở được phiên).
+    fn available(&self) -> bool;
+    fn send(&mut self, text: String);
+    fn respond(&mut self, id: String, allow: bool);
+    fn interrupt(&mut self);
+}
+
+pub trait NluPort: Send + Sync {
+    /// Khớp câu, trả kết quả tốt nhất bất kể điểm. `only` giới hạn trong một nhóm intent (chen ngang, xác nhận).
+    fn recognize(&self, text: &str, only: Option<&[String]>) -> Option<Match>;
+}
+
+#[derive(Debug, Clone)]
+pub struct CoreConfig {
+    pub min_score: f32,
+    pub claude_enabled: bool,
+    pub grace: Duration,
+    pub permission_timeout: Duration,
+    pub confirm_timeout: Duration,
+    pub done_hide: Duration,
+    pub cancel_hide: Duration,
+    pub reply_hide_min: Duration,
+    pub reply_hide_max: Duration,
+    pub reply_ms_per_char: u64,
+}
+
+impl CoreConfig {
+    pub fn from_config(c: &crate::config::Config) -> Self {
+        Self {
+            min_score: c.nlu.min_score,
+            claude_enabled: c.claude.enabled,
+            grace: Duration::from_millis(c.claude.grace_ms),
+            permission_timeout: Duration::from_millis(c.claude.confirm_timeout_ms),
+            confirm_timeout: Duration::from_millis(c.ui.confirm_timeout_ms),
+            done_hide: Duration::from_millis(c.ui.done_hide_ms),
+            cancel_hide: Duration::from_millis(900),
+            reply_hide_min: Duration::from_millis(c.ui.reply_hide_min_ms),
+            reply_hide_max: Duration::from_millis(c.ui.reply_hide_max_ms),
+            reply_ms_per_char: c.ui.reply_ms_per_char,
+        }
+    }
+}
+
+// Builtin mà lõi tự xử lý vì chúng đổi trạng thái (tên theo islet_nlu::BUILTINS).
+const B_CANCEL: &str = "cancel";
+const B_ALLOW: &str = "allow";
+const B_DENY: &str = "deny";
+const B_REPEAT: &str = "repeat";
+
+#[derive(Debug, Clone, PartialEq)]
+enum Pending {
+    Action { action: RenderedAction },
+    Permission { claude_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum St {
+    Idle,
+    Listening,
+    Executing,
+    /// Đang hiện câu sắp gửi Claude, còn kịp huỷ.
+    Grace { text: String },
+    Thinking,
+    Answering,
+    Confirm { request_id: String, pending: Pending, message: String, detail: String },
+    Done,
+    Error,
+}
+
+impl St {
+    fn name(&self) -> &'static str {
+        match self {
+            St::Idle => "idle",
+            St::Listening => "listening",
+            St::Executing => "executing",
+            St::Grace { .. } | St::Thinking => "thinking",
+            St::Answering => "answering",
+            St::Confirm { .. } => "confirm",
+            St::Done => "done",
+            St::Error => "error",
+        }
+    }
+
+    /// Đang có việc chạy (hành động, Claude) mà câu gõ mới phải thay.
+    fn busy(&self) -> bool {
+        matches!(self, St::Executing | St::Grace { .. } | St::Thinking | St::Answering)
+    }
+}
+
+/// Một lượt gọi, để ghi nhật ký khi xong.
+struct Turn {
+    started: Instant,
+    source: &'static str,
+    transcript: Option<String>,
+    layer: Option<u8>,
+    intent: Option<String>,
+    score: Option<f32>,
+}
+
+pub struct Ports {
+    pub audio: Box<dyn AudioPort>,
+    pub claude: Box<dyn ClaudePort>,
+    pub nlu: Arc<dyn NluPort>,
+    pub exec: Arc<dyn Executor>,
+    pub ui: UnboundedSender<UiMsg>,
+    /// Để hẹn giờ và báo hành động xong quay lại chính lõi.
+    pub inputs: UnboundedSender<Input>,
+    pub store: Option<Arc<Store>>,
+    pub state_name: Arc<Mutex<String>>,
+}
+
+pub struct Core {
+    cfg: CoreConfig,
+    actions: Arc<Actions>,
+    p: Ports,
+    st: St,
+    epoch: u64,
+    turn: Option<Turn>,
+    reply_chars: usize,
+    last_action: Option<RenderedAction>,
+    cancel_intents: Vec<String>,
+    confirm_intents: Vec<String>,
+}
+
+impl Core {
+    pub fn new(cfg: CoreConfig, actions: Arc<Actions>, mut p: Ports) -> Self {
+        let cancel_intents = actions.intents_with(&[B_CANCEL]);
+        let confirm_intents = actions.intents_with(&[B_ALLOW, B_DENY, B_CANCEL]);
+        p.audio.set_mode(AudioMode::WaitWake);
+        Self {
+            cfg,
+            actions,
+            p,
+            st: St::Idle,
+            epoch: 0,
+            turn: None,
+            reply_chars: 0,
+            last_action: None,
+            cancel_intents,
+            confirm_intents,
+        }
+    }
+
+    #[cfg(test)]
+    pub fn state(&self) -> &'static str {
+        self.st.name()
+    }
+
+    pub async fn run(mut self, mut rx: tokio::sync::mpsc::UnboundedReceiver<Input>) {
+        while let Some(input) = rx.recv().await {
+            self.handle(input);
+        }
+    }
+
+    pub fn handle(&mut self, input: Input) {
+        if !matches!(input, Input::Audio(AudioEvt::Level(_))) {
+            tracing::debug!(state = self.st.name(), epoch = self.epoch, ?input, "đầu vào");
+        }
+        match input {
+            Input::Activate => self.start_listening("manual"),
+            Input::Audio(AudioEvt::Wake) => self.start_listening("wake"),
+            Input::Cancel => self.cancel(false),
+            Input::Respond { request_id, allow } => {
+                if matches!(&self.st, St::Confirm { request_id: r, .. } if *r == request_id) {
+                    self.resolve(allow);
+                }
+            }
+            Input::SubmitText(text) => self.on_text(text),
+            Input::Audio(AudioEvt::Level(l)) => {
+                if self.st == St::Listening {
+                    self.ui(UiMsg::Level(f64::from(l.clamp(0.0, 1.0))));
+                }
+            }
+            Input::Audio(AudioEvt::Utterance { text }) => match self.st {
+                St::Listening => self.on_utterance(text),
+                St::Confirm { .. } => self.on_confirm_text(text),
+                _ if self.st.busy() => self.on_barge_text(text),
+                _ => {}
+            },
+            Input::Audio(AudioEvt::NoSpeech) => {
+                if self.st == St::Listening {
+                    self.finish("no_speech");
+                    self.go_idle();
+                }
+            }
+            Input::Audio(AudioEvt::Error(e)) => {
+                tracing::warn!("âm thanh lỗi: {e}");
+                if self.st == St::Listening {
+                    self.finish("audio_error");
+                    self.show_error(format!("Micro lỗi: {e}"));
+                }
+            }
+            Input::Claude(evt) => self.on_claude(evt),
+            Input::ActionDone { epoch, outcome } => {
+                if epoch == self.epoch && self.st == St::Executing {
+                    if outcome.ok {
+                        self.finish("ok");
+                        self.show_done(outcome.message, 1, self.cfg.done_hide);
+                    } else {
+                        self.finish("action_error");
+                        self.show_error(outcome.message);
+                    }
+                }
+            }
+            Input::Timer { epoch, kind } => {
+                if epoch == self.epoch {
+                    self.on_timer(kind);
+                }
+            }
+        }
+    }
+
+    // ---- các bước của một lượt ----
+
+    fn begin_turn(&mut self, source: &'static str) {
+        if self.turn.is_some() {
+            self.finish("superseded");
+        }
+        self.epoch += 1;
+        self.reply_chars = 0;
+        self.turn = Some(Turn { started: Instant::now(), source, transcript: None, layer: None, intent: None, score: None });
+    }
+
+    fn start_listening(&mut self, source: &'static str) {
+        // Đang chờ Claude hay đang hỏi quyền thì dừng việc đó trước.
+        self.abort_claude_work();
+        self.begin_turn(source);
+        self.set_state(St::Listening, vec![]);
+    }
+
+    /// Câu gõ (`islet say`, D-Bus `SubmitText`). Người gõ chủ ý nên khác câu nghe lỏm lúc bận: câu huỷ thì huỷ,
+    /// câu khác thì dừng việc cũ và mở lượt mới.
+    fn on_text(&mut self, text: String) {
+        match self.st {
+            St::Confirm { .. } => self.on_confirm_text(text),
+            St::Listening => self.on_utterance(text),
+            _ => {
+                if self.st.busy() {
+                    if self.is_cancel(&text) {
+                        return self.cancel(true);
+                    }
+                    self.abort_claude_work();
+                }
+                self.begin_turn("text");
+                self.on_utterance(text);
+            }
+        }
+    }
+
+    fn on_utterance(&mut self, text: String) {
+        let text = text.trim().to_string();
+        self.ui(UiMsg::Transcript { text: text.clone(), is_final: true });
+        if let Some(t) = self.turn.as_mut() {
+            t.transcript = Some(text.clone());
+        }
+        if text.is_empty() {
+            self.finish("empty");
+            return self.show_done("Không nghe rõ".into(), 1, self.cfg.done_hide);
+        }
+        let m = self.p.nlu.recognize(&text, None).filter(|m| m.score >= self.cfg.min_score && self.actions.has(&m.intent));
+        let Some(m) = m else {
+            return self.to_claude(text);
+        };
+        if let Some(t) = self.turn.as_mut() {
+            t.layer = Some(1);
+            t.intent = Some(m.intent.clone());
+            t.score = Some(m.score);
+        }
+        match self.actions.builtin_of(&m.intent) {
+            Some(B_CANCEL) => return self.cancel(true),
+            Some(B_ALLOW | B_DENY) => {
+                self.finish("nothing_to_confirm");
+                return self.show_done("Không có gì cần xác nhận".into(), 1, self.cfg.done_hide);
+            }
+            Some(B_REPEAT) => {
+                return match self.last_action.clone() {
+                    Some(a) => self.execute(a),
+                    None => {
+                        self.finish("nothing_to_repeat");
+                        self.show_done("Chưa có lệnh nào để lặp lại".into(), 1, self.cfg.done_hide)
+                    }
+                };
+            }
+            _ => {}
+        }
+        let action = match self.actions.render(&m) {
+            Ok(a) => a,
+            Err(e) => {
+                self.finish("render_error");
+                return self.show_error(format!("{e:#}"));
+            }
+        };
+        if let Some(q) = action.confirm.clone() {
+            let st = St::Confirm { request_id: format!("c{}", self.epoch), pending: Pending::Action { action }, message: q, detail: text };
+            self.set_state(st, vec![("intent", UiVal::Str(m.intent)), ("layer", UiVal::U32(1))]);
+            self.arm(TimerKind::ConfirmTimeout, self.cfg.confirm_timeout);
+            return;
+        }
+        self.execute(action);
+    }
+
+    fn execute(&mut self, action: RenderedAction) {
+        self.last_action = Some(action.clone());
+        let mut data = vec![("intent", UiVal::Str(action.intent.clone())), ("layer", UiVal::U32(1))];
+        if let Some(t) = &action.title {
+            data.push(("message", UiVal::Str(t.clone())));
+        }
+        data.push(("icon", UiVal::Str(icon_for(&action).into())));
+        self.set_state(St::Executing, data);
+        let epoch = self.epoch;
+        let fut = self.p.exec.run(action);
+        let tx = self.p.inputs.clone();
+        tokio::spawn(async move {
+            let outcome = fut.await;
+            let _ = tx.send(Input::ActionDone { epoch, outcome });
+        });
+    }
+
+    fn to_claude(&mut self, text: String) {
+        if let Some(t) = self.turn.as_mut() {
+            t.layer = Some(2);
+        }
+        if !self.cfg.claude_enabled || !self.p.claude.available() {
+            self.finish("no_match");
+            return self.show_done("Chưa có lệnh này".into(), 2, self.cfg.done_hide);
+        }
+        self.set_state(
+            St::Grace { text: text.clone() },
+            vec![("transcript", UiVal::Str(text)), ("layer", UiVal::U32(2)), ("message", UiVal::Str("Gửi Claude…".into()))],
+        );
+        self.arm(TimerKind::ClaudeGrace, self.cfg.grace);
+    }
+
+    fn on_claude(&mut self, evt: ClaudeEvt) {
+        let waiting_permission = matches!(&self.st, St::Confirm { pending: Pending::Permission { .. }, .. });
+        let busy = matches!(self.st, St::Thinking | St::Answering) || waiting_permission;
+        match evt {
+            ClaudeEvt::Delta(t) if busy => {
+                if self.st == St::Thinking {
+                    self.set_state(St::Answering, vec![("layer", UiVal::U32(2))]);
+                }
+                self.reply_chars += t.chars().count();
+                self.ui(UiMsg::ReplyDelta(t));
+            }
+            ClaudeEvt::Tool { name, summary } if busy && !waiting_permission => {
+                let message = if summary.is_empty() { format!("Đang dùng {name}") } else { summary };
+                self.update_message(message);
+            }
+            ClaudeEvt::Notice(message) if busy && !waiting_permission => self.update_message(message),
+            ClaudeEvt::Permission { id, tool, detail } => {
+                if !busy {
+                    // Lượt đã bị huỷ: không ai trả lời nên từ chối luôn.
+                    self.p.claude.respond(id, false);
+                    return;
+                }
+                let st = St::Confirm {
+                    request_id: format!("p{}-{id}", self.epoch),
+                    pending: Pending::Permission { claude_id: id },
+                    message: format!("Claude muốn dùng {tool}"),
+                    detail,
+                };
+                self.set_state(st, vec![("layer", UiVal::U32(2))]);
+                self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
+            }
+            ClaudeEvt::PermissionCancelled(id) => {
+                if matches!(&self.st, St::Confirm { pending: Pending::Permission { claude_id }, .. } if *claude_id == id) {
+                    let next = if self.reply_chars > 0 { St::Answering } else { St::Thinking };
+                    self.set_state(next, vec![("layer", UiVal::U32(2))]);
+                }
+            }
+            ClaudeEvt::Done { text } if busy => {
+                if self.reply_chars == 0 && !text.is_empty() {
+                    self.reply_chars = text.chars().count();
+                    self.ui(UiMsg::ReplyDelta(text));
+                }
+                self.finish("ok");
+                let hide = Duration::from_millis(self.reply_chars as u64 * self.cfg.reply_ms_per_char)
+                    .clamp(self.cfg.reply_hide_min, self.cfg.reply_hide_max);
+                self.show_done(String::new(), 2, hide);
+            }
+            ClaudeEvt::Error(e) if busy => {
+                self.finish("claude_error");
+                self.show_error(e);
+            }
+            _ => {}
+        }
+    }
+
+    fn on_confirm_text(&mut self, text: String) {
+        self.ui(UiMsg::Transcript { text: text.clone(), is_final: true });
+        let m = self.p.nlu.recognize(&text, Some(&self.confirm_intents)).filter(|m| m.score >= self.cfg.min_score);
+        match m.as_ref().and_then(|m| self.actions.builtin_of(&m.intent)) {
+            Some(B_ALLOW) => self.resolve(true),
+            Some(B_DENY | B_CANCEL) => self.resolve(false),
+            _ => {
+                // Không phải đồng ý/huỷ: nhắc lại, vẫn nghe tiếp.
+                let st = self.st.clone();
+                self.set_state(st, vec![("message", UiVal::Str("Nói “đồng ý” hoặc “huỷ”".into()))]);
+            }
+        }
+    }
+
+    fn on_barge_text(&mut self, text: String) {
+        if self.is_cancel(&text) {
+            self.cancel(true);
+        }
+    }
+
+    fn is_cancel(&self, text: &str) -> bool {
+        self.p.nlu.recognize(text, Some(&self.cancel_intents)).is_some_and(|m| m.score >= self.cfg.min_score)
+    }
+
+    fn resolve(&mut self, allow: bool) {
+        let St::Confirm { pending, .. } = self.st.clone() else { return };
+        match pending {
+            Pending::Action { action } => {
+                if allow {
+                    self.execute(action);
+                } else {
+                    self.finish("declined");
+                    self.show_done("Đã huỷ".into(), 1, self.cfg.cancel_hide);
+                }
+            }
+            Pending::Permission { claude_id } => {
+                self.p.claude.respond(claude_id, allow);
+                let next = if self.reply_chars > 0 { St::Answering } else { St::Thinking };
+                let msg = if allow { "Đã cho phép" } else { "Đã từ chối" };
+                self.set_state(next, vec![("layer", UiVal::U32(2)), ("message", UiVal::Str(msg.into()))]);
+            }
+        }
+    }
+
+    /// Huỷ ở mọi trạng thái. `spoken`: huỷ bằng lời thì báo "Đã huỷ" một chút; bấm Esc thì thu lại ngay.
+    fn cancel(&mut self, spoken: bool) {
+        if self.st == St::Idle {
+            return;
+        }
+        self.abort_claude_work();
+        self.finish("cancelled");
+        // Epoch mới để hẹn giờ và kết quả hành động của việc vừa huỷ không còn tác dụng.
+        self.epoch += 1;
+        if spoken {
+            self.show_done("Đã huỷ".into(), 1, self.cfg.cancel_hide);
+        } else {
+            self.go_idle();
+        }
+    }
+
+    /// Dừng phần việc của Claude đang dở (đang chạy hoặc đang chờ trả lời quyền).
+    fn abort_claude_work(&mut self) {
+        match &self.st {
+            St::Thinking | St::Answering => self.p.claude.interrupt(),
+            St::Confirm { pending: Pending::Permission { claude_id }, .. } => {
+                let id = claude_id.clone();
+                self.p.claude.respond(id, false);
+                self.p.claude.interrupt();
+            }
+            _ => {}
+        }
+    }
+
+    fn on_timer(&mut self, kind: TimerKind) {
+        match kind {
+            TimerKind::Hide => {
+                if matches!(self.st, St::Done | St::Error) {
+                    self.go_idle();
+                }
+            }
+            TimerKind::ClaudeGrace => {
+                if let St::Grace { text } = self.st.clone() {
+                    self.p.claude.send(text.clone());
+                    self.set_state(St::Thinking, vec![("transcript", UiVal::Str(text)), ("layer", UiVal::U32(2))]);
+                }
+            }
+            TimerKind::ConfirmTimeout => {
+                let St::Confirm { pending, .. } = &self.st else { return };
+                if matches!(pending, Pending::Permission { .. }) {
+                    // Không ai trả lời quyền: từ chối và dừng luôn lượt Claude.
+                    self.abort_claude_work();
+                    self.finish("permission_timeout");
+                    self.show_done("Hết giờ, đã từ chối".into(), 2, self.cfg.done_hide);
+                } else {
+                    self.finish("confirm_timeout");
+                    self.show_done("Hết giờ, đã huỷ".into(), 1, self.cfg.cancel_hide);
+                }
+            }
+        }
+    }
+
+    // ---- tiện ích ----
+
+    fn update_message(&mut self, message: String) {
+        let st = self.st.clone();
+        self.set_state(st, vec![("layer", UiVal::U32(2)), ("message", UiVal::Str(message))]);
+    }
+
+    fn show_done(&mut self, message: String, layer: u32, hide: Duration) {
+        let mut data = vec![("layer", UiVal::U32(layer))];
+        if !message.is_empty() {
+            data.push(("message", UiVal::Str(message)));
+        }
+        self.set_state(St::Done, data);
+        self.arm(TimerKind::Hide, hide);
+    }
+
+    fn show_error(&mut self, message: String) {
+        self.set_state(St::Error, vec![("message", UiVal::Str(message)), ("icon", UiVal::Str("dialog-error-symbolic".into()))]);
+        self.arm(TimerKind::Hide, self.cfg.done_hide * 2);
+    }
+
+    fn go_idle(&mut self) {
+        self.turn = None;
+        self.set_state(St::Idle, vec![]);
+    }
+
+    fn set_state(&mut self, st: St, mut data: Vec<(&'static str, UiVal)>) {
+        match &st {
+            St::Confirm { request_id, message, detail, .. } => {
+                data.push(("request_id", UiVal::Str(request_id.clone())));
+                if !data.iter().any(|(k, _)| *k == "message") {
+                    data.push(("message", UiVal::Str(message.clone())));
+                }
+                if !detail.is_empty() {
+                    data.push(("detail", UiVal::Str(detail.clone())));
+                }
+            }
+            St::Listening | St::Executing | St::Thinking | St::Answering => {
+                if let Some(t) = self.turn.as_ref().and_then(|t| t.transcript.clone()) {
+                    if !data.iter().any(|(k, _)| *k == "transcript") {
+                        data.push(("transcript", UiVal::Str(t)));
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mode = match st {
+            St::Idle | St::Done | St::Error => AudioMode::WaitWake,
+            St::Listening | St::Confirm { .. } => AudioMode::Listen,
+            St::Executing | St::Grace { .. } | St::Thinking | St::Answering => AudioMode::Barge,
+        };
+        self.st = st;
+        let name = self.st.name();
+        if let Ok(mut s) = self.p.state_name.lock() {
+            name.clone_into(&mut s);
+        }
+        self.p.audio.set_mode(mode);
+        self.ui(UiMsg::State { state: name, data });
+    }
+
+    fn arm(&self, kind: TimerKind, after: Duration) {
+        let epoch = self.epoch;
+        let tx = self.p.inputs.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(after).await;
+            let _ = tx.send(Input::Timer { epoch, kind });
+        });
+    }
+
+    fn ui(&self, msg: UiMsg) {
+        let _ = self.p.ui.send(msg);
+    }
+
+    fn finish(&mut self, outcome: &str) {
+        let Some(t) = self.turn.take() else { return };
+        tracing::info!(source = t.source, layer = ?t.layer, intent = ?t.intent, outcome, "xong một lượt");
+        if let Some(store) = &self.p.store {
+            let rec = InteractionRecord {
+                source: t.source.into(),
+                transcript: t.transcript,
+                layer: t.layer,
+                intent: t.intent,
+                score: t.score,
+                outcome: outcome.into(),
+                latency_ms: Some(t.started.elapsed().as_millis() as u64),
+            };
+            if let Err(e) = store.log_interaction(&rec) {
+                tracing::warn!("ghi nhật ký lỗi: {e:#}");
+            }
+        }
+    }
+}
+
+/// Tên icon (theme symbolic) cho hành động đang chạy.
+fn icon_for(a: &RenderedAction) -> &'static str {
+    match &a.kind {
+        RenderedKind::Shell { action, .. } => match action.as_str() {
+            "screenshot" => "camera-photo-symbolic",
+            "switch-window" | "focus-app" | "window" => "focus-windows-symbolic",
+            "launch-app" | "show-apps" => "view-app-grid-symbolic",
+            "workspace" | "overview" => "view-grid-symbolic",
+            _ => "emblem-ok-symbolic",
+        },
+        RenderedKind::Builtin { name, .. } => match name.as_str() {
+            "time" | "date" => "preferences-system-time-symbolic",
+            "media" => "media-playback-start-symbolic",
+            "help" => "help-about-symbolic",
+            _ => "emblem-ok-symbolic",
+        },
+        RenderedKind::Exec { argv } => match argv.first().map(String::as_str) {
+            Some("wpctl") => "audio-volume-high-symbolic",
+            Some("systemctl" | "gnome-session-quit") => "system-shutdown-symbolic",
+            Some("gdbus") => "system-lock-screen-symbolic",
+            Some("nmcli") => "network-wireless-symbolic",
+            Some("bluetoothctl") => "bluetooth-active-symbolic",
+            Some("xdg-open") => "folder-open-symbolic",
+            _ => "emblem-ok-symbolic",
+        },
+    }
+}
+
+/// Bản giả của các cổng, dùng trong test của lõi.
+#[cfg(test)]
+pub(crate) mod fakes {
+    use super::*;
+
+    #[derive(Default, Clone)]
+    pub struct Log(pub Arc<Mutex<Vec<String>>>);
+    impl Log {
+        pub fn push(&self, s: String) {
+            self.0.lock().unwrap().push(s);
+        }
+        pub fn take(&self) -> Vec<String> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    pub struct FakeAudio(pub Log);
+    impl AudioPort for FakeAudio {
+        fn set_mode(&mut self, mode: AudioMode) {
+            self.0.push(format!("audio:{mode:?}"));
+        }
+    }
+
+    pub struct FakeClaude(pub Log, pub bool);
+    impl ClaudePort for FakeClaude {
+        fn available(&self) -> bool {
+            self.1
+        }
+        fn send(&mut self, text: String) {
+            self.0.push(format!("claude:send:{text}"));
+        }
+        fn respond(&mut self, id: String, allow: bool) {
+            self.0.push(format!("claude:respond:{id}:{allow}"));
+        }
+        fn interrupt(&mut self) {
+            self.0.push("claude:interrupt".into());
+        }
+    }
+
+    /// Khớp đúng nguyên câu theo bảng.
+    pub struct TableNlu(pub Vec<(&'static str, &'static str, Vec<(&'static str, &'static str)>)>);
+    impl NluPort for TableNlu {
+        fn recognize(&self, text: &str, only: Option<&[String]>) -> Option<Match> {
+            self.0
+                .iter()
+                .find(|(t, intent, _)| *t == text && only.is_none_or(|o| o.iter().any(|i| i == intent)))
+                .map(|(_, intent, slots)| Match {
+                    intent: intent.to_string(),
+                    score: 1.0,
+                    slots: slots
+                        .iter()
+                        .map(|(k, v)| (k.to_string(), islet_nlu::SlotValue { value: v.to_string(), text: v.to_string() }))
+                        .collect(),
+                    template: String::new(),
+                })
+        }
+    }
+
+    pub struct FakeExec(pub Log);
+    impl Executor for FakeExec {
+        fn run(&self, action: RenderedAction) -> crate::actions::BoxFuture<Outcome> {
+            self.0.push(format!("exec:{:?}", action.kind));
+            Box::pin(async { Outcome::ok("Xong") })
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fakes::*;
+    use super::*;
+    use tokio::sync::mpsc;
+
+    const ACTIONS: &str = r#"
+Screenshot: { shell: screenshot, args: { mode: "{mode}" } }
+PowerOff: { exec: [systemctl, poweroff], confirm: "Tắt máy nhé?" }
+Cancel: { builtin: cancel }
+Yes: { builtin: allow }
+No: { builtin: deny }
+Again: { builtin: repeat }
+"#;
+
+    struct H {
+        core: Core,
+        log: Log,
+        ui: mpsc::UnboundedReceiver<UiMsg>,
+        inputs: mpsc::UnboundedReceiver<Input>,
+    }
+
+    impl H {
+        fn new(claude_ok: bool) -> Self {
+            let log = Log::default();
+            let (ui_tx, ui) = mpsc::unbounded_channel();
+            let (in_tx, inputs) = mpsc::unbounded_channel();
+            let nlu = TableNlu(vec![
+                ("chụp màn hình", "Screenshot", vec![("mode", "screen")]),
+                ("tắt máy", "PowerOff", vec![]),
+                ("huỷ", "Cancel", vec![]),
+                ("đồng ý", "Yes", vec![]),
+                ("không", "No", vec![]),
+                ("lặp lại", "Again", vec![]),
+            ]);
+            let cfg = CoreConfig {
+                min_score: 0.75,
+                claude_enabled: true,
+                grace: Duration::from_millis(5),
+                permission_timeout: Duration::from_millis(50),
+                confirm_timeout: Duration::from_millis(50),
+                done_hide: Duration::from_millis(5),
+                cancel_hide: Duration::from_millis(5),
+                reply_hide_min: Duration::from_millis(5),
+                reply_hide_max: Duration::from_millis(10),
+                reply_ms_per_char: 1,
+            };
+            let ports = Ports {
+                audio: Box::new(FakeAudio(log.clone())),
+                claude: Box::new(FakeClaude(log.clone(), claude_ok)),
+                nlu: Arc::new(nlu),
+                exec: Arc::new(FakeExec(log.clone())),
+                ui: ui_tx,
+                inputs: in_tx,
+                store: Some(Arc::new(Store::open_in_memory().unwrap())),
+                state_name: Arc::new(Mutex::new("idle".into())),
+            };
+            let core = Core::new(cfg, Arc::new(Actions::from_yaml(ACTIONS).unwrap()), ports);
+            log.take();
+            Self { core, log, ui, inputs }
+        }
+
+        fn say(&mut self, text: &str) {
+            self.core.handle(Input::Audio(AudioEvt::Utterance { text: text.into() }));
+        }
+
+        /// Chạy các input nội bộ (hẹn giờ, hành động xong) cho tới khi hết trong `ms`.
+        async fn pump(&mut self, ms: u64) {
+            let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+            while let Ok(Some(i)) = tokio::time::timeout_at(deadline, self.inputs.recv()).await {
+                self.core.handle(i);
+            }
+        }
+
+        fn states(&mut self) -> Vec<String> {
+            let mut v = vec![];
+            while let Ok(m) = self.ui.try_recv() {
+                if let UiMsg::State { state, .. } = m {
+                    v.push(state.to_string());
+                }
+            }
+            v
+        }
+    }
+
+    #[tokio::test]
+    async fn layer1_command_runs_and_hides() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        h.say("chụp màn hình");
+        h.pump(40).await;
+        assert_eq!(h.states(), ["listening", "executing", "done", "idle"]);
+        let log = h.log.take();
+        assert!(log.iter().any(|l| l.starts_with("exec:Shell") && l.contains("screen")), "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn unmatched_goes_to_claude_after_grace() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("viết một bài thơ");
+        assert_eq!(h.core.state(), "thinking");
+        h.pump(20).await;
+        assert!(h.log.take().contains(&"claude:send:viết một bài thơ".to_string()));
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("Mây".into())));
+        assert_eq!(h.core.state(), "answering");
+        h.core.handle(Input::Claude(ClaudeEvt::Done { text: "Mây".into() }));
+        h.pump(30).await;
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn cancel_during_grace_never_sends() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("viết một bài thơ");
+        h.core.handle(Input::Cancel);
+        h.pump(20).await;
+        assert!(!h.log.take().iter().any(|l| l.starts_with("claude:send")));
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn new_question_after_grace_cancel_is_sent() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("viết một bài thơ".into()));
+        h.core.handle(Input::Cancel);
+        h.core.handle(Input::SubmitText("kể chuyện cười".into()));
+        h.pump(30).await;
+        let log = h.log.take();
+        assert!(log.contains(&"claude:send:kể chuyện cười".to_string()), "{log:?}");
+        assert!(!log.iter().any(|l| l.contains("bài thơ")), "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn typed_text_while_answering_replaces_the_turn() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("kể chuyện".into()));
+        h.pump(20).await;
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("Ngày xưa".into())));
+        h.log.take();
+        h.core.handle(Input::SubmitText("chụp màn hình".into()));
+        h.pump(20).await;
+        let log = h.log.take();
+        assert!(log.contains(&"claude:interrupt".to_string()), "{log:?}");
+        assert!(log.iter().any(|l| l.starts_with("exec:Shell")), "{log:?}");
+    }
+
+    #[tokio::test]
+    async fn typed_cancel_while_thinking_cancels() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("kể chuyện".into()));
+        h.pump(20).await;
+        h.log.take();
+        h.core.handle(Input::SubmitText("huỷ".into()));
+        assert!(h.log.take().contains(&"claude:interrupt".to_string()));
+        assert_eq!(h.core.state(), "done");
+    }
+
+    #[tokio::test]
+    async fn spoken_cancel_interrupts_claude() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("giải thích lượng tử");
+        h.pump(20).await;
+        h.say("huỷ");
+        assert!(h.log.take().contains(&"claude:interrupt".to_string()));
+        h.pump(20).await;
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn speech_while_busy_only_cancels() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("giải thích lượng tử");
+        h.pump(20).await;
+        h.log.take();
+        h.say("chụp màn hình");
+        assert_eq!(h.core.state(), "thinking");
+        assert!(h.log.take().iter().all(|l| !l.starts_with("exec") && l != "claude:interrupt"));
+    }
+
+    #[tokio::test]
+    async fn confirm_yes_runs_no_declines_timeout_declines() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        assert_eq!(h.core.state(), "confirm");
+        h.say("cái gì");
+        assert_eq!(h.core.state(), "confirm");
+        h.say("đồng ý");
+        h.pump(20).await;
+        assert!(h.log.take().iter().any(|l| l.contains("poweroff")));
+
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        h.say("không");
+        h.pump(20).await;
+        assert!(!h.log.take().iter().any(|l| l.contains("poweroff")));
+
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        h.pump(120).await;
+        assert!(!h.log.take().iter().any(|l| l.contains("poweroff")));
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn dbus_respond_needs_matching_id() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("tắt máy");
+        h.core.handle(Input::Respond { request_id: "wrong".into(), allow: true });
+        assert_eq!(h.core.state(), "confirm");
+        let id = format!("c{}", h.core.epoch);
+        h.core.handle(Input::Respond { request_id: id, allow: true });
+        assert_eq!(h.core.state(), "executing");
+    }
+
+    #[tokio::test]
+    async fn permission_request_roundtrip_and_cancel_denies() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("dọn thư mục tải về");
+        h.pump(20).await;
+        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: "rm".into() }));
+        assert_eq!(h.core.state(), "confirm");
+        h.say("đồng ý");
+        assert!(h.log.take().contains(&"claude:respond:t1:true".to_string()));
+        assert_eq!(h.core.state(), "thinking");
+        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t2".into(), tool: "Bash".into(), detail: "rm".into() }));
+        h.core.handle(Input::Cancel);
+        let log = h.log.take();
+        assert!(log.contains(&"claude:respond:t2:false".to_string()) && log.contains(&"claude:interrupt".to_string()));
+        // Quyền đến khi lượt đã huỷ thì tự từ chối.
+        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t3".into(), tool: "Bash".into(), detail: String::new() }));
+        assert!(h.log.take().contains(&"claude:respond:t3:false".to_string()));
+    }
+
+    #[tokio::test]
+    async fn permission_timeout_denies_and_interrupts() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("xoá file tạm".into()));
+        h.pump(20).await;
+        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: String::new() }));
+        h.log.take();
+        h.pump(120).await;
+        let log = h.log.take();
+        assert!(log.contains(&"claude:respond:t1:false".to_string()) && log.contains(&"claude:interrupt".to_string()), "{log:?}");
+        assert_eq!(h.core.state(), "idle");
+    }
+
+    #[tokio::test]
+    async fn permission_cancelled_by_claude_returns_to_thinking() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("xoá file tạm".into()));
+        h.pump(20).await;
+        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: String::new() }));
+        h.core.handle(Input::Claude(ClaudeEvt::PermissionCancelled("t1".into())));
+        assert_eq!(h.core.state(), "thinking");
+    }
+
+    #[tokio::test]
+    async fn wake_during_answer_interrupts_and_listens() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("kể chuyện");
+        h.pump(20).await;
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("Ngày xưa".into())));
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        assert!(h.log.take().contains(&"claude:interrupt".to_string()));
+        assert_eq!(h.core.state(), "listening");
+        // Chữ đến muộn của lượt cũ không làm đổi trạng thái.
+        h.core.handle(Input::Claude(ClaudeEvt::Delta("muộn".into())));
+        assert_eq!(h.core.state(), "listening");
+    }
+
+    #[tokio::test]
+    async fn no_claude_means_short_notice() {
+        let mut h = H::new(false);
+        h.core.handle(Input::Activate);
+        h.say("viết thơ");
+        assert_eq!(h.core.state(), "done");
+    }
+
+    #[tokio::test]
+    async fn repeat_runs_last_action() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Activate);
+        h.say("chụp màn hình");
+        h.pump(20).await;
+        h.log.take();
+        h.core.handle(Input::Activate);
+        h.say("lặp lại");
+        h.pump(20).await;
+        assert!(h.log.take().iter().any(|l| l.starts_with("exec:Shell")));
+    }
+
+    #[tokio::test]
+    async fn level_only_while_listening_and_audio_modes_follow_state() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Audio(AudioEvt::Level(0.5)));
+        h.core.handle(Input::Activate);
+        h.core.handle(Input::Audio(AudioEvt::Level(0.5)));
+        let levels = std::iter::from_fn(|| h.ui.try_recv().ok()).filter(|m| matches!(m, UiMsg::Level(_))).count();
+        assert_eq!(levels, 1);
+        assert_eq!(h.log.take(), ["audio:Listen"]);
+        h.core.handle(Input::Audio(AudioEvt::NoSpeech));
+        assert_eq!(h.log.take(), ["audio:WaitWake"]);
+    }
+}

@@ -1,0 +1,94 @@
+# Hệ thống: khoá, ngủ, tắt máy, khởi động lại, đăng xuất (có hỏi lại), giao diện tối/sáng, không làm phiền,
+# ánh sáng đêm, mở thư mục.
+intents:
+  LockScreen:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (khoá|lock) (màn hình|<máy>) [lại]"
+          - "(khoá|khoá lại|lock)"
+
+  Suspend:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (cho|để) <máy> (ngủ|đi ngủ|tạm ngủ|tạm nghỉ|nghỉ|nghỉ ngơi)"
+          - "[<lịch_sự>] (ngủ|tạm ngủ|suspend|sleep) [<máy>]"
+          - "[<lịch_sự>] (bật|chuyển sang|vào) chế độ (ngủ|tạm ngủ|sleep)"
+
+  PowerOff:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (tắt|sập|shutdown) [nguồn] <máy>"
+          - "(tắt nguồn|shutdown|shut down|power off)"
+
+  Reboot:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (khởi động lại|reset|restart|reboot|bật lại) <máy>"
+          - "(khởi động lại|restart|reboot)"
+
+  Logout:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (đăng xuất|log out|logout|thoát phiên|thoát tài khoản)"
+
+  DarkMode:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bật|mở|chuyển sang|chuyển qua|dùng|đổi sang) (chế độ|giao diện|nền|màu|theme) tối"
+          - "(dark mode|chế độ tối|giao diện tối)"
+          - "[<lịch_sự>] (tắt|bỏ) (chế độ|giao diện) sáng"
+        slots: { scheme: prefer-dark }
+      - sentences:
+          - "[<lịch_sự>] (bật|mở|chuyển sang|chuyển qua|dùng|đổi sang) (chế độ|giao diện|nền|màu|theme) sáng"
+          - "(light mode|chế độ sáng|giao diện sáng)"
+          - "[<lịch_sự>] (tắt|bỏ) (chế độ|giao diện|nền|theme) tối"
+        slots: { scheme: default }
+
+  DoNotDisturb:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bật|mở|vào) [chế độ] (không làm phiền|đừng làm phiền)"
+          - "[<lịch_sự>] (tắt|ẩn|chặn) [hết] thông báo"
+          - "(không làm phiền|đừng làm phiền)"
+        slots: { banners: "false" }
+      - sentences:
+          - "[<lịch_sự>] (tắt|bỏ|thoát) [chế độ] (không làm phiền|đừng làm phiền)"
+          - "[<lịch_sự>] (bật|mở|hiện) [lại] thông báo"
+        slots: { banners: "true" }
+
+  NightLight:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bật|mở) (ánh sáng đêm|chế độ đêm|đèn đêm|night light|lọc ánh sáng xanh|chế độ bảo vệ mắt)"
+        slots: { enabled: "true" }
+      - sentences:
+          - "[<lịch_sự>] (tắt|bỏ) (ánh sáng đêm|chế độ đêm|đèn đêm|night light|lọc ánh sáng xanh|chế độ bảo vệ mắt)"
+        slots: { enabled: "false" }
+
+  Wifi:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bật|mở) (wifi|wi fi|oai phai|mạng không dây)"
+        slots: { state: "on" }
+      - sentences:
+          - "[<lịch_sự>] (tắt|ngắt) (wifi|wi fi|oai phai|mạng không dây)"
+        slots: { state: "off" }
+
+  Bluetooth:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bật|mở) (bluetooth|blu tút|bờ lu tút|bluetut)"
+        slots: { state: "on" }
+      - sentences:
+          - "[<lịch_sự>] (tắt|ngắt) (bluetooth|blu tút|bờ lu tút|bluetut)"
+        slots: { state: "off" }
+
+  OpenFolder:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (mở|xem|vào) (thư mục|folder) {folder}"
+
+  OpenWebsite:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (mở|vào|truy cập|lên|bật) [trang|web|trang web|website] {website}"

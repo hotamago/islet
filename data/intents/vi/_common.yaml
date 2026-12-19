@@ -1,0 +1,64 @@
+# Phần dùng chung: từ đệm, luật mở rộng, list số. Cú pháp: docs/intents.md.
+language: vi
+
+# Từ đệm: bỏ qua ở bất cứ đâu trong câu nghe được (mẫu câu có sẵn từ đó thì vẫn khớp đúng từ).
+# Không thêm từ phủ định (không, đừng, chưa, chẳng): "không tắt máy" phải rơi xuống lớp 2, không được thành "tắt máy".
+skip_words:
+  - ơi
+  - nhé
+  - nhá
+  - nha
+  - nhỉ
+  - đi
+  - giùm
+  - dùm
+  - giúp
+  - hộ
+  - cái
+  - à
+  - ạ
+  - ừm
+  - ờ
+  - thì
+  - với
+  - xem
+  - coi
+  - luôn
+  - ngay
+  - nào
+  - mau
+  - nhanh
+  - vậy
+  - thế
+  - đấy
+  - này
+  - hey
+  - hây
+  - xbot
+  # Đại từ và "cho" hay đi kèm lời nhờ ("chụp màn hình cho tôi", "bạn tắt tiếng đi").
+  - cho
+  - tôi
+  - mình
+  - tớ
+  - bạn
+  - em
+  - anh
+
+expansion_rules:
+  # Lời lẽ lịch sự đứng đầu câu.
+  lịch_sự: "(làm ơn|giúp tôi|giúp mình|giúp em|giúp anh|cho tôi|cho mình|cho em|cho anh|hãy|bạn|bạn ơi|em ơi|xbot ơi|xbot)"
+  màn_hình: "(màn hình|desktop|screen)"
+  cửa_sổ: "(cửa sổ|window|ứng dụng|app|chương trình)"
+  máy: "(máy|máy tính|laptop|pc|máy bàn)"
+  tiếng: "(tiếng|âm thanh|âm|loa|âm lượng|volume)"
+  âm_lượng: "(âm lượng|volume|tiếng|âm thanh|loa)"
+  workspace: "(workspace|không gian làm việc|màn hình ảo|bàn làm việc|desktop ảo|vùng làm việc)"
+  một_chút: "(nữa|chút|chút nữa|một chút|tí|tí nữa|một tí|xíu|một xíu|thêm chút)"
+
+lists:
+  percent:
+    range: { from: 0, to: 100 }
+  step:
+    range: { from: 1, to: 100 }
+  workspace_number:
+    range: { from: 1, to: 10 }

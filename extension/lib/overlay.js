@@ -1,0 +1,758 @@
+// Giao diện Islet: viên thuốc ở giữa mép trên (quả cầu, chữ trạng thái, dải cực quang) và thẻ trả lời
+// riêng bên dưới (câu trả lời của Claude, câu hỏi xác nhận). Nhận trạng thái từ daemon, không tự quyết logic.
+// Kích thước, màu, khoảng cách đọc từ stylesheet.css (các thuộc tính -islet-*), chỉnh ở đó.
+
+import Clutter from 'gi://Clutter';
+import GLib from 'gi://GLib';
+import GObject from 'gi://GObject';
+import Graphene from 'gi://Graphene';
+import Meta from 'gi://Meta';
+import Pango from 'gi://Pango';
+import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
+
+import {Animator, Aurora, Mode, Orb} from './effects.js';
+import {markdownToPango} from './markdown.js';
+
+const LAYER2_STATES = new Set(['thinking', 'answering']);
+
+const PILL_TEXT = {
+    listening: 'Đang nghe…',
+    transcribing: 'Đang nhận dạng…',
+    executing: 'Đang thực hiện…',
+    thinking: 'Đang hỏi Claude…',
+    answering: 'Claude đang trả lời…',
+    confirm: 'Xác nhận?',
+    done: 'Xong',
+    error: 'Có lỗi',
+};
+
+const MODE_OF = {
+    listening: Mode.LISTEN,
+    transcribing: Mode.BUSY,
+    executing: Mode.BUSY,
+    thinking: Mode.BUSY,
+    answering: Mode.BUSY,
+    confirm: Mode.CALM,
+    done: Mode.CALM,
+    error: Mode.CALM,
+};
+
+/**
+ * Khung chứa một con: con luôn được bố trí ở kích thước "đích" (không bị bóp khi khung đang co giãn),
+ * căn giữa theo chiều ngang, phần thừa bị cắt. Nhờ vậy khung nở ra như đang hé lộ nội dung.
+ */
+const RevealBin = GObject.registerClass(
+class IsletRevealBin extends St.Widget {
+    _init(params) {
+        super._init({clip_to_allocation: true, ...params});
+        this.childWidth = -1;
+        this.fillHeight = false;
+    }
+
+    vfunc_allocate(box) {
+        this.set_allocation(box);
+        const child = this.get_first_child();
+        if (!child)
+            return;
+        const inner = this.get_theme_node().get_content_box(box);
+        const availW = inner.x2 - inner.x1;
+        const w = this.childWidth > 0 ? this.childWidth : availW;
+        const h = this.fillHeight ? inner.y2 - inner.y1 : child.get_preferred_height(w)[1];
+        const childBox = new Clutter.ActorBox();
+        childBox.set_origin(inner.x1 + Math.round((availW - w) / 2), inner.y1);
+        childBox.set_size(w, h);
+        child.allocate(childBox);
+    }
+});
+
+function chrome(widget) {
+    const node = widget.get_theme_node();
+    return {
+        h: node.get_horizontal_padding() +
+            node.get_border_width(St.Side.LEFT) + node.get_border_width(St.Side.RIGHT),
+        v: node.get_vertical_padding() +
+            node.get_border_width(St.Side.TOP) + node.get_border_width(St.Side.BOTTOM),
+    };
+}
+
+function cssLength(widget, name, fallback) {
+    const [found, value] = widget.get_theme_node().lookup_length(name, false);
+    return found ? value : fallback;
+}
+
+function cssDouble(widget, name, fallback) {
+    const [found, value] = widget.get_theme_node().lookup_double(name, false);
+    return found ? value : fallback;
+}
+
+export class Overlay extends Signals.EventEmitter {
+    /**
+     * @param {object} opts
+     * @param {number} opts.topOffset - khoảng cách từ mép trên màn hình tới viên thuốc (px logic)
+     * @param {number} opts.resultTimeout - ms hiện kết quả lớp 1
+     * @param {number} opts.replyMinTimeout - ms tối thiểu hiện câu trả lời
+     * @param {number} opts.replyMaxTimeout - ms tối đa hiện câu trả lời
+     */
+    constructor(opts) {
+        super();
+        this._opts = {...opts};
+        this._state = 'idle';
+        this._data = {};
+        this._transcript = '';
+        this._reply = '';
+        this._confirmTitle = '';
+        this._shown = false;
+        this._cardShown = false;
+        this._hideTimer = 0;
+        this._resultUntil = 0;
+        this._userDismissed = false;
+        this._idlePending = false;
+        this._suppressTimer = 0;
+        this._respondedId = null;
+        this._layoutQueued = 0;
+        this._stickBottom = true;
+        this._captureHidden = false;
+
+        this._buildPill();
+        this._buildCard();
+        this._animator = new Animator(this._pill, [this._orb, this._aurora]);
+
+        for (const actor of [this._card, this._pill])
+            Main.layoutManager.addTopChrome(actor, {trackFullscreen: false});
+        this._monitorsId = Main.layoutManager.connect('monitors-changed', () => this._relayout(false));
+        this._fullscreenId = global.display.connect('in-fullscreen-changed', () => this._relayout(false));
+    }
+
+    // ---------- dựng giao diện ----------
+
+    _buildPill() {
+        this._pill = new RevealBin({
+            name: 'islet-pill',
+            style_class: 'islet-pill',
+            reactive: true,
+            track_hover: true,
+            visible: false,
+            pivot_point: new Graphene.Point({x: 0.5, y: 0.5}),
+        });
+        this._pill.fillHeight = true;
+
+        const inner = new St.Widget({
+            style_class: 'islet-pill-inner',
+            layout_manager: new Clutter.BinLayout(),
+        });
+        this._aurora = new Aurora();
+        inner.add_child(this._aurora);
+
+        this._pillRow = new St.BoxLayout({style_class: 'islet-pill-row', x_expand: true, y_expand: true});
+        this._orb = new Orb();
+        this._pillRow.add_child(this._orb);
+
+        this._pillText = new St.Label({
+            style_class: 'islet-pill-text',
+            x_expand: true,
+            y_align: Clutter.ActorAlign.CENTER,
+        });
+        this._pillText.clutter_text.ellipsize = Pango.EllipsizeMode.END;
+        this._pillRow.add_child(this._pillText);
+
+        this._statusIcon = new St.Icon({
+            style_class: 'islet-status-icon',
+            y_align: Clutter.ActorAlign.CENTER,
+            visible: false,
+        });
+        this._pillRow.add_child(this._statusIcon);
+
+        this._closeButton = new St.Button({
+            name: 'islet-close',
+            style_class: 'islet-close',
+            can_focus: false,
+            y_align: Clutter.ActorAlign.CENTER,
+            child: new St.Icon({icon_name: 'window-close-symbolic', style_class: 'islet-close-icon'}),
+        });
+        this._closeButton.connect('clicked', () => this.dismiss());
+        this._pillRow.add_child(this._closeButton);
+
+        inner.add_child(this._pillRow);
+        this._pill.add_child(inner);
+        this._pillInner = inner;
+    }
+
+    _buildCard() {
+        this._card = new RevealBin({
+            name: 'islet-card-frame',
+            style_class: 'islet-card-frame',
+            reactive: true,
+            track_hover: true,
+            visible: false,
+        });
+        const card = new St.BoxLayout({
+            style_class: 'islet-card',
+            orientation: Clutter.Orientation.VERTICAL,
+        });
+        this._cardBox = card;
+
+        this._query = new St.Label({style_class: 'islet-card-query'});
+        this._setWrap(this._query);
+        card.add_child(this._query);
+
+        this._replyLabel = new St.Label({style_class: 'islet-reply'});
+        this._setWrap(this._replyLabel);
+        const replyBox = new St.BoxLayout({orientation: Clutter.Orientation.VERTICAL});
+        replyBox.add_child(this._replyLabel);
+        this._replyScroll = new St.ScrollView({
+            style_class: 'islet-reply-scroll',
+            hscrollbar_policy: St.PolicyType.NEVER,
+            vscrollbar_policy: St.PolicyType.AUTOMATIC,
+            overlay_scrollbars: true,
+            child: replyBox,
+        });
+        this._replyBox = replyBox;
+        const adj = this._replyScroll.vadjustment;
+        adj.connect('notify::value', () => {
+            this._stickBottom = adj.value >= adj.upper - adj.page_size - 4;
+        });
+        adj.connect('changed', () => {
+            if (this._stickBottom)
+                adj.value = adj.upper - adj.page_size;
+        });
+        card.add_child(this._replyScroll);
+
+        this._dots = new St.BoxLayout({style_class: 'islet-dots', visible: false});
+        for (let i = 0; i < 3; i++)
+            this._dots.add_child(new St.Widget({style_class: 'islet-dot', y_align: Clutter.ActorAlign.CENTER}));
+        card.add_child(this._dots);
+
+        this._confirmLabel = new St.Label({style_class: 'islet-card-title'});
+        this._setWrap(this._confirmLabel);
+        card.add_child(this._confirmLabel);
+
+        this._detail = new St.Label({style_class: 'islet-detail'});
+        this._setWrap(this._detail);
+        card.add_child(this._detail);
+
+        this._hint = new St.Label({style_class: 'islet-hint'});
+        this._setWrap(this._hint);
+        card.add_child(this._hint);
+
+        this._buttons = new St.BoxLayout({style_class: 'islet-buttons', x_align: Clutter.ActorAlign.END});
+        this._denyButton = new St.Button({
+            style_class: 'islet-button', label: 'Huỷ', can_focus: false,
+        });
+        this._allowButton = new St.Button({
+            style_class: 'islet-button islet-button-primary', label: 'Đồng ý', can_focus: false,
+        });
+        this._denyButton.connect('clicked', () => this._respond('deny'));
+        this._allowButton.connect('clicked', () => this._respond('allow'));
+        this._buttons.add_child(this._denyButton);
+        this._buttons.add_child(this._allowButton);
+        card.add_child(this._buttons);
+
+        this._card.add_child(card);
+    }
+
+    _setWrap(label) {
+        const t = label.clutter_text;
+        t.line_wrap = true;
+        t.line_wrap_mode = Pango.WrapMode.WORD_CHAR;
+        t.ellipsize = Pango.EllipsizeMode.NONE;
+    }
+
+    // ---------- API cho extension ----------
+
+    get visible() {
+        return this._shown;
+    }
+
+    get state() {
+        return this._state;
+    }
+
+    configure(opts) {
+        Object.assign(this._opts, opts);
+        this._relayout(false);
+    }
+
+    setLight(light) {
+        for (const w of [this._card, this._cardBox]) {
+            if (light)
+                w.add_style_class_name('islet-light');
+            else
+                w.remove_style_class_name('islet-light');
+        }
+    }
+
+    setState(state, data = {}) {
+        if (state === 'idle') {
+            this._endSuppress();
+            this._onIdle();
+            return;
+        }
+        if (this._suppressTimer) {
+            // Vừa đóng: bỏ qua trạng thái daemon gửi trễ trước khi kịp xử lý Cancel, trừ lượt nghe mới.
+            if (state !== 'listening')
+                return;
+            this._endSuppress();
+        }
+        const same = state === this._state;
+        if (!this._shown || (state === 'listening' && !same)) {
+            // Lượt mới (kể cả lượt bắt đầu bằng SubmitText, không qua listening): xoá mọi thứ của lượt trước.
+            this._transcript = '';
+            this._reply = '';
+            this._confirmTitle = '';
+            this._respondedId = null;
+            this._userDismissed = false;
+        }
+        if (data.transcript !== undefined)
+            this._transcript = data.transcript;
+        if (state === 'confirm' && (!same || data.request_id !== this._data.request_id))
+            this._confirmTitle = data.message ?? '';
+        this._data = {...data};
+        this._state = state;
+        this._idlePending = false;
+        this._cancelHideTimer();
+        this._resultUntil = 0;
+
+        if (state === 'done' || state === 'error') {
+            const ms = this._displayTime();
+            this._resultUntil = GLib.get_monotonic_time() / 1000 + ms;
+            this._scheduleHide(ms);
+        }
+        this._render();
+        this._show();
+    }
+
+    setTranscript(text, _final) {
+        if (this._suppressTimer)
+            return;
+        this._transcript = text;
+        if (this._shown)
+            this._render();
+    }
+
+    setLevel(level) {
+        this._animator.setLevel(level);
+    }
+
+    appendReply(text) {
+        if (this._suppressTimer)
+            return;
+        this._reply += text;
+        if (this._shown)
+            this._render();
+    }
+
+    /** Lỗi cục bộ khi không có daemon (bấm phím tắt mà daemon chưa chạy). */
+    showLocalError(message) {
+        this.setState('error', {message});
+    }
+
+    /** Người dùng đóng (nút đóng, Esc): báo huỷ cho daemon và thu lại ngay. */
+    dismiss() {
+        this._userDismissed = true;
+        this._endSuppress();
+        // Chờ daemon về idle (tối đa 3 s) rồi mới nhận trạng thái mới, tránh bật lại vì tín hiệu gửi trễ.
+        this._suppressTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 3000, () => {
+            this._suppressTimer = 0;
+            return GLib.SOURCE_REMOVE;
+        });
+        this.emit('cancel-requested');
+        this.collapse();
+    }
+
+    _endSuppress() {
+        if (this._suppressTimer) {
+            GLib.source_remove(this._suppressTimer);
+            this._suppressTimer = 0;
+        }
+    }
+
+    /** Thu lại ngay, không chờ. */
+    collapse() {
+        this._cancelHideTimer();
+        this._state = 'idle';
+        this._data = {};
+        this._hide();
+    }
+
+    /** Giấu tạm (chụp màn hình) mà không đổi trạng thái. */
+    setCaptureHidden(hidden) {
+        this._captureHidden = hidden;
+        for (const a of [this._pill, this._card]) {
+            a.remove_transition('opacity');
+            a.opacity = hidden ? 0 : 255;
+        }
+    }
+
+    // ---------- hiển thị ----------
+
+    _isLayer2() {
+        return this._data.layer === 2 || LAYER2_STATES.has(this._state) || this._reply.length > 0;
+    }
+
+    _displayTime() {
+        if (this._state === 'error')
+            return Math.max(4000, Math.min(this._opts.replyMaxTimeout, 60 * (this._data.message ?? '').length));
+        if (this._reply.length > 0) {
+            return Math.max(this._opts.replyMinTimeout,
+                Math.min(this._opts.replyMaxTimeout, 55 * this._reply.length));
+        }
+        return this._opts.resultTimeout;
+    }
+
+    _render() {
+        const s = this._state;
+        const d = this._data;
+
+        // Viên thuốc
+        let text = d.message || PILL_TEXT[s] || '';
+        let dim = false;
+        if (s === 'listening') {
+            text = this._transcript || 'Đang nghe…';
+            dim = !this._transcript;
+        } else if ((s === 'transcribing' || s === 'executing') && !d.message && this._transcript) {
+            text = this._transcript;
+        }
+        this._pillText.text = text;
+        if (dim)
+            this._pillText.add_style_class_name('islet-dim');
+        else
+            this._pillText.remove_style_class_name('islet-dim');
+
+        const icon = s === 'done' ? d.icon || 'object-select-symbolic'
+            : s === 'error' ? d.icon || 'dialog-warning-symbolic' : null;
+        this._statusIcon.visible = icon !== null;
+        if (icon)
+            this._statusIcon.icon_name = icon;
+        this._pill.remove_style_class_name('islet-error');
+        if (s === 'error')
+            this._pill.add_style_class_name('islet-error');
+        this._animator.mode = MODE_OF[s] ?? Mode.CALM;
+
+        // Thẻ
+        const layer2 = this._isLayer2();
+        const confirm = s === 'confirm';
+        const waiting = s === 'thinking' && layer2;
+        const errorDetail = s === 'error' && (d.detail || this._reply);
+        const wantCard = confirm || waiting || this._reply.length > 0 || errorDetail;
+
+        this._query.visible = layer2 && this._transcript.length > 0;
+        this._query.text = this._transcript ? `“${this._transcript}”` : '';
+
+        this._replyScroll.visible = this._reply.length > 0;
+        if (this._reply.length > 0) {
+            const markup = markdownToPango(this._reply);
+            this._replyLabel.clutter_text.set_markup(`<span line_height="1.35">${markup}</span>`);
+        } else {
+            this._replyLabel.text = '';
+        }
+
+        this._setDots(waiting || (s === 'answering' && this._reply.length === 0));
+
+        this._confirmLabel.visible = confirm && this._confirmTitle.length > 0;
+        this._confirmLabel.text = this._confirmTitle;
+        const detail = (confirm || s === 'error') ? d.detail ?? '' : '';
+        this._detail.visible = detail.length > 0;
+        this._detail.text = detail;
+        const hint = confirm && d.message && d.message !== this._confirmTitle ? d.message : '';
+        this._hint.visible = hint.length > 0;
+        this._hint.text = hint;
+        this._buttons.visible = confirm;
+        // Đã trả lời câu hỏi này thì khoá nút, kể cả khi daemon gửi lại confirm để cập nhật lời nhắc.
+        this._allowButton.reactive = this._denyButton.reactive =
+            confirm && this._respondedId !== (d.request_id ?? '');
+
+        this._wantCard = !!wantCard;
+        this._queueLayout();
+    }
+
+    _setDots(on) {
+        if (on === this._dots.visible)
+            return;
+        this._dots.visible = on;
+        this._dots.get_children().forEach((dot, i) => {
+            dot.remove_all_transitions();
+            dot.opacity = 255;
+            if (on) {
+                dot.opacity = 70;
+                dot.ease({
+                    opacity: 255,
+                    delay: i * 160,
+                    duration: 480,
+                    mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
+                    autoReverse: true,
+                    repeatCount: -1,
+                });
+            }
+        });
+    }
+
+    _monitor() {
+        return Main.layoutManager.primaryMonitor;
+    }
+
+    _scale() {
+        return St.ThemeContext.get_for_stage(global.stage).scale_factor;
+    }
+
+    /** Mép dưới thanh trên cùng so với mép trên màn hình chính; 0 khi thanh ẩn hoặc không nằm ở trên. */
+    _panelBottom(mon) {
+        const box = Main.layoutManager.panelBox;
+        if (!box.visible || mon.inFullscreen || box.y > mon.y + 1)
+            return 0;
+        return box.y + box.height - mon.y;
+    }
+
+    _pillGeometry() {
+        const mon = this._monitor();
+        const w = Math.min(cssLength(this._pill, '-islet-pill-width', 510),
+            mon.width * cssDouble(this._pill, '-islet-pill-max-fraction', 0.6));
+        const h = cssLength(this._pill, '-islet-pill-height', 70);
+        const x = mon.x + Math.round((mon.width - w) / 2);
+        const y = mon.y + this._panelBottom(mon) + Math.round(this._opts.topOffset * this._scale());
+        return {x, y, w: Math.round(w), h: Math.round(h)};
+    }
+
+    _cardGeometry(pill) {
+        const mon = this._monitor();
+        const w = Math.round(Math.min(cssLength(this._card, '-islet-card-width', 1080),
+            mon.width * cssDouble(this._card, '-islet-card-max-fraction', 0.9)));
+        const x = mon.x + Math.round((mon.width - w) / 2);
+        const y = pill.y + pill.h + Math.round(cssLength(this._card, '-islet-card-gap', 115));
+        const maxH = Math.min(cssLength(this._card, '-islet-card-max-height', 640),
+            (mon.y + mon.height - y) * cssDouble(this._card, '-islet-card-max-fraction-height', 0.8));
+        return {x, y, w, maxH};
+    }
+
+    _queueLayout() {
+        if (this._layoutQueued)
+            return;
+        const laters = global.compositor.get_laters();
+        this._layoutQueued = laters.add(Meta.LaterType.BEFORE_REDRAW, () => {
+            this._layoutQueued = 0;
+            this._relayout(true);
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    /** Đặt lại vị trí, kích thước thẻ theo nội dung hiện tại. */
+    _relayout(animate) {
+        if (!this._monitor())
+            return;
+        const pill = this._pillGeometry();
+        if (this._shown && !this._pill.get_transition('width')) {
+            this._pill.set_position(pill.x, pill.y);
+            this._pill.set_size(pill.w, pill.h);
+        }
+        this._pill.childWidth = pill.w - chrome(this._pill).h;
+
+        if (!this._shown || !this._wantCard) {
+            this._hideCard();
+            return;
+        }
+        const g = this._cardGeometry(pill);
+        const frame = chrome(this._card);
+        const inner = chrome(this._cardBox);
+        const innerW = g.w - frame.h;
+        this._card.childWidth = innerW;
+
+        // Chiều cao vùng trả lời: tự nhiên, nhưng không vượt quá chỗ còn lại; vượt thì cuộn.
+        this._replyScroll.height = -1;
+        if (this._replyScroll.visible) {
+            const others = this._cardBox.get_children()
+                .filter(c => c.visible && c !== this._replyScroll)
+                .reduce((sum, c) => sum + c.get_preferred_height(innerW - inner.h)[1], 0);
+            const spacing = this._cardBox.get_theme_node().get_length('spacing') *
+                Math.max(0, this._cardBox.get_children().filter(c => c.visible).length - 1);
+            const [, natReply] = this._replyBox.get_preferred_height(innerW - inner.h);
+            const room = g.maxH - frame.v - inner.v - others - spacing;
+            this._replyScroll.height = Math.max(40, Math.min(natReply, room));
+        }
+        const [, natInner] = this._cardBox.get_preferred_height(innerW);
+        const h = Math.min(g.maxH, natInner + frame.v);
+
+        if (!this._cardShown) {
+            this._cardShown = true;
+            this._card.remove_all_transitions();
+            this._card.set_position(g.x, g.y);
+            this._card.set_size(g.w, h);
+            this._card.visible = true;
+            this._card.opacity = 0;
+            this._card.translation_y = -16;
+            this._card.ease({
+                opacity: this._captureHidden ? 0 : 255,
+                translation_y: 0,
+                duration: 260,
+                mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
+            });
+            return;
+        }
+        this._card.set_position(g.x, g.y);
+        this._card.width = g.w;
+        if (animate) {
+            this._card.ease({height: h, duration: 180, mode: Clutter.AnimationMode.EASE_OUT_QUINT});
+        } else {
+            this._card.remove_transition('height');
+            this._card.height = h;
+        }
+    }
+
+    _show() {
+        if (this._shown) {
+            this._animator.start();
+            return;
+        }
+        this._shown = true;
+        const g = this._pillGeometry();
+        const p = this._pill;
+        p.remove_all_transitions();
+        this._pillInner.remove_all_transitions();
+        p.childWidth = g.w - chrome(p).h;
+        // Bắt đầu là một chấm tròn phía trên mép màn hình, rơi xuống rồi nở thành viên thuốc.
+        p.set_position(g.x + Math.round((g.w - g.h) / 2), g.y);
+        p.set_size(g.h, g.h);
+        p.translation_y = -(g.h + g.y - this._monitor().y + 8);
+        p.opacity = 0;
+        p.scale_x = p.scale_y = 0.8;
+        this._pillInner.opacity = 0;
+        p.visible = true;
+        this._animator.start();
+        // Rơi xuống có nảy nhẹ (BACK). Độ mờ là số 0..255 nên không dùng BACK cho nó: vượt 255 sẽ tràn số, chớp mờ.
+        p.ease({
+            translation_y: 0,
+            scale_x: 1,
+            scale_y: 1,
+            duration: 340,
+            mode: Clutter.AnimationMode.EASE_OUT_BACK,
+        });
+        p.ease({
+            opacity: this._captureHidden ? 0 : 255,
+            duration: 200,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        p.ease({
+            x: g.x,
+            width: g.w,
+            delay: 120,
+            duration: 420,
+            mode: Clutter.AnimationMode.EASE_OUT_QUINT,
+        });
+        this._pillInner.ease({
+            opacity: 255,
+            delay: 260,
+            duration: 220,
+            mode: Clutter.AnimationMode.EASE_OUT_QUAD,
+        });
+        this.emit('visibility-changed', true);
+    }
+
+    _hide() {
+        if (!this._shown)
+            return;
+        this._shown = false;
+        this._wantCard = false;
+        this._hideCard();
+        const g = this._pillGeometry();
+        const p = this._pill;
+        this._pillInner.ease({opacity: 0, duration: 120, mode: Clutter.AnimationMode.EASE_OUT_QUAD});
+        p.ease({
+            x: g.x + Math.round((g.w - g.h) / 2),
+            width: g.h,
+            duration: 260,
+            mode: Clutter.AnimationMode.EASE_IN_OUT_QUAD,
+        });
+        p.ease({
+            translation_y: -(g.h + g.y - this._monitor().y + 8),
+            opacity: 0,
+            scale_x: 0.8,
+            scale_y: 0.8,
+            delay: 160,
+            duration: 240,
+            mode: Clutter.AnimationMode.EASE_IN_CUBIC,
+            onStopped: isFinished => {
+                if (!isFinished || this._shown)
+                    return;
+                p.visible = false;
+                this._animator.stop();
+                this._setDots(false);
+                this._reply = '';
+                this._transcript = '';
+            },
+        });
+        this.emit('visibility-changed', false);
+    }
+
+    _hideCard() {
+        if (!this._cardShown)
+            return;
+        this._cardShown = false;
+        const c = this._card;
+        c.ease({
+            opacity: 0,
+            translation_y: -16,
+            duration: 180,
+            mode: Clutter.AnimationMode.EASE_IN_QUAD,
+            onStopped: isFinished => {
+                if (isFinished && !this._cardShown)
+                    c.visible = false;
+            },
+        });
+    }
+
+    // ---------- tự thu ----------
+
+    _onIdle() {
+        const now = GLib.get_monotonic_time() / 1000;
+        if (!this._userDismissed && this._resultUntil > now && this._shown) {
+            // Đang hiện kết quả: chờ đọc xong rồi mới thu (timer đã đặt sẵn).
+            this._idlePending = true;
+            return;
+        }
+        this.collapse();
+    }
+
+    _scheduleHide(ms) {
+        this._cancelHideTimer();
+        this._hideTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ms, () => {
+            this._hideTimer = 0;
+            if (this._pill.hover || this._card.hover) {
+                // Đang rê chuột lên để đọc: đợi thêm.
+                this._scheduleHide(1500);
+                return GLib.SOURCE_REMOVE;
+            }
+            this.collapse();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _cancelHideTimer() {
+        if (this._hideTimer) {
+            GLib.source_remove(this._hideTimer);
+            this._hideTimer = 0;
+        }
+    }
+
+    _respond(choice) {
+        const id = this._data.request_id ?? '';
+        this._respondedId = id;
+        this._allowButton.reactive = this._denyButton.reactive = false;
+        this.emit('respond', id, choice);
+    }
+
+    destroy() {
+        this._cancelHideTimer();
+        this._endSuppress();
+        if (this._layoutQueued) {
+            global.compositor.get_laters().remove(this._layoutQueued);
+            this._layoutQueued = 0;
+        }
+        Main.layoutManager.disconnect(this._monitorsId);
+        global.display.disconnect(this._fullscreenId);
+        this._animator.destroy();
+        this._pill.destroy();
+        this._card.destroy();
+        this.disconnectAll();
+    }
+}

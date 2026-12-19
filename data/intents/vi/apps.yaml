@@ -1,0 +1,68 @@
+# Tên gọi khác của app và thư mục trên máy này. Daemon nạp thêm tên app thật từ extension (ListApps) lúc chạy,
+# nên ở đây chỉ cần cách gọi mà tên hiển thị không có: "trình duyệt", cách ASR nghe tên tiếng Anh...
+# `out` của app là id desktop; của thư mục là đường dẫn (`~/` được đổi thành home khi chạy).
+lists:
+  app:
+    values:
+      - in: "(trình duyệt|trình duyệt web|chrome|google chrome|gu gồ chrome|crôm|chờ rôm)"
+        out: google-chrome.desktop
+      - in: "(firefox|fire fox|phai phốc|fai fốc|cáo lửa)"
+        out: firefox_firefox.desktop
+      - in: "(terminal|tơ mi nồ|cửa sổ lệnh|dòng lệnh|giao diện dòng lệnh|ptyxis)"
+        out: org.gnome.Ptyxis.desktop
+      - in: "(quản lý tệp|quản lý file|trình quản lý tệp|trình quản lý file|tệp|files|nautilus)"
+        out: org.gnome.Nautilus.desktop
+      - in: "(cài đặt|thiết lập|settings|cài đặt hệ thống)"
+        out: org.gnome.Settings.desktop
+      - in: "(máy tính bỏ túi|máy tính cầm tay|calculator|máy tính toán)"
+        out: org.gnome.Calculator.desktop
+      - in: "(trình soạn thảo|soạn thảo văn bản|text editor|ghi chú)"
+        out: org.gnome.TextEditor.desktop
+      - in: "(steam|xtim|stim)"
+        out: steam.desktop
+      - in: "(zalo|da lô|za lô)"
+        out: ctdozlite.desktop
+      - in: "(orca|oóc ca)"
+        out: orca.desktop
+
+  folder:
+    values:
+      - in: "(tải về|tải xuống|download|downloads|đao lốt)"
+        out: "~/Downloads"
+      - in: "(tài liệu|documents|document)"
+        out: "~/Documents"
+      - in: "(ảnh|hình|hình ảnh|pictures)"
+        out: "~/Pictures"
+      - in: "(ảnh chụp màn hình|chụp màn hình|screenshot|screenshots)"
+        out: "~/Pictures/Screenshots"
+      - in: "(nhạc|âm nhạc|music)"
+        out: "~/Music"
+      - in: "(video|phim|videos)"
+        out: "~/Videos"
+      - in: "(desktop|màn hình chính|màn hình nền)"
+        out: "~/Desktop"
+      - in: "(home|nhà|thư mục nhà|thư mục chính|cá nhân)"
+        out: "~/"
+      - in: "(làm việc|work|code|dự án|project)"
+        out: "~/work"
+
+  website:
+    values:
+      - in: "(youtube|du túp|diu túp|yêu túp)"
+        out: "https://www.youtube.com"
+      - in: "(facebook|phây búc|phê búc|fb)"
+        out: "https://www.facebook.com"
+      - in: "(gmail|gờ mail|hộp thư|thư điện tử|email)"
+        out: "https://mail.google.com"
+      - in: "(google|gu gồ|gu gồ tìm kiếm)"
+        out: "https://www.google.com"
+      - in: "(github|gít hấp|git hub)"
+        out: "https://github.com"
+      - in: "(claude|clốt|claude ai)"
+        out: "https://claude.ai"
+      - in: "(chat gpt|chát gi pi ti|chatgpt)"
+        out: "https://chatgpt.com"
+      - in: "(hugging face|hắc ging phây)"
+        out: "https://huggingface.co"
+      - in: "(google dịch|gu gồ dịch|dịch)"
+        out: "https://translate.google.com"

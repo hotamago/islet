@@ -1,0 +1,17 @@
+[Unit]
+Description=Islet: trợ lý giọng nói kiểu dynamic island
+Documentation=file://%h/work/personal/project/islet/README.md
+PartOf=graphical-session.target
+After=graphical-session.target pipewire.service wireplumber.service
+
+[Service]
+Type=dbus
+BusName=io.github.hotamago.Islet
+ExecStart=%h/.local/bin/islet run
+Restart=on-failure
+RestartSec=3
+Environment=RUST_LOG=info
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+
+[Install]
+WantedBy=graphical-session.target

@@ -1,0 +1,48 @@
+# Điều khiển hội thoại: huỷ, đồng ý, từ chối, làm lại, trợ giúp.
+# Daemon dùng riêng nhóm này ở chế độ chen ngang (chỉ Cancel) và lúc chờ xác nhận (Confirm, Deny, Cancel).
+intents:
+  Cancel:
+    data:
+      - sentences:
+          - "(huỷ|huỷ bỏ|huỷ lệnh|huỷ hết|cancel)"
+          - "(thôi|thôi khỏi|thôi bỏ|thôi được rồi|thôi không cần|thôi không cần nữa|thôi dừng lại)"
+          - "(dừng|dừng lại|ngừng|ngừng lại|ngưng|stop)"
+          - "(bỏ qua|bỏ|bỏ lệnh)"
+          - "(không cần|không cần nữa|khỏi|khỏi cần|không cần đâu)"
+          - "(im|im lặng|câm|im mồm|thôi im)"
+          - "(đóng|đóng lại|thoát|thoát ra|ẩn|ẩn xuống)"
+          - "(nhầm|nhầm rồi|gọi nhầm|tôi gọi nhầm|không có gì|không có gì đâu|never mind)"
+          # Cảm ơn để đóng hòn đảo.
+          - "[thôi|ok|được rồi|vậy thôi|thế thôi] [được rồi] (cảm ơn|cám ơn|thank you|thanks) [nhiều|nhé|nha]"
+
+  Confirm:
+    data:
+      # Một hoặc hai lời đồng ý liền nhau: "ok", "ừ làm đi", "vâng đồng ý".
+      - sentences:
+          - "<đồng_ý> [<đồng_ý>]"
+        expansion_rules:
+          đồng_ý: "(đồng ý|ok|ô kê|okay|oke|được|được rồi|có|vâng|dạ|ừ|đúng|đúng rồi|chuẩn|chuẩn rồi|yes|làm|cứ làm|tiếp tục|tiếp|chắc chắn|chắc chắn rồi|xác nhận|cho phép|chấp nhận|duyệt)"
+
+  Deny:
+    data:
+      - sentences:
+          - "(không|không được|không đồng ý|không cho phép|không phải|không làm|không duyệt|no)"
+          - "(đừng|đừng làm|đừng làm thế|từ chối|sai|sai rồi|chưa|chưa được)"
+          - "(khoan|khoan đã|đợi đã|chờ đã|để sau)"
+
+  Repeat:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (làm|lặp|thử|chạy) lại [thêm] [lần nữa|một lần nữa]"
+          - "[<lịch_sự>] (làm|thêm|lại) [thêm] (lần nữa|một lần nữa)"
+          - "[<lịch_sự>] [làm] (như cũ|y như cũ|như lúc nãy|như vừa rồi)"
+
+  Help:
+    data:
+      - sentences:
+          - "(bạn|em|xbot) [có thể] làm được (gì|những gì)"
+          - "(bạn|em|xbot) (biết|có thể) làm (gì|những gì)"
+          - "[có] (những|các) lệnh (gì|nào)"
+          - "(danh sách|liệt kê) [các|những] lệnh"
+          - "(trợ giúp|hướng dẫn|giúp đỡ|help)"
+          - "(tôi|mình) (có thể|được) (nói|ra lệnh|bảo) (gì|những gì)"

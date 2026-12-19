@@ -1,0 +1,5 @@
+/target/
+/models/
+*.local.toml
+/extension/*.zip
+/extension/schemas/gschemas.compiled

@@ -1,0 +1,239 @@
+/* Islet: mọi màu, cỡ, khoảng cách của hòn đảo nằm ở đây.
+ * Các thuộc tính bắt đầu bằng -islet- do extension đọc (kích thước tính bằng px logic, tự nhân theo tỉ lệ màn hình).
+ */
+
+/* ---------- Viên thuốc ở giữa mép trên ---------- */
+
+.islet-pill {
+  -islet-pill-width: 510px;          /* rộng khi nở hết */
+  -islet-pill-height: 70px;
+  -islet-pill-max-fraction: 0.6;     /* không rộng quá 60 % màn hình */
+  border-radius: 999px;
+  border: 2px solid rgba(64, 104, 255, 0.95);
+  background-gradient-direction: horizontal;
+  background-gradient-start: #050a26;
+  background-gradient-end: #0b0d33;
+  box-shadow: 0 6px 28px rgba(28, 56, 255, 0.35);
+  padding: 0 10px;
+}
+
+.islet-pill.islet-error {
+  border-color: rgba(255, 92, 112, 0.95);
+  box-shadow: 0 6px 28px rgba(255, 60, 90, 0.3);
+}
+
+.islet-pill-row {
+  spacing: 12px;
+  padding: 0 6px 0 0;
+}
+
+/* Quả cầu kiểu Siri bên trái. */
+.islet-orb {
+  width: 58px;
+  height: 58px;
+  -islet-orb-color-1: #d9ccff;       /* nền sáng (tâm) */
+  -islet-orb-color-2: #2a1aa8;       /* nền tối (mép) */
+  -islet-orb-color-3: #ff4fd8;       /* đốm hồng */
+  -islet-orb-color-4: #3fd8ff;       /* đốm xanh */
+  -islet-orb-color-5: #8a5cff;       /* đốm tím */
+  -islet-orb-color-6: rgba(150, 120, 255, 0.55); /* quầng sáng ngoài */
+}
+
+/* Dải cực quang dọc mép dưới, sáng theo giọng nói. */
+.islet-aurora {
+  height: 22px;
+  margin: 0 30px;
+  -islet-aurora-color-1: rgba(255, 64, 214, 0.85);  /* hồng magenta */
+  -islet-aurora-color-2: rgba(138, 92, 255, 0.85);  /* tím */
+  -islet-aurora-color-3: rgba(46, 242, 190, 0.75);  /* xanh lá ngọc */
+  -islet-aurora-color-4: rgba(64, 140, 255, 0.8);   /* xanh dương */
+}
+
+.islet-pill-text {
+  color: #f4f6ff;
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.islet-pill-text.islet-dim {
+  color: rgba(220, 226, 255, 0.6);
+}
+
+.islet-status-icon {
+  icon-size: 18px;
+  color: #7dffb8;
+}
+
+.islet-pill.islet-error .islet-status-icon {
+  color: #ff8a9a;
+}
+
+.islet-close {
+  border-radius: 999px;
+  padding: 6px;
+  color: rgba(220, 226, 255, 0.55);
+  background-color: transparent;
+  transition-duration: 120ms;
+}
+
+.islet-close:hover {
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.12);
+}
+
+.islet-close:active {
+  background-color: rgba(255, 255, 255, 0.2);
+}
+
+.islet-close-icon {
+  icon-size: 14px;
+}
+
+/* ---------- Thẻ trả lời bên dưới ---------- */
+
+/* Khung ngoài vẽ viền gradient xanh sang tím và quầng sáng; thẻ trong nằm lọt bên trong. */
+.islet-card-frame {
+  -islet-card-width: 1080px;
+  -islet-card-max-fraction: 0.9;              /* không rộng quá 90 % màn hình */
+  -islet-card-gap: 115px;                     /* khoảng cách từ đáy viên thuốc */
+  -islet-card-max-height: 640px;
+  -islet-card-max-fraction-height: 0.8;       /* phần chiều cao còn lại được dùng */
+  border-radius: 16px;
+  padding: 2px;
+  background-gradient-direction: horizontal;
+  background-gradient-start: #2f6bff;
+  background-gradient-end: #9b5cff;
+  box-shadow: 0 10px 40px rgba(60, 90, 255, 0.28);
+}
+
+.islet-card {
+  border-radius: 14px;
+  background-color: #0f1a2e;
+  padding: 26px 30px;
+  spacing: 14px;
+  color: #ffffff;
+}
+
+.islet-card-query {
+  color: rgba(200, 212, 255, 0.62);
+  font-size: 15px;
+  font-style: italic;
+}
+
+.islet-reply {
+  color: #ffffff;
+  font-size: 24px;
+}
+
+.islet-card-title {
+  color: #ffffff;
+  font-size: 22px;
+  font-weight: 600;
+}
+
+.islet-detail {
+  font-family: monospace;
+  font-size: 14px;
+  color: rgba(210, 220, 255, 0.85);
+  background-color: rgba(255, 255, 255, 0.06);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.islet-hint {
+  color: rgba(200, 212, 255, 0.7);
+  font-size: 15px;
+}
+
+.islet-dots {
+  spacing: 8px;
+  padding: 6px 0;
+}
+
+.islet-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 5px;
+  background-color: #9db4ff;
+}
+
+.islet-buttons {
+  spacing: 12px;
+  padding-top: 4px;
+}
+
+.islet-button {
+  border-radius: 999px;
+  padding: 10px 26px;
+  font-size: 16px;
+  font-weight: 600;
+  color: #e8ecff;
+  background-color: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  transition-duration: 120ms;
+}
+
+.islet-button:hover {
+  background-color: rgba(255, 255, 255, 0.18);
+}
+
+.islet-button:active {
+  background-color: rgba(255, 255, 255, 0.26);
+}
+
+.islet-button.islet-button-primary {
+  color: #ffffff;
+  border: none;
+  background-gradient-direction: horizontal;
+  background-gradient-start: #2f6bff;
+  background-gradient-end: #9b5cff;
+}
+
+.islet-button.islet-button-primary:hover {
+  background-gradient-start: #4a7dff;
+  background-gradient-end: #ad76ff;
+}
+
+.islet-button:insensitive {
+  color: rgba(232, 236, 255, 0.4);
+}
+
+/* ---------- Chủ đề sáng: thẻ sáng, viên thuốc giữ màu tối như "đảo" ---------- */
+
+.islet-card-frame.islet-light {
+  box-shadow: 0 10px 36px rgba(60, 90, 255, 0.2);
+}
+
+.islet-card.islet-light {
+  background-color: #f7f9ff;
+  color: #0f1a2e;
+}
+
+.islet-card.islet-light .islet-reply,
+.islet-card.islet-light .islet-card-title {
+  color: #0f1a2e;
+}
+
+.islet-card.islet-light .islet-card-query,
+.islet-card.islet-light .islet-hint {
+  color: rgba(15, 26, 46, 0.6);
+}
+
+.islet-card.islet-light .islet-detail {
+  color: #1d2b4a;
+  background-color: rgba(15, 26, 46, 0.06);
+}
+
+.islet-card.islet-light .islet-dot {
+  background-color: #5b78e6;
+}
+
+.islet-card.islet-light .islet-button {
+  color: #1d2b4a;
+  background-color: rgba(15, 26, 46, 0.07);
+  border-color: rgba(15, 26, 46, 0.1);
+}
+
+.islet-card.islet-light .islet-button.islet-button-primary {
+  color: #ffffff;
+}

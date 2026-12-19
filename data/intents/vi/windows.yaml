@@ -1,0 +1,95 @@
+# Cửa sổ, app, workspace, Overview: extension làm (hành động `shell`).
+intents:
+  SwitchWindow:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (chuyển|đổi|qua|sang|nhảy) [sang|qua] <cửa_sổ> (khác|tiếp|tiếp theo|kế tiếp|kế|bên cạnh|sau)"
+          - "[<lịch_sự>] (chuyển|đổi) <cửa_sổ>"
+          - "<cửa_sổ> (khác|tiếp theo|kế tiếp|tiếp)"
+          - "(alt tab|an tab)"
+        slots: { target: next }
+      - sentences:
+          - "[<lịch_sự>] (quay lại|trở lại|về|quay về|chuyển về|đổi về) <cửa_sổ> (trước|trước đó|lúc nãy|vừa nãy|cũ|vừa rồi)"
+          - "<cửa_sổ> (trước|trước đó|lúc nãy|vừa nãy)"
+        slots: { target: previous }
+
+  FocusApp:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (chuyển|qua|đổi|nhảy|sang|đi) [sang|qua|tới|đến|về] [cửa sổ|ứng dụng|app] {app}"
+          - "[<lịch_sự>] (quay lại|trở lại|quay về|trở về|về) [với] {app}"
+          - "[<lịch_sự>] (đưa|kéo|gọi) {app} lên"
+          - "[<lịch_sự>] (hiện|hiện lên) [cửa sổ] {app}"
+
+  LaunchApp:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (mở|bật|chạy|khởi động|mở ra|bật lên) [ứng dụng|app|phần mềm|chương trình] {app} [lên|ra]"
+          - "[<lịch_sự>] (mở|bật) [một] (cửa sổ|tab) {app} mới"
+          - "[<lịch_sự>] (mở|bật) {app} mới"
+
+  CloseWindow:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (đóng|tắt|thoát|tắt bỏ) <cửa_sổ> [hiện tại|đang mở|đang dùng]"
+          - "(alt f4|an ép bốn)"
+
+  MinimizeWindow:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (thu nhỏ|ẩn|giấu|cất|hạ) <cửa_sổ> [hiện tại|xuống]"
+          - "[<lịch_sự>] (thu nhỏ|ẩn) (xuống|nó xuống)"
+          - "(thu nhỏ|minimize)"
+
+  MaximizeWindow:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (phóng to|phóng lớn|mở to|mở rộng|làm to|kéo to) <cửa_sổ> [hiện tại|lên|ra|hết cỡ|tối đa]"
+          - "[<lịch_sự>] (phóng to|mở rộng) (lên|ra|hết cỡ|tối đa)"
+          - "(phóng to|maximize)"
+
+  RestoreWindow:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bỏ phóng to|thôi phóng to|thu lại|khôi phục) [kích thước] <cửa_sổ>"
+          - "[<lịch_sự>] (trả|đưa) <cửa_sổ> về (kích thước|cỡ) (cũ|ban đầu|bình thường)"
+          - "(bỏ phóng to|thu lại kích thước|về kích thước cũ|unmaximize)"
+
+  FullscreenWindow:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (bật|mở|chuyển sang|vào) [chế độ] toàn màn hình"
+          - "[<lịch_sự>] (cho|để|làm) <cửa_sổ> toàn màn hình"
+          - "[<lịch_sự>] (tắt|thoát|bỏ|ra khỏi) [chế độ] toàn màn hình"
+          - "(full màn hình|full screen|fullscreen|toàn màn hình)"
+
+  SwitchWorkspace:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (chuyển|qua|sang|đi|đổi|nhảy) [sang|qua|tới|đến] <workspace> (tiếp|tiếp theo|kế tiếp|kế|sau|bên phải|bên cạnh|khác)"
+          - "<workspace> (tiếp theo|kế tiếp|bên phải)"
+        slots: { target: next }
+      - sentences:
+          - "[<lịch_sự>] (chuyển|qua|sang|đi|đổi|nhảy|quay lại|quay về|trở lại|về) [sang|qua|tới|đến] <workspace> (trước|trước đó|bên trái|lúc nãy)"
+          - "<workspace> (trước|bên trái)"
+        slots: { target: previous }
+      - sentences:
+          - "[<lịch_sự>] (chuyển|qua|sang|đi|đổi|nhảy|về|mở) [sang|qua|tới|đến|về] <workspace> [số|thứ] {workspace_number:target}"
+          - "<workspace> [số|thứ] {workspace_number:target}"
+
+  ShowOverview:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (mở|hiện|xem|bật) (overview|tổng quan|chế độ tổng quan|toàn bộ cửa sổ|tất cả cửa sổ|các cửa sổ|mọi cửa sổ|activities)"
+          - "(overview|tổng quan)"
+
+  HideOverview:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (đóng|tắt|thoát|ẩn|thoát khỏi) (overview|tổng quan|chế độ tổng quan|activities)"
+
+  ShowApps:
+    data:
+      - sentences:
+          - "[<lịch_sự>] (mở|hiện|xem) (danh sách|lưới|tất cả|các|toàn bộ) (ứng dụng|app|phần mềm)"
+          - "[<lịch_sự>] (mở|hiện) (menu|ngăn kéo|trình đơn) (ứng dụng|app)"

@@ -1,0 +1,268 @@
+# Thiết kế Islet
+
+Islet là trợ lý giọng nói cho GNOME. Gọi bằng từ đánh thức ("hey xbot") hoặc phím tắt, một "hòn đảo" nhỏ thả xuống
+từ giữa mép trên màn hình, nghe câu lệnh rồi làm ngay (lớp 1) hoặc chuyển cho một phiên Claude Code cố định (lớp 2).
+
+## Mục tiêu và giới hạn
+
+- **Nhẹ khi chờ:** lúc chờ từ đánh thức chỉ chạy một mô hình dò từ khoá nhỏ trên CPU. Mục tiêu dưới 2 % một nhân và
+  dưới 150 MB RAM cho cả daemon.
+- **Lệnh nhanh không cần mạng:** nhận dạng tiếng nói và khớp câu chạy cục bộ. Chỉ lớp 2 gửi chữ lên Claude.
+- **Thư viện câu là dữ liệu:** thêm lệnh mới bằng cách sửa YAML, không sửa code, trừ khi cần một loại hành động mới.
+- **Huỷ được ở mọi trạng thái:** nói "huỷ", bấm Esc, bấm vào nút đóng, hoặc hết thời gian chờ.
+- **Chỉ GNOME Shell 50 trên Wayland.** Mutter không có layer-shell, nên app thường không ghim được một khung luôn nằm
+  trên cùng ở giữa mép trên. Phần giao diện vì thế là extension GNOME Shell.
+
+## Kiến trúc
+
+```
+              micro (PipeWire qua cpal)
+                     |
+   +-----------------v------------------+        D-Bus phiên        +---------------------------+
+   | islet (daemon Rust, systemd --user)|  <-------------------->   | extension GNOME Shell     |
+   |                                    |  io.github.hotamago.Islet  | islet@hotamago.github.io  |
+   |  islet-audio: KWS, VAD, ASR        |                            |  - vẽ hòn đảo, hiệu ứng   |
+   |  islet-nlu:   khớp câu mẫu          |  io.github.hotamago.       |  - phím tắt, Esc, bấm     |
+   |  islet-claude: phiên Claude Code   |    Islet.Shell             |  - hành động trong shell: |
+   |  actions, store SQLite, state máy  |  ------------------------> |    chụp màn hình, cửa sổ, |
+   +------------------------------------+                            |    workspace, mở app      |
+                     |                                               +---------------------------+
+                     v
+       claude -p (stream-json, chạy liên tục, --resume phiên đã ghim)
+```
+
+| Thành phần | Thư mục | Việc |
+|---|---|---|
+| `islet-nlu` | `crates/islet-nlu` | Đọc thư viện câu mẫu YAML (cú pháp hassil), chuẩn hoá tiếng Việt, khớp câu, trích slot |
+| `islet-audio` | `crates/islet-audio` | Thu âm, đổi về 16 kHz mono, dò từ đánh thức, cắt câu bằng VAD, nhận dạng tiếng Việt |
+| `islet-claude` | `crates/islet-claude` | Chạy và giữ tiến trình `claude` stream-json, gửi câu, nhận chữ trả về từng phần, hỏi quyền, ngắt |
+| `islet` | `crates/islet` | Daemon và CLI: máy trạng thái, dịch vụ D-Bus, thực thi hành động, SQLite, cấu hình |
+| extension | `extension/` | Giao diện hòn đảo và các hành động chỉ shell làm được |
+
+Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD Silero, ASR Zipformer; `cpal` thu âm;
+`zbus` cho D-Bus; `tokio`; `rusqlite` (bundled); `serde_yaml_ng`/`toml` cho dữ liệu; `tracing` cho log.
+
+## Luồng một lần gọi
+
+1. **Chờ (idle):** audio chỉ chạy KWS. Hòn đảo ẩn.
+2. **Đánh thức:** KWS bắt từ khoá, hoặc extension gọi `Activate()` (phím tắt, bấm). Daemon phát `StateChanged("listening")`,
+   hòn đảo thả xuống và hiện sóng âm theo tín hiệu `Level`.
+3. **Nghe:** VAD cắt câu. Hết câu khi im lặng `endpoint_silence_ms` (mặc định 700 ms), hoặc quá `max_utterance_ms`
+   (mặc định 10 s), hoặc không nói gì trong `no_speech_timeout_ms` (mặc định 5 s, khi đó tự thu lại).
+4. **Nhận dạng:** ASR Zipformer tiếng Việt chạy trên đoạn vừa cắt. Daemon phát `Transcript(text, true)`.
+5. **Lớp 1:** `islet-nlu` khớp câu. Khớp đủ điểm (`min_score`, mặc định 0.75) thì chạy hành động tương ứng, hòn đảo hiện
+   kết quả ngắn rồi thu lại. Hành động có `confirm` thì hỏi lại trước ("Tắt máy nhé?"), trả lời bằng giọng hoặc bấm.
+6. **Lớp 2:** không khớp thì hòn đảo hiện câu sẽ gửi trong `claude_grace_ms` (mặc định 1200 ms) để còn kịp huỷ, rồi gửi
+   cho phiên Claude. Chữ trả về chảy dần vào hòn đảo (`ReplyDelta`). Claude xin quyền dùng tool thì hòn đảo hỏi
+   (`StateChanged("confirm")`).
+7. **Huỷ:** ở mọi trạng thái. Trong lúc Claude đang chạy, micro vẫn nghe ở chế độ "chen ngang": chỉ khớp nhóm câu huỷ.
+   Nói lại từ đánh thức cũng huỷ việc đang làm và bắt đầu lượt mới.
+
+## Trạng thái
+
+`idle`, `listening`, `transcribing`, `executing`, `thinking` (đang chờ Claude), `answering` (Claude đang trả chữ),
+`confirm` (chờ đồng ý/huỷ), `done` (hiện kết quả rồi tự thu), `error`.
+
+`StateChanged` có thể phát lại với cùng trạng thái chỉ để cập nhật `data`: `message` khi Claude đang dùng tool, hay lời
+nhắc trong `confirm`. Giao diện cập nhật nội dung, không xoá chữ trả lời đã hiện, không chạy lại hiệu ứng thả xuống.
+`thinking` đến hai lần ở lớp 2: lần đầu kèm `message` "Gửi Claude…" (đang chờ `claude_grace_ms` để còn huỷ), lần sau
+là đã gửi.
+
+`done` và `error` do extension giữ trên màn hình đủ thời gian đọc (cài đặt của extension), nên daemon có thể phát `idle`
+ngay sau đó. Người dùng đóng (Esc, nút đóng, phím tắt) thì extension gọi `Cancel()` và thu lại luôn.
+
+## Giao diện D-Bus
+
+Mọi tên dùng tiền tố `io.github.hotamago.Islet`. Số `1` ở cuối tên interface là phiên bản; đổi không tương thích thì
+tạo interface `…2`.
+
+### Daemon: `io.github.hotamago.Islet`, object `/io/github/hotamago/Islet`, interface `io.github.hotamago.Islet1`
+
+| Thành viên | Chữ ký | Ý nghĩa |
+|---|---|---|
+| `Activate()` | method | Bắt đầu nghe như vừa nghe từ đánh thức |
+| `Cancel()` | method | Huỷ việc đang làm ở mọi trạng thái, đưa về `idle` |
+| `Respond(s request_id, s choice)` | method | Trả lời câu hỏi đang chờ; `choice` là `allow` hoặc `deny` |
+| `SubmitText(s text)` | method | Đưa thẳng một câu vào bước 5, bỏ qua micro (gõ phím, kiểm thử) |
+| `State` | property `s` | Trạng thái hiện tại |
+| `StateChanged(s state, a{sv} data)` | signal | Đổi trạng thái. Khoá có thể có trong `data`: `transcript` (s), `intent` (s), `message` (s), `icon` (s, tên icon theme), `request_id` (s), `detail` (s), `layer` (u: 1 hoặc 2) |
+| `Level(d level)` | signal | Mức âm 0..1, khoảng 25 lần mỗi giây, chỉ phát khi `listening` |
+| `Transcript(s text, b final)` | signal | Chữ nhận dạng được |
+| `ReplyDelta(s text)` | signal | Phần chữ Claude vừa trả thêm |
+
+### Extension: `io.github.hotamago.Islet.Shell`, object `/io/github/hotamago/Islet/Shell`, interface `io.github.hotamago.Islet.Shell1`
+
+Extension sở hữu tên này trên bus phiên. Chỉ nhận lệnh từ tiến trình đang giữ tên `io.github.hotamago.Islet`
+(so unique name của người gọi), gọi từ nơi khác thì báo lỗi `org.freedesktop.DBus.Error.AccessDenied`.
+Hành động không có thì lỗi `io.github.hotamago.Islet.Shell.Error.UnknownAction`; hành động ném lỗi thì
+`io.github.hotamago.Islet.Shell.Error.Failed`. Lỗi phía người dùng (không thấy app, không có cửa sổ) không phải lỗi
+D-Bus: trả `ok = false` kèm `message` để hiện lên.
+
+| Thành viên | Chữ ký | Ý nghĩa |
+|---|---|---|
+| `Run(s action, a{sv} args) -> a{sv}` | method | Chạy một hành động trong shell. Kết quả luôn có `ok` (b), có thể có `message` (s), `path` (s) |
+| `ListApps() -> a(ss)` | method | Danh sách app cài sẵn: (id desktop, tên hiển thị). Daemon dùng làm giá trị cho slot `{app}` |
+
+Các `action` của `Run`:
+
+| action | args | Làm gì |
+|---|---|---|
+| `screenshot` | `mode`: `screen`, `window`, `area` | `screen`/`window` chụp ngay như phím Print của GNOME (thư mục ảnh chụp màn hình, clipboard, thông báo), trả `path`; hòn đảo được giấu khỏi ảnh. `area` mở giao diện chụp của GNOME |
+| `switch-window` | `target`: `next`, `previous` | Chuyển cửa sổ như Alt+Tab |
+| `focus-app` | `app`: id desktop hoặc tên | Đưa cửa sổ của app lên; chưa chạy thì mở |
+| `launch-app` | `app` | Mở app |
+| `window` | `op`: `close`, `minimize`, `maximize`, `unmaximize`, `fullscreen` | Thao tác cửa sổ đang focus |
+| `workspace` | `target`: `next`, `previous`, hoặc số | Chuyển workspace |
+| `overview` | `show`: b | Mở hoặc đóng Overview |
+| `show-apps` | | Mở lưới app |
+
+## Thư viện câu mẫu (lớp 1)
+
+Crate `islet-nlu`. Theo cú pháp mẫu câu của hassil (Home Assistant), để dùng lại được tài liệu và kinh nghiệm sẵn có.
+Chưa có port Rust của hassil dùng được, nên crate tự cài phần cú pháp và bộ khớp. Chi tiết và cách thêm lệnh:
+`docs/intents.md`.
+
+| Cú pháp | Nghĩa | Ví dụ |
+|---|---|---|
+| `(a\|b)` | Chọn một | `(tắt\|bật) tiếng` |
+| `[a]` | Có thể bỏ | `[xin] chào` |
+| `[a\|b]` | Chọn một hoặc bỏ | `[làm ơn\|giúp tôi] chụp màn hình` |
+| `(a;b)` | Đủ các phần, thứ tự tuỳ ý (tối đa 4 phần) | `(tắt;tiếng)` |
+| `{list}` | Giá trị lấy từ `lists.list`, slot cùng tên | `mở {app}` |
+| `{list:slot}` | Như trên, nhưng slot tên khác | `workspace {workspace_number:target}` |
+| `<luật>` | Mở rộng bằng `expansion_rules.luật` | `<lịch_sự> chụp màn hình` |
+
+File `data/intents/vi/*.yaml`, nạp theo thứ tự tên file rồi gộp: intent cùng tên thì cộng câu, list và luật cùng tên
+thì file sau thay file trước, `skip_words` cộng dồn. Thư mục người dùng `~/.config/islet/intents/` nạp sau cùng nên ghi
+đè được.
+
+```yaml
+language: vi
+intents:
+  Screenshot:
+    data:
+      - sentences:
+          - "[<lịch_sự>] chụp [ảnh] màn hình"
+        slots: { mode: screen }            # slot cố định cho mọi câu trong khối
+      - sentences:
+          - "[<lịch_sự>] chụp [ảnh] cửa sổ [này]"
+        slots: { mode: window }
+        expansion_rules: { ... }           # luật riêng của khối, che luật chung cùng tên
+lists:
+  mute:
+    values:
+      - in: "(tắt|câm)"                    # `in` là mẫu câu, `out` là giá trị
+        out: "1"
+      - in: "(bật|mở)"
+        out: "0"
+  color:
+    values: ["đỏ", "xanh"]                 # chữ nói cũng là giá trị
+  app:
+    values: [...]                          # tên gọi khác; daemon nạp thêm tên app thật lúc chạy
+  workspace_number:
+    range: { from: 1, to: 10, step: 1 }    # nhận chữ số và số đọc bằng chữ
+  query:
+    wildcard: true                         # nuốt một hay nhiều từ bất kỳ, bị trừ điểm mỗi từ
+expansion_rules:
+  lịch_sự: "(làm ơn|giúp tôi|cho tôi|hãy)"
+skip_words: ["ơi", "nhé", "nha", "đi", "giùm", "giúp"]
+```
+
+- **List lúc chạy:** daemon gọi `Nlu::set_list_values("app", …)` với tên lấy từ `ListApps`. Giá trị lúc chạy là chữ
+  thường, không phải mẫu câu, nên tên có dấu ngoặc vẫn an toàn. `app` không dùng wildcard: tên app lạ rơi xuống lớp 2,
+  để câu như "mở file báo cáo rồi tóm tắt" không bị nhận nhầm là mở app.
+- **Chuẩn hoá:** chữ thường, NFC, bỏ dấu câu, `%` thành "phần trăm", tách số khỏi chữ, gộp khoảng trắng. Hai cách đặt
+  dấu thanh ("huỷ", "hủy") coi là một. Số đọc bằng chữ ("hai mươi lăm", "một trăm linh năm", "ba lăm") chỉ được đọc
+  thành số ở chỗ có slot `range`, nên chữ "một" trong "một chút" vẫn là chữ.
+- **Từ đệm:** bỏ qua ở bất cứ đâu trong câu nghe được, phạt rất nhỏ. Không có từ phủ định trong danh sách.
+- **Khớp chặt:** mọi từ trong câu phải được mẫu câu hoặc từ đệm dùng hết, nên câu dài hơn mẫu không khớp và rơi xuống
+  lớp 2 ("chụp màn hình rồi gửi cho Claude" không phải lệnh chụp).
+- **Điểm:** `1 - tổng phạt / số từ của câu`. Phạt mỗi từ: khác dấu thanh 0.12; khác dấu mũ, móc, trăng hay đ/d 0.18;
+  lệch một chữ cái 0.35 (chỉ với từ từ 4 chữ cái, cùng phụ âm đầu); từ đệm 0.01; mỗi từ wildcard nuốt 0.08. Daemon
+  so với `min_score` (mặc định 0.75).
+- **Chọn kết quả:** điểm cao nhất; hoà thì mẫu có nhiều từ cố định hơn, rồi ít từ wildcard hơn, rồi mẫu khai báo trước.
+- **Khớp giới hạn:** `Nlu::recognize_among(câu, &["Cancel"])` cho chế độ chen ngang;
+  `&["Confirm", "Deny", "Cancel"]` khi chờ xác nhận.
+- **Hotwords cho ASR:** `Nlu::hotwords()` trả các cụm từ cố định trong mẫu câu và giá trị list.
+
+## Hành động (`data/actions.yaml`)
+
+Cũng do `islet-nlu` đọc và kiểm (`ActionCatalog`); daemon thực thi. Khoá là tên intent, mỗi mục đúng một loại:
+
+```yaml
+Screenshot:
+  shell: screenshot                 # gọi Run("screenshot", args) của extension
+  args: { mode: "{mode}" }          # giá trị giữ kiểu: chuỗi, số, bool (→ D-Bus s, x, b)
+  title: Chụp màn hình              # mô tả cho builtin help
+  reply: Đã chụp                    # chữ hiện trên hòn đảo khi xong
+VolumeUp:
+  exec: [wpctl, set-volume, -l, "1.0", "@DEFAULT_AUDIO_SINK@", "{step}%+"]   # argv, không qua shell
+  defaults: { step: "10" }          # dùng khi câu không nói slot đó
+  reply: "Tăng {step}%"
+OpenFolder:
+  exec: [xdg-open, "{folder}"]      # `~/` đầu phần tử được đổi thành home
+  reply: "Mở {folder.text}"         # {slot} là giá trị, {slot.text} là chữ người dùng nói
+PowerOff:
+  exec: [systemctl, poweroff]
+  confirm: "Tắt máy nhé?"           # hỏi lại trước khi làm
+Cancel:
+  builtin: cancel
+```
+
+- `shell`: extension làm, qua `Run(action, args)`.
+- `exec`: daemon chạy argv. Không có `args`; slot điền thẳng vào từng phần tử.
+- `builtin`: daemon tự làm. Tên hợp lệ nằm trong `islet_nlu::BUILTINS`: `cancel`, `allow` (đồng ý câu đang hỏi),
+  `deny`, `help` (liệt kê `title`), `time`, `date`, `media` (`args.op`: `play`, `pause`, `next`, `previous`; qua
+  MPRIS vì máy không có playerctl), `repeat` (làm lại hành động lớp 1 vừa rồi).
+- Thiếu slot mà không có `defaults` thì `render` báo lỗi `MissingSlot`. Test `every_intent_has_an_action_and_back`
+  bảo đảm intent và hành động khớp nhau một đối một.
+
+## Lớp 2: phiên Claude cố định
+
+Chi tiết giao thức đã kiểm trên CLI thật: `docs/claude.md`.
+
+- Daemon giữ một tiến trình
+  `claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages --permission-prompt-tool stdio --permission-mode <mode> --resume <id> <extra_args>`
+  chạy trong thư mục `cwd` của phiên. Mỗi câu lớp 2 là một tin `user` gửi vào stdin. Mỗi lúc chỉ một lượt: đang có lượt
+  thì phải ngắt trước khi gửi câu mới.
+- **Cấu hình `[claude]`:** `bin` (mặc định `~/.local/bin/claude`, vì PATH của systemd --user không có `~/.local/bin`),
+  `extra_args` (mặc định `["--system-prompt-file", "~/.claude/system-prompt.md"]` để phiên chạy cùng system prompt như
+  trong terminal), `model`, `permission_mode`, `idle_timeout_ms`. `~` trong `bin` và trong phần tử `extra_args` được mở
+  rộng.
+- **Rảnh thì đóng:** sau `idle_timeout_ms` (mặc định 10 phút) không có lượt nào, tiến trình được đóng; câu sau mở lại bằng
+  `--resume`. Vừa đỡ RAM, vừa thu hẹp lúc hai tiến trình cùng mở một phiên.
+- **Ghim phiên:** bảng `claude_session` trong SQLite giữ (`id`, `cwd`, `pinned_at`). Phiên được lưu ở
+  `~/.claude/projects/<tên thư mục>/<id>.jsonl`, tên thư mục là cwd với mọi ký tự ngoài `[A-Za-z0-9]` đổi thành `-`
+  (dài quá 200 ký tự thì Claude Code cắt và nối mã băm; `islet-claude` tìm theo tiền tố).
+  - DB chưa có phiên ghim mà cấu hình có `claude.initial_session` (id và cwd) thì ghim phiên đó trước. Mặc định là
+    phiên Claude Code của workspace `~/work/personal` mà user chọn.
+  - Có phiên ghim và file còn: `--resume <id>`.
+  - Chưa có phiên ghim, hoặc file không còn: tạo UUID mới, chạy `--session-id <uuid>` trong `default_cwd`, ghim nó.
+  - `islet session pin <id> [--cwd DIR]` ghim một phiên có sẵn (không đưa cwd thì đọc cwd ghi trong file phiên);
+    `islet session new` bỏ ghim để tạo phiên mới.
+- **Phiên đang mở ở nơi khác:** hai tiến trình cùng ghi một phiên thì lịch sử rẽ nhánh (đã thử: mỗi bên chỉ thấy lượt
+  của mình, lần resume sau chỉ theo một nhánh). Trước khi gửi, daemon kiểm `~/.claude/sessions/<pid>.json` bằng
+  `session_holders`; có tiến trình khác (ví dụ terminal của user) đang giữ phiên thì hòn đảo cảnh báo.
+- **Quyền:** mặc định `permission_mode = "default"`. Claude xin dùng tool thì hòn đảo hiện tên tool và tóm tắt, người
+  dùng nói "đồng ý" / "huỷ" hoặc bấm. Hết `confirm_timeout_ms` (mặc định 20 s) thì từ chối.
+- **Huỷ khi Claude đang chạy:** gửi `control_request` `interrupt`; CLI rút lại các lần xin quyền đang chờ và kết thúc lượt
+  ngay. Không kết thúc trong `interrupt_timeout_ms` (mặc định 2 s) thì giết cả nhóm tiến trình, lần sau mở lại bằng
+  `--resume`.
+
+## Lưu trữ và cấu hình
+
+| Đường dẫn | Là gì |
+|---|---|
+| `~/.config/islet/config.toml` | Cấu hình người dùng; mẫu ở `data/config.example.toml` |
+| `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi (câu nghe được, intent, điểm, lớp, độ trễ) |
+| `/data/ai/islet/models` | Model KWS, VAD, ASR; tải bằng `scripts/fetch-models.sh` (đồ nặng để trên /data) |
+| `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Người dùng ghi đè bằng `~/.config/islet/intents/*.yaml` |
+
+Nhật ký các câu rơi xuống lớp 2 là nguồn để bổ sung câu mẫu: `islet log unmatched` liệt kê chúng.
+
+## Quy ước mã
+
+- Crate thư viện trả `Result<_, thiserror enum>`, binary dùng `anyhow`. Không `unwrap()` ngoài test.
+- Log bằng `tracing`, mức qua `RUST_LOG`. Không ghi chữ người dùng nói vào log ở mức `info`; chỉ `debug`.
+- Mỗi crate tự kiểm được: `islet-nlu` có test thuần; `islet-audio` có test với file wav trong `tests/fixtures`;
+  `islet-claude` có test với một `claude` giả in stream-json; extension thử trong `tools/gnome-headless-test`.

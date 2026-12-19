@@ -1,0 +1,116 @@
+# Hành động của từng intent trong data/intents/. Mỗi mục đúng một loại:
+#   shell:   hành động trong extension (Run(action, args) trên io.github.hotamago.Islet.Shell1)
+#   exec:    argv chạy thẳng, không qua shell; `{slot}` được điền, `~/` đầu phần tử thành thư mục home
+#   builtin: daemon tự làm: cancel, allow, deny, help, time, date, media, repeat
+# Trường khác: args (cho shell/builtin), defaults (giá trị khi câu không có slot), confirm (hỏi lại trước khi làm),
+# reply (chữ hiện khi xong), title (mô tả cho danh sách lệnh). `{slot}` là giá trị, `{slot.text}` là chữ đã nói.
+# Xem docs/intents.md.
+
+# --- Điều khiển hội thoại
+Cancel: { builtin: cancel, title: "Huỷ việc đang làm" }
+Confirm: { builtin: allow, title: "Đồng ý câu đang hỏi" }
+Deny: { builtin: deny, title: "Từ chối câu đang hỏi" }
+Repeat: { builtin: repeat, title: "Làm lại lệnh vừa rồi" }
+Help: { builtin: help, title: "Liệt kê lệnh" }
+Time: { builtin: time, title: "Xem giờ" }
+Date: { builtin: date, title: "Xem ngày" }
+
+# --- Màn hình và cửa sổ (extension)
+Screenshot:
+  shell: screenshot
+  args: { mode: "{mode}" }
+  title: Chụp màn hình, cửa sổ hoặc một vùng
+  reply: Đã chụp
+SwitchWindow:
+  shell: switch-window
+  args: { target: "{target}" }
+  title: Chuyển cửa sổ
+FocusApp:
+  shell: focus-app
+  args: { app: "{app}" }
+  title: Đưa một app lên
+  reply: "{app.text}"
+LaunchApp:
+  shell: launch-app
+  args: { app: "{app}" }
+  title: Mở app
+  reply: "Đang mở {app.text}"
+CloseWindow: { shell: window, args: { op: close }, title: Đóng cửa sổ }
+MinimizeWindow: { shell: window, args: { op: minimize }, title: Thu nhỏ cửa sổ }
+MaximizeWindow: { shell: window, args: { op: maximize }, title: Phóng to cửa sổ }
+RestoreWindow: { shell: window, args: { op: unmaximize }, title: Bỏ phóng to cửa sổ }
+FullscreenWindow: { shell: window, args: { op: fullscreen }, title: Bật/tắt toàn màn hình }
+SwitchWorkspace:
+  shell: workspace
+  args: { target: "{target}" }
+  title: Chuyển workspace
+ShowOverview: { shell: overview, args: { show: true }, title: Mở Overview }
+HideOverview: { shell: overview, args: { show: false }, title: Đóng Overview }
+ShowApps: { shell: show-apps, title: Mở lưới app }
+
+# --- Âm thanh
+Mute:
+  exec: [wpctl, set-mute, "@DEFAULT_AUDIO_SINK@", "{mute}"]
+  title: Tắt/bật tiếng
+VolumeUp:
+  exec: [wpctl, set-volume, -l, "1.0", "@DEFAULT_AUDIO_SINK@", "{step}%+"]
+  defaults: { step: "10" }
+  title: Tăng âm lượng
+  reply: "Tăng {step}%"
+VolumeDown:
+  exec: [wpctl, set-volume, "@DEFAULT_AUDIO_SINK@", "{step}%-"]
+  defaults: { step: "10" }
+  title: Giảm âm lượng
+  reply: "Giảm {step}%"
+VolumeSet:
+  exec: [wpctl, set-volume, -l, "1.0", "@DEFAULT_AUDIO_SINK@", "{percent}%"]
+  title: Đặt âm lượng theo phần trăm
+  reply: "Âm lượng {percent}%"
+MediaControl:
+  builtin: media
+  args: { op: "{op}" }
+  title: "Phát, tạm dừng, bài tiếp, bài trước"
+
+# --- Hệ thống
+LockScreen:
+  exec: [gdbus, call, --session, --dest, org.gnome.ScreenSaver, --object-path, /org/gnome/ScreenSaver, --method, org.gnome.ScreenSaver.Lock]
+  title: Khoá màn hình
+Suspend:
+  exec: [systemctl, suspend]
+  confirm: Cho máy ngủ nhé?
+  title: Cho máy ngủ
+PowerOff:
+  exec: [systemctl, poweroff]
+  confirm: Tắt máy nhé?
+  title: Tắt máy
+Reboot:
+  exec: [systemctl, reboot]
+  confirm: Khởi động lại máy nhé?
+  title: Khởi động lại
+Logout:
+  exec: [gnome-session-quit, --logout, --no-prompt]
+  confirm: Đăng xuất nhé?
+  title: Đăng xuất
+DarkMode:
+  exec: [gsettings, set, org.gnome.desktop.interface, color-scheme, "{scheme}"]
+  title: Giao diện tối/sáng
+DoNotDisturb:
+  exec: [gsettings, set, org.gnome.desktop.notifications, show-banners, "{banners}"]
+  title: Không làm phiền
+NightLight:
+  exec: [gsettings, set, org.gnome.settings-daemon.plugins.color, night-light-enabled, "{enabled}"]
+  title: Ánh sáng đêm
+Wifi:
+  exec: [nmcli, radio, wifi, "{state}"]
+  title: Bật/tắt Wi-Fi
+Bluetooth:
+  exec: [bluetoothctl, power, "{state}"]
+  title: Bật/tắt Bluetooth
+OpenFolder:
+  exec: [xdg-open, "{folder}"]
+  title: Mở thư mục
+  reply: "Mở {folder.text}"
+OpenWebsite:
+  exec: [xdg-open, "{website}"]
+  title: Mở trang web quen
+  reply: "Mở {website.text}"

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Cài Islet cho user hiện tại: binary, dữ liệu, cấu hình mẫu, unit systemd --user và extension GNOME Shell.
+#   scripts/install.sh            build release, cài, khởi động lại daemon
+#   scripts/install.sh --no-start cài nhưng không bật daemon
+set -euo pipefail
+
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+START=1
+for a in "$@"; do
+    case $a in
+        --no-start) START=0 ;;
+        *) echo "đối số lạ: $a" >&2; exit 2 ;;
+    esac
+done
+
+BIN_DIR=$HOME/.local/bin
+DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/islet
+CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/islet
+UNIT_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
+
+echo "== build"
+cargo build --release -p islet --manifest-path "$ROOT/Cargo.toml"
+
+echo "== cài binary vào $BIN_DIR"
+install -Dm755 "$ROOT/target/release/islet" "$BIN_DIR/islet"
+
+echo "== chép thư viện câu và hành động vào $DATA_DIR/data"
+mkdir -p "$DATA_DIR"
+rsync -a --delete --exclude 'config.example.toml' "$ROOT/data/" "$DATA_DIR/data/"
+
+if [ ! -e "$CONF_DIR/config.toml" ]; then
+    echo "== tạo $CONF_DIR/config.toml từ cấu hình mẫu"
+    install -Dm644 "$ROOT/data/config.example.toml" "$CONF_DIR/config.toml"
+else
+    echo "== giữ nguyên $CONF_DIR/config.toml"
+fi
+mkdir -p "$CONF_DIR/intents"
+
+echo "== unit systemd --user"
+install -Dm644 "$ROOT/packaging/systemd/islet.service" "$UNIT_DIR/islet.service"
+systemctl --user daemon-reload
+
+if [ -x "$ROOT/scripts/install-extension.sh" ]; then
+    echo "== extension GNOME Shell"
+    "$ROOT/scripts/install-extension.sh"
+fi
+
+echo "== kiểm"
+"$BIN_DIR/islet" doctor || true
+
+if [ "$START" = 1 ]; then
+    systemctl --user enable islet.service
+    systemctl --user restart islet.service
+    sleep 1
+    systemctl --user --no-pager --lines=5 status islet.service || true
+fi

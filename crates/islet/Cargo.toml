@@ -1,0 +1,28 @@
+[package]
+name = "islet"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "islet"
+path = "src/main.rs"
+
+[dependencies]
+islet-nlu = { path = "../islet-nlu" }
+# islet-audio = { path = "../islet-audio" }
+islet-claude = { path = "../islet-claude" }
+tokio = { version = "1", features = ["full"] }
+zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service", "tracing"] }
+clap = { version = "4", features = ["derive"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+toml = "1"
+directories = "6"
+anyhow = "1"
+futures-util = { version = "0.3", default-features = false }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+uuid = { version = "1", features = ["v4"] }
+chrono = "0.4"

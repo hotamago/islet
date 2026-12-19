@@ -1,0 +1,237 @@
+//! Nối `islet-claude` vào cổng `ClaudePort` của lõi.
+//!
+//! Một task giữ `Client`, nhận lệnh từ lõi qua kênh, chuyển sự kiện của Claude thành `Input::Claude`.
+//! Phiên được chọn theo thứ tự: phiên đã ghim trong DB, phiên trong cấu hình (`claude.initial_session`), phiên mới.
+//! Phiên ghim không còn file thì tạo phiên mới và ghim nó.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use islet_claude::session::{find_session, session_holders, session_known};
+use islet_claude::{Client, ClaudeConfig as ProcConfig, Decision, Event, OpenMode, SessionRef, TurnOutcome};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+
+use crate::config::{Config, expand_tilde};
+use crate::core::{ClaudeEvt, ClaudePort, Input};
+use crate::store::Store;
+
+enum Cmd {
+    Send(String),
+    Respond(String, bool),
+    Interrupt,
+}
+
+/// Cổng lõi dùng. Mọi lời gọi chỉ đẩy lệnh vào kênh, không chặn lõi.
+pub struct ClaudeBridge {
+    tx: UnboundedSender<Cmd>,
+    available: Arc<AtomicBool>,
+}
+
+impl ClaudePort for ClaudeBridge {
+    fn available(&self) -> bool {
+        self.available.load(Ordering::Relaxed)
+    }
+    fn send(&mut self, text: String) {
+        let _ = self.tx.send(Cmd::Send(text));
+    }
+    fn respond(&mut self, id: String, allow: bool) {
+        let _ = self.tx.send(Cmd::Respond(id, allow));
+    }
+    fn interrupt(&mut self) {
+        let _ = self.tx.send(Cmd::Interrupt);
+    }
+}
+
+/// Đọc cấu hình tiến trình `claude` từ mục `[claude.process]`.
+pub fn proc_config(cfg: &Config) -> anyhow::Result<ProcConfig> {
+    Ok(toml::Value::Table(cfg.claude.process.clone()).try_into()?)
+}
+
+pub fn start(cfg: &Config, store: &Arc<Store>, inputs: UnboundedSender<Input>) -> Box<dyn ClaudePort> {
+    let available = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::unbounded_channel();
+    match proc_config(cfg) {
+        Ok(pc) if pc.resolve_program().is_some() => {
+            available.store(true, Ordering::Relaxed);
+            let worker = Worker {
+                pc,
+                cfg: cfg.clone(),
+                store: store.clone(),
+                inputs,
+                client: None,
+                events: None,
+                available: available.clone(),
+            };
+            tokio::spawn(worker.run(rx));
+        }
+        Ok(_) => tracing::warn!("không tìm thấy chương trình claude: lớp 2 tắt"),
+        Err(e) => tracing::warn!("cấu hình [claude.process] sai, lớp 2 tắt: {e:#}"),
+    }
+    Box::new(ClaudeBridge { tx, available })
+}
+
+struct Worker {
+    pc: ProcConfig,
+    cfg: Config,
+    store: Arc<Store>,
+    inputs: UnboundedSender<Input>,
+    client: Option<Client>,
+    events: Option<UnboundedReceiver<Event>>,
+    available: Arc<AtomicBool>,
+}
+
+impl Worker {
+    async fn run(mut self, mut cmds: UnboundedReceiver<Cmd>) {
+        // Mở sẵn để câu hỏi đầu tiên không phải chờ khởi động.
+        if let Err(e) = self.ensure_open().await {
+            tracing::warn!("chưa mở được phiên Claude: {e}");
+        }
+        loop {
+            tokio::select! {
+                cmd = cmds.recv() => match cmd {
+                    Some(cmd) => self.on_cmd(cmd).await,
+                    None => break,
+                },
+                ev = next_event(&mut self.events) => match ev {
+                    Some(ev) => self.forward(ev),
+                    None => self.events = None,
+                },
+            }
+        }
+        if let Some(c) = self.client.take() {
+            c.shutdown().await;
+        }
+    }
+
+    async fn on_cmd(&mut self, cmd: Cmd) {
+        match cmd {
+            Cmd::Send(text) => {
+                if let Err(e) = self.ensure_open().await {
+                    self.emit(ClaudeEvt::Error(format!("Không mở được phiên Claude: {e}")));
+                    return;
+                }
+                let Some(client) = self.client.as_ref() else { return };
+                let id = client.info().session.id.clone();
+                let holders = session_holders(&self.pc.sessions_dir(), &id, &client.pid().into_iter().collect::<Vec<_>>());
+                if let Some(h) = holders.first() {
+                    let where_ = match h.entrypoint.as_deref() {
+                        Some("cli") => "một terminal",
+                        _ => "một tiến trình Claude khác",
+                    };
+                    self.emit(ClaudeEvt::Notice(format!("Phiên này đang mở ở {where_} (pid {}), lịch sử sẽ rẽ nhánh", h.pid)));
+                }
+                // Vừa ngắt lượt trước thì CLI có thể còn bận vài chục ms.
+                for attempt in 0..20 {
+                    match client.send(text.clone()).await {
+                        Ok(()) => return,
+                        Err(islet_claude::Error::Busy) if attempt < 19 => {
+                            tokio::time::sleep(Duration::from_millis(100)).await;
+                        }
+                        Err(e) => {
+                            self.emit(ClaudeEvt::Error(format!("Gửi Claude lỗi: {e}")));
+                            return;
+                        }
+                    }
+                }
+            }
+            Cmd::Respond(id, allow) => {
+                if let Some(c) = &self.client {
+                    let d = if allow { Decision::Allow } else { Decision::deny() };
+                    if let Err(e) = c.respond(&id, d).await {
+                        tracing::debug!("trả lời quyền {id}: {e}");
+                    }
+                }
+            }
+            Cmd::Interrupt => {
+                if let Some(c) = &self.client {
+                    if let Err(e) = c.interrupt().await {
+                        tracing::warn!("ngắt Claude lỗi: {e}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// Chuyển sự kiện của Claude sang lõi.
+    fn forward(&self, ev: Event) {
+        let evt = match ev {
+            Event::TextDelta(t) => ClaudeEvt::Delta(t),
+            Event::Thinking => ClaudeEvt::Notice("Đang suy nghĩ…".into()),
+            Event::ToolUse { name, summary, .. } => ClaudeEvt::Tool { name, summary },
+            Event::PermissionRequest { request_id, tool_name, summary, .. } => {
+                ClaudeEvt::Permission { id: request_id, tool: tool_name, detail: summary }
+            }
+            Event::PermissionCancelled { request_id } => ClaudeEvt::PermissionCancelled(request_id),
+            Event::TurnEnded(s) => match s.outcome {
+                TurnOutcome::Completed => {
+                    tracing::info!(cost_usd = ?s.cost_usd, duration_ms = ?s.duration_ms, "Claude xong một lượt");
+                    ClaudeEvt::Done { text: s.text }
+                }
+                // Lõi đã tự huỷ lượt khi ngắt, không cần báo.
+                TurnOutcome::Interrupted => return,
+                TurnOutcome::Failed(e) => ClaudeEvt::Error(e),
+            },
+            Event::Exited { code, stderr } => {
+                tracing::debug!("stderr của claude: {stderr}");
+                ClaudeEvt::Error(format!("Claude đã thoát (mã {})", code.map_or("?".into(), |c| c.to_string())))
+            }
+            Event::TurnStarted | Event::ToolResult { .. } => return,
+        };
+        self.emit(evt);
+    }
+
+    fn emit(&self, evt: ClaudeEvt) {
+        let _ = self.inputs.send(Input::Claude(evt));
+    }
+
+    /// Mở tiến trình cho phiên đã ghim, hoặc tạo phiên mới và ghim nó.
+    async fn ensure_open(&mut self) -> Result<(), String> {
+        if self.client.is_some() {
+            return Ok(());
+        }
+        let projects = self.pc.projects_dir();
+        let pinned = self.store.pinned_session().map_err(|e| e.to_string())?;
+        let candidate = match pinned {
+            Some(p) => Some(SessionRef::new(p.id, p.cwd)),
+            None => self.cfg.claude.initial_session.as_ref().map(|s| SessionRef::new(s.id.clone(), expand_tilde(&s.cwd))),
+        };
+        let (session, mode) = match candidate {
+            Some(s) if session_known(&projects, &s) => (s, OpenMode::Resume),
+            Some(s) => {
+                tracing::warn!(id = %s.id, "phiên đã ghim không còn, tạo phiên mới");
+                (SessionRef::generate(expand_tilde(&self.cfg.claude.default_cwd)), OpenMode::Create)
+            }
+            None => (SessionRef::generate(expand_tilde(&self.cfg.claude.default_cwd)), OpenMode::Create),
+        };
+        match Client::open(self.pc.clone(), session.clone(), mode).await {
+            Ok((client, events)) => {
+                self.store.pin_session(&session.id, &session.cwd).map_err(|e| e.to_string())?;
+                tracing::info!(id = %session.id, created = client.info().created, "đã mở phiên Claude");
+                self.client = Some(client);
+                self.events = Some(events);
+                self.available.store(true, Ordering::Relaxed);
+                Ok(())
+            }
+            Err(e) => Err(e.to_string()),
+        }
+    }
+}
+
+async fn next_event(events: &mut Option<UnboundedReceiver<Event>>) -> Option<Event> {
+    match events {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// Phiên `id` có tồn tại không; trả cwd ghi trong file phiên nếu tìm được.
+pub fn find(cfg: &Config, id: &str) -> Option<Option<std::path::PathBuf>> {
+    let pc = proc_config(cfg).unwrap_or_default();
+    find_session(&pc.projects_dir(), id).map(|f| f.cwd)
+}
+
+pub fn exists(cfg: &Config, id: &str, cwd: &std::path::Path) -> bool {
+    let pc = proc_config(cfg).unwrap_or_default();
+    session_known(&pc.projects_dir(), &SessionRef::new(id, cwd))
+}
