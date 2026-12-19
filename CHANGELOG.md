@@ -4,6 +4,8 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-19
+
 ### Thêm
 
 - Đa ngôn ngữ Tiếng Việt (`vi`), English (`en`) và theo hệ thống (`auto`) dùng chung cho cả daemon (`crates/islet/src/i18n.rs`), extension Shell và toàn bộ 5 trang Cài đặt (`extension/lib/i18n.js`). Đổi ngôn ngữ áp dụng ngay không cần khởi động lại.

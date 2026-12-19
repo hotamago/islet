@@ -71,7 +71,7 @@ class AboutPage extends Adw.PreferencesPage {
         this._taglineLabel.add_css_class('dim-label');
         hero.append(this._taglineLabel);
 
-        this._versionBadge = new Gtk.Label({label: 'v0.1.0', halign: Gtk.Align.CENTER});
+        this._versionBadge = new Gtk.Label({label: 'v0.2.0', halign: Gtk.Align.CENTER});
         this._versionBadge.add_css_class('caption-heading');
         hero.append(this._versionBadge);
 
