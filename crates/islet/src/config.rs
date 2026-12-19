@@ -244,14 +244,25 @@ impl Config {
         toml::from_str(&text).with_context(|| format!("phân tích {}", path.display()))
     }
 
-    /// Thư mục dữ liệu (câu mẫu, hành động): cấu hình, rồi bản đã cài, rồi thư mục `data/` của repo khi chạy dev.
+    /// Thư mục dữ liệu (câu mẫu, hành động): cấu hình, `ISLET_DATA_DIR` (AppImage), bản cài cho user,
+    /// `/usr/share/islet/data` (.deb), rồi thư mục `data/` của repo khi chạy dev.
     pub fn data_dir(&self) -> PathBuf {
         if let Some(d) = &self.nlu.data_dir {
             return expand_tilde(d);
         }
+        if let Some(d) = std::env::var_os("ISLET_DATA_DIR") {
+            let p = PathBuf::from(d);
+            if p.join("actions.yaml").exists() {
+                return p;
+            }
+        }
         let installed = data_home().join("data");
         if installed.join("actions.yaml").exists() {
             return installed;
+        }
+        let system = PathBuf::from("/usr/share/islet/data");
+        if system.join("actions.yaml").exists() {
+            return system;
         }
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data")
     }

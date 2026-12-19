@@ -35,16 +35,26 @@ pub fn resolve_tts_python(cfg: &TtsConfig) -> Option<PathBuf> {
     None
 }
 
-/// Tìm script `tts_worker.py` (cấu hình, bản đã cài, hoặc thư mục `data/` của repo dev).
+/// Tìm script `tts_worker.py` (cấu hình, `ISLET_DATA_DIR`, bản đã cài cho user, `/usr/share/islet/data`, hoặc repo dev).
 pub fn resolve_tts_worker(cfg: &TtsConfig) -> Option<PathBuf> {
     if let Some(p) = &cfg.tts_worker {
         return p.is_file().then(|| p.clone());
+    }
+    if let Some(d) = std::env::var_os("ISLET_DATA_DIR") {
+        let env_p = PathBuf::from(d).join("tts_worker.py");
+        if env_p.is_file() {
+            return Some(env_p);
+        }
     }
     if let Some(home) = std::env::var_os("HOME") {
         let installed = PathBuf::from(home).join(".local/share/islet/data/tts_worker.py");
         if installed.is_file() {
             return Some(installed);
         }
+    }
+    let system = PathBuf::from("/usr/share/islet/data/tts_worker.py");
+    if system.is_file() {
+        return Some(system);
     }
     let dev = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/tts_worker.py");
     dev.is_file().then_some(dev)

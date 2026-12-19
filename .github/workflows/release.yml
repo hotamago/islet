@@ -2,6 +2,7 @@ name: Release
 
 on:
   push:
+    branches: [release]
     tags: ['v*']
   workflow_dispatch:
 
@@ -10,15 +11,13 @@ permissions:
 
 jobs:
   release:
-    # Chạy tay (workflow_dispatch) thì phải chọn một tag `v*`, không chọn nhánh.
-    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
       - name: Cài gói hệ thống
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config libglib2.0-bin shellcheck
+          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config libglib2.0-bin shellcheck dpkg-dev file zip
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
@@ -26,12 +25,61 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Giữ thư viện sherpa-onnx khớp với cache
+        shell: bash
+        run: |
+          if compgen -G 'target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a' > /dev/null; then
+            echo "thư viện sherpa-onnx có sẵn trong cache"
+          else
+            echo "thiếu thư viện sherpa-onnx, build lại sherpa-onnx-sys"
+            rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
+          fi
       - name: Kiểm nhanh
         run: scripts/check.sh --quick
-      # package-release.sh lỗi nếu VERSION khác version trong Cargo.toml, nên tag lệch là job dừng ở đây.
-      - name: Đóng gói
-        run: scripts/package-release.sh "${GITHUB_REF_NAME#v}"
-      - name: Tạo GitHub Release
-        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+      - name: Xác định phiên bản & tag
+        id: ver
+        shell: bash
+        run: |
+          MANIFEST_VER=$(awk '
+            /^\[workspace\.package\]/ { s="w"; next }
+            /^\[package\]/ { s="p"; next }
+            /^\[/ { s="" }
+            s!="" && /^version[[:space:]]*=/ { sub(/^[^"]*"/,""); sub(/".*$/,""); print; exit }
+          ' Cargo.toml)
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            VERSION="${TAG#v}"
+            if [[ "$VERSION" != "$MANIFEST_VER" ]]; then
+              echo "::error::Tag $TAG không khớp version $MANIFEST_VER trong Cargo.toml"
+              exit 1
+            fi
+            IS_TAG=true
+          else
+            VERSION="$MANIFEST_VER"
+            TAG="v$VERSION"
+            IS_TAG=false
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "is_tag=$IS_TAG" >> "$GITHUB_OUTPUT"
+      - name: Đóng gói (.tar.gz, extension zip, .deb, .AppImage)
+        run: scripts/package-release.sh "${{ steps.ver.outputs.version }}"
+      - name: Tạo hoặc cập nhật GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          IS_TAG: ${{ steps.ver.outputs.is_tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+            if [[ "$IS_TAG" != "true" ]]; then
+              gh release edit "$TAG" --target "$GITHUB_SHA"
+            fi
+          else
+            ARGS=(--generate-notes --target "$GITHUB_SHA")
+            if [[ "$IS_TAG" == "true" ]]; then
+              ARGS+=(--verify-tag)
+            fi
+            gh release create "$TAG" dist/* "${ARGS[@]}"
+          fi

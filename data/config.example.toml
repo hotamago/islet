@@ -121,7 +121,21 @@ no_speech_timeout_ms = 5000
 max_utterance_ms = 10000
 
 [audio.asr]
-# Ưu tiên các cụm từ trong thư viện câu mẫu khi nhận dạng; 0 là tắt.
+# Chế độ nhận dạng giọng nói: "offline" (mặc định, cục bộ), "auto" (online dự phòng offline), hoặc "online".
+mode = "offline"
+# Nhà cung cấp ASR online (mix Việt–Anh tốt): "groq" (Whisper miễn phí) hoặc "elevenlabs" (Scribe).
+online_provider = "groq"
+# Model Groq Whisper: "whisper-large-v3-turbo" (nhanh) hoặc "whisper-large-v3" (chính xác).
+# API key Groq chỉ lưu ở ~/.config/agent-secrets/groq.apikey (quyền 600), không ghi vào TOML.
+groq_model = "whisper-large-v3-turbo"
+# Model ElevenLabs STT (dùng chung ~/.config/agent-secrets/elevenlabs.apikey, cần quyền speech_to_text).
+elevenlabs_model = "scribe_v2"
+# Gợi ý ngôn ngữ cho Whisper/online: "vi" (mặc định), "" (tự nhận mix Việt–Anh), hoặc "en".
+language = "vi"
+# Model offline trong models_dir (tự nhận Zipformer transducer hoặc Whisper ONNX).
+# Thêm model mix Việt–Anh offline: scripts/fetch-models.sh --whisper-base (hoặc --whisper-turbo).
+model = "asr-vi-int8-2025-04-20"
+# Ưu tiên các cụm từ trong thư viện câu mẫu khi nhận dạng (chỉ Zipformer); 0 là tắt.
 hotwords_score = 1.5
 # Bỏ model nhận dạng khỏi RAM sau bao lâu (giây) không dùng; 0 là giữ luôn.
 unload_after_s = 300

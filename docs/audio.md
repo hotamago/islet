@@ -54,8 +54,15 @@ no_speech_timeout_ms = 5000
 max_utterance_ms = 10000
 
 [audio.asr]
-hotwords_score = 1.5        # ưu tiên các cụm từ trong thư viện câu mẫu; 0 là tắt
-unload_after_s = 300        # bỏ model khỏi RAM sau 5 phút không dùng; 0 là giữ luôn
+mode = "offline"                     # offline (mặc định) | auto (Online + Offline) | online
+online_provider = "groq"             # groq (Whisper miễn phí) | elevenlabs (Scribe)
+groq_model = "whisper-large-v3-turbo" # whisper-large-v3-turbo | whisper-large-v3
+# API key Groq chỉ lưu trong ~/.config/agent-secrets/groq.apikey (quyền 600), không ghi vào TOML.
+elevenlabs_model = "scribe_v2"       # scribe_v2 | scribe_v1 (dùng chung elevenlabs.apikey)
+language = "vi"                      # vi | "" (tự nhận mix Việt–Anh) | en
+model = "asr-vi-int8-2025-04-20"     # thư mục Zipformer hoặc Whisper ONNX trong models_dir
+hotwords_score = 1.5                 # ưu tiên cụm từ trong thư viện câu mẫu (chỉ Zipformer); 0 là tắt
+unload_after_s = 300                 # bỏ model khỏi RAM sau 5 phút không dùng; 0 là giữ luôn
 
 [audio.tts]
 mode = "auto"                        # auto (Online + Offline) | online | offline (Chỉ Offline)
@@ -202,6 +209,20 @@ Bảng này cho thấy vì sao mặc định phải có nhiều cách viết: c�
   giữ lại, áp khi xong; `Paused` thì dừng ghi luôn.
 - `Paused`: dừng luồng thu, biểu tượng micro của GNOME tắt.
 - Rút micro ra thì phát `Error` và cứ 2 s thử mở lại.
+
+**Nhận dạng mix Việt–Anh (ASR đa nguồn).** Mặc định `mode = "offline"` với `asr-vi-int8-2025-04-20` (57 MB, cực nhẹ,
+nhanh cho tiếng Việt thuần). Khi hay nói xen tiếng Anh có thể chọn:
+
+- **Offline Whisper ONNX** (chạy trực tiếp qua `sherpa-onnx` trong Rust, không cần Python): tải thêm bằng
+  `scripts/fetch-models.sh --whisper-base` (~198 MB, nhẹ cho laptop), `--whisper-small` hoặc `--whisper-turbo`
+  (~538 MB, chính xác nhất offline). `Transcriber` tự phân biệt thư mục Zipformer (có `joiner*.onnx`) với Whisper
+  (có `*encoder*.onnx` + `*decoder*.onnx` + `*tokens.txt`).
+- **Online `mode = "auto"`** (`online_asr.rs`, thuần Rust gửi WAV 16-bit multipart; `Barge` luôn chạy offline để nhanh
+  và tiết kiệm quota; lỗi/hết quota tự rơi về offline với cooldown 30 s):
+  - **Groq Whisper** (`whisper-large-v3-turbo`, `whisper-large-v3`): gói miễn phí không cần thẻ tại
+    `console.groq.com`. API key chỉ lưu tại `~/.config/agent-secrets/groq.apikey` (`0700`/`0600`).
+  - **ElevenLabs Scribe** (`scribe_v2`, `scribe_v1`): dùng chung `~/.config/agent-secrets/elevenlabs.apikey` (API key
+    cần bật quyền `speech_to_text`).
 
 ## Đọc thành tiếng
 

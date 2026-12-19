@@ -585,9 +585,28 @@ impl Core {
         if let Some(t) = self.turn.as_mut() {
             t.layer = Some(2);
         }
-        if !self.cfg.agent_enabled || !self.p.agent.available() {
+        if !self.cfg.agent_enabled {
             self.finish("no_match");
             return self.say_done("Chưa có lệnh này", 2);
+        }
+        if !self.p.agent.available() {
+            self.finish("no_agent");
+            let guide = "Câu này nằm ngoài từ điển lệnh nhanh (lớp 1), nhưng máy chưa cài CLI agent lớp 2 nào.\n\nHãy cài ít nhất một trợ lý CLI hỗ trợ (**Claude Code**, **omp** hoặc **Antigravity**) rồi chọn trong **Cài đặt → Trợ lý**.";
+            self.ui(UiMsg::ReplyDelta(guide.to_owned()));
+            self.set_state(
+                St::Done,
+                vec![
+                    ("layer", UiVal::U32(2)),
+                    ("transcript", UiVal::Str(text)),
+                    ("message", UiVal::Str("Chưa cài trợ lý CLI lớp 2".into())),
+                    ("icon", UiVal::Str("dialog-information-symbolic".into())),
+                ],
+            );
+            self.arm(TimerKind::Hide, self.cfg.reply_hide_min.max(Duration::from_secs(10)));
+            self.speak(
+                "Câu này nằm ngoài từ điển lệnh nhanh. Hãy cài ít nhất một trợ lý CLI như Claude Code, omp hoặc Antigravity.",
+            );
+            return;
         }
         let label = self.p.agent.label();
         self.set_state(
@@ -1362,6 +1381,14 @@ Recall: { builtin: recall }
             self.core.handle(Input::Audio(AudioEvt::Utterance { text: text.into() }));
         }
 
+        fn take_ui(&mut self) -> Vec<UiMsg> {
+            let mut out = Vec::new();
+            while let Ok(msg) = self.ui.try_recv() {
+                out.push(msg);
+            }
+            out
+        }
+
         /// Chạy các input nội bộ (hẹn giờ, hành động xong) cho tới khi hết trong `ms`.
         async fn pump(&mut self, ms: u64) {
             let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
@@ -1937,9 +1964,23 @@ Recall: { builtin: recall }
     #[tokio::test]
     async fn no_agent_means_short_notice() {
         let mut h = H::new(false);
+        h.core.cfg.agent_enabled = false;
         h.core.handle(Input::Activate);
         h.say("viết thơ");
         assert_eq!(h.core.state(), "done");
+        let msgs = h.take_ui();
+        assert!(msgs.iter().any(|m| matches!(m, UiMsg::State { data, .. } if data.iter().any(|(k, v)| *k == "message" && matches!(v, UiVal::Str(s) if s == "Chưa có lệnh này")))));
+    }
+
+    #[tokio::test]
+    async fn missing_cli_agent_guides_user_to_install() {
+        let mut h = H::new(false);
+        h.core.handle(Input::Activate);
+        h.say("viết thơ");
+        assert_eq!(h.core.state(), "done");
+        let msgs = h.take_ui();
+        assert!(msgs.iter().any(|m| matches!(m, UiMsg::ReplyDelta(t) if t.contains("Claude Code") && t.contains("omp") && t.contains("Antigravity"))), "{msgs:?}");
+        assert!(msgs.iter().any(|m| matches!(m, UiMsg::State { data, .. } if data.iter().any(|(k, v)| *k == "message" && matches!(v, UiVal::Str(s) if s == "Chưa cài trợ lý CLI lớp 2")))));
     }
 
     #[tokio::test]

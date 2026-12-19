@@ -138,7 +138,7 @@ Script dừng ở lỗi đầu tiên và in tiêu đề từng bước. CI chạ
 1. Sửa `version` trong `[workspace.package]` của `Cargo.toml`.
 2. Cập nhật `CHANGELOG.md`: chuyển mục `[Unreleased]` thành mục version mới kèm ngày.
 3. Commit, rồi đẩy tag: `git tag vX.Y.Z && git push origin vX.Y.Z`.
-4. Workflow `release.yml` chạy khi có tag `v*`: kiểm, đóng gói, tạo GitHub Release kèm file tải về.
+4. Workflow `release.yml` chạy khi push lên nhánh `release` hoặc tag `v*`: kiểm nhanh, gọi `scripts/package-release.sh` (tạo `.tar.gz`, extension `.zip` kèm `prefs`, `.deb` qua `package-deb.sh`, `.AppImage` qua `package-appimage.sh` và `SHA256SUMS`), rồi tạo/cập nhật GitHub Release.
 
 ## Ảnh trong README
 

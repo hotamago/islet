@@ -110,7 +110,7 @@ gsettings --schemadir $S set org.gnome.shell.extensions.islet top-offset 12
 |---|---|
 | `prefs/client.js` | `SettingsClient`: bọc interface `io.github.hotamago.Islet1.Settings` bằng `Gio.DBusProxy`, chỉ gọi async, theo dõi daemon có chạy không |
 | `prefs/agentPage.js` | Trợ lý: agent lớp 2, chế độ YOLO, model, effort, phiên |
-| `prefs/speechPage.js` | Giọng đọc: chế độ `Online + Offline` / `Chỉ Offline`, Edge Neural, ElevenLabs (API key, model, voice ID), Google Translate, VieNeu-TTS v3 Turbo, Piper, nút Nghe thử |
+| `prefs/speechPage.js` | Giọng nói (ASR + TTS): chế độ nhận dạng (`Chỉ Offline` mặc định / `Online + Offline`), model offline Zipformer/Whisper, Groq Whisper, ElevenLabs Scribe; giọng đọc Edge Neural, ElevenLabs, Google Translate, VieNeu-TTS v3 Turbo, Piper, nút Nghe thử |
 | `prefs/wakePage.js` | Từ đánh thức: mẫu giọng, cách viết, ngưỡng, nghe thử |
 | `prefs/appearancePage.js` | Giao diện: màu, mèo Neko / quả cầu Orb, biểu tượng thanh trên cùng, vị trí, phím tắt (GSettings) |
 

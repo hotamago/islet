@@ -13,6 +13,7 @@
   <img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="Giấy phép MIT">
   <img src="https://img.shields.io/badge/GNOME-50-4a86cf.svg" alt="GNOME 50">
   <img src="https://img.shields.io/badge/rust-1.90%2B-dea584.svg" alt="Rust 1.90+">
+  <a href="https://ko-fi.com/hotamago"><img src="https://img.shields.io/badge/Ko--fi-hotamago-ff5e5b?logo=ko-fi&amp;logoColor=white" alt="Ủng hộ trên Ko-fi"></a>
 </p>
 
 <p align="center">
@@ -119,6 +120,26 @@ flowchart LR
 
 ## Cài đặt
 
+### Cài nhanh một lệnh (khuyên dùng cho người dùng mới)
+
+Tự động cài gói hệ thống, tải bản phát hành mới nhất, tải model, cài giọng đọc Edge Neural & VieNeu-TTS v3 Turbo,
+bật extension GNOME Shell và khởi động daemon (tự dùng `/data/ai/islet` nếu có `/data`, ngược lại `~/.local/share/islet`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hotamago/islet/main/scripts/install-all.sh | bash
+```
+
+Ngoài ra, mỗi lần cập nhật nhánh `release` GitHub Actions sẽ tự xuất sẵn gói **`.deb`**, **`.AppImage`**, tarball và
+extension zip tại [Releases](https://github.com/hotamago/islet/releases):
+
+- **Gói `.deb` (Ubuntu/Debian):** `sudo apt install ./islet_*_amd64.deb` rồi chạy `islet-setup` bằng user thường.
+- **Gói `.AppImage`:** `chmod +x Islet-*-x86_64.AppImage && ./Islet-*-x86_64.AppImage` (chạy cài đặt cho user hiện tại).
+
+> **Lưu ý:** nếu máy chưa cài CLI agent lớp 2 nào (`claude`, `omp`, `agy`), các lệnh nhanh cục bộ (lớp 1) vẫn chạy bình
+> thường; khi nói câu ngoài từ điển, hòn đảo sẽ hiện thông báo nhắc cài ít nhất một CLI agent hỗ trợ.
+
+### Cài thủ công từ mã nguồn
+
 1. Tải model cục bộ. Script tải KWS, VAD, ASR tiếng Việt và giọng đọc Piper về `/data/ai/islet/models`.
 
    ```sh
@@ -156,7 +177,7 @@ Mở cửa sổ cài đặt bằng `gnome-extensions prefs islet@hotamago.github
 Extensions:
 
 - **Trợ lý:** chọn agent lớp 2, chế độ YOLO, model, effort và phiên.
-- **Giọng đọc:** chọn `Online + Offline` hoặc `Chỉ Offline`, nhà cung cấp online (Edge Neural, ElevenLabs kèm API key/model/voice ID, Google Translate), nhà cung cấp offline (VieNeu-TTS v3 Turbo `Trúc Ly`/`Ngọc Huyền` hoặc Piper), và nút **Nghe thử**.
+- **Giọng nói:** gồm cả **Nhận dạng giọng nói (ASR)** (`Chỉ Offline` mặc định với Zipformer VI, có thể thêm Whisper Base/Turbo bằng `scripts/fetch-models.sh --whisper-base` / `--whisper-turbo`, hoặc bật `Online + Offline` với **Groq Whisper** miễn phí / **ElevenLabs Scribe**) và **Giọng đọc (TTS)** (`Online + Offline` hoặc `Chỉ Offline`, Edge Neural, ElevenLabs kèm API key/model/voice ID, Google Translate, VieNeu-TTS v3 Turbo `Trúc Ly`/`Ngọc Huyền` hoặc Piper, và nút **Nghe thử**).
 - **Từ đánh thức:** ghi mẫu giọng, sửa cách viết, chỉnh ngưỡng và nghe thử.
 - **Giao diện:** chọn màu (tự động / tối / sáng), biểu tượng (mèo Neko / quả cầu Orb), bật/tắt biểu tượng thanh trên cùng, vị trí và phím tắt.
 
@@ -209,7 +230,8 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 | Đường dẫn | Là gì |
 |---|---|
 | `~/.config/islet/config.toml` | Cấu hình người dùng. Mẫu ở `data/config.example.toml` |
-| `~/.config/agent-secrets/elevenlabs.apikey` | API key ElevenLabs (nếu dùng; thư mục `700`, file `600`, không lưu trong TOML/SQLite) |
+| `~/.config/agent-secrets/elevenlabs.apikey` | API key ElevenLabs cho TTS và Scribe STT (nếu dùng; thư mục `700`, file `600`, không lưu trong TOML/SQLite) |
+| `~/.config/agent-secrets/groq.apikey` | API key Groq Whisper STT miễn phí (nếu dùng; thư mục `700`, file `600`, không lưu trong TOML/SQLite) |
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim theo agent, cài đặt chỉnh trong cửa sổ cài đặt (gồm YOLO và giọng đọc), nhật ký các lần gọi |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc Piper |
 | `/data/ai/islet/venv-tts` | Môi trường Python dùng chung cho Edge Neural và VieNeu-TTS v3 Turbo |
@@ -283,6 +305,10 @@ Daemon chạy dưới systemd --user. Khởi động lại bằng `systemctl --u
 ## Đóng góp
 
 Báo lỗi, thêm câu lệnh tiếng Việt, sửa code: xem `CONTRIBUTING.md`. Dựng và chạy thử: `docs/development.md`.
+
+## Ủng hộ
+
+Nếu Islet hữu ích với bạn, có thể mời mình một ly cà phê qua [Ko-fi](https://ko-fi.com/hotamago).
 
 ## Giấy phép
 
