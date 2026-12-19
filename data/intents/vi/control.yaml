@@ -40,9 +40,9 @@ intents:
   Help:
     data:
       - sentences:
-          - "(bạn|em|xbot|có) [có thể] làm được (gì|những gì)"
+          - "(bạn|em|neko|nê cô|có) [có thể] làm được (gì|những gì)"
           - "[có] (gì|những gì) làm được"
-          - "(bạn|em|xbot) (biết|có thể) làm (gì|những gì)"
+          - "(bạn|em|neko|nê cô) (biết|có thể) làm (gì|những gì)"
           - "[có] [(những|các)] lệnh (gì|nào)"
           - "(danh sách|liệt kê) [các|những] lệnh"
           - "(trợ giúp|hướng dẫn|hướng dẫn sử dụng|giúp đỡ|help)"

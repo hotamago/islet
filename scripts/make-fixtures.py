@@ -54,8 +54,9 @@ VI_SENTENCES = [
     ("hoi_thoi_tiet", "hôm nay thời tiết ở hà nội thế nào"),
 ]
 EN_SENTENCES = [
-    ("wake_hey_x_bot", "hey ex bot"),
-    ("wake_hey_xbot", "hey xbot"),
+    ("wake_hey_neko", "hey neko"),
+    ("wake_okay_neko", "okay neko"),
+    ("wake_hi_neko", "hi neko"),
     ("neg_hey_robot", "hey robot"),
     ("neg_hello_world", "hello world"),
     ("neg_box_shop", "the box shop is open"),
@@ -131,7 +132,7 @@ def fixtures(out: Path) -> list[str]:
             write(out, f, [s])
             kind = "wake" if name.startswith("wake") else "neg"
             rows.append(f"{f}.wav\t{kind}\t{v[0]}\t{text}")
-            if name == "wake_hey_x_bot":
+            if name == "wake_hey_neko":
                 wakes.append((v[0], s))
     for v in VI_VOICES:
         for name, text in VI_SENTENCES:

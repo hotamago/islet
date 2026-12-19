@@ -1,7 +1,7 @@
 //! Đọc file `bpe.model` (SentencePiece) và tách từ theo thuật toán unigram.
 //!
 //! sherpa-onnx không tự tách từ khoá cho KWS, nên Islet tách ở đây: người dùng ghi từ khoá bằng chữ thường
-//! ("HEY X BOT") thay vì chuỗi token. Chỉ hỗ trợ đúng phần các model của sherpa-onnx dùng: model unigram,
+//! ("HEY NEKO") thay vì chuỗi token. Chỉ hỗ trợ đúng phần các model của sherpa-onnx dùng: model unigram,
 //! chuẩn hoá NFKC, thêm "▁" ở đầu. Kết quả khớp `sentencepiece` gốc (có test đối chiếu).
 
 use std::collections::HashMap;

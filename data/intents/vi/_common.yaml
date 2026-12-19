@@ -34,7 +34,8 @@ skip_words:
   - này
   - hey
   - hây
-  - xbot
+  - neko
+  - neco
   # Đại từ và "cho" hay đi kèm lời nhờ ("chụp màn hình cho tôi", "bạn tắt tiếng đi").
   - cho
   - tôi
@@ -46,7 +47,7 @@ skip_words:
 
 expansion_rules:
   # Lời lẽ lịch sự đứng đầu câu.
-  lịch_sự: "(làm ơn|giúp tôi|giúp mình|giúp em|giúp anh|cho tôi|cho mình|cho em|cho anh|hãy|bạn|bạn ơi|em ơi|xbot ơi|xbot)"
+  lịch_sự: "(làm ơn|giúp tôi|giúp mình|giúp em|giúp anh|cho tôi|cho mình|cho em|cho anh|hãy|bạn|bạn ơi|em ơi|neko ơi|neko|nê cô ơi|nê cô)"
   màn_hình: "(màn hình|desktop|screen)"
   cửa_sổ: "(cửa sổ|window|ứng dụng|app|chương trình)"
   máy: "(máy|máy tính|laptop|pc|máy bàn)"

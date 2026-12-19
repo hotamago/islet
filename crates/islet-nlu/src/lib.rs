@@ -14,7 +14,7 @@
 //!       - sentences: ["[xin] chào {name}"]
 //! lists:
 //!   name:
-//!     values: ["xbot", { in: "(bạn|cậu)", out: "you" }]
+//!     values: ["neko", { in: "(bạn|cậu)", out: "you" }]
 //! "#;
 //! let nlu = Nlu::from_yaml_sources(&[("vd", yaml)]).unwrap();
 //! let m = nlu.recognize("Xin chào bạn!").unwrap();

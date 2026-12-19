@@ -1,7 +1,7 @@
 //! Đánh giá KWS và ASR trên một thư mục wav có `manifest.tsv` (mặc định `tests/fixtures`).
 //!
 //! ```sh
-//! cargo run -p islet-audio --release --example eval -- [--asr MODEL] [--kws MODEL] [--keyword "HEY X BOT"]...
+//! cargo run -p islet-audio --release --example eval -- [--asr MODEL] [--kws MODEL] [--keyword "HEY NEKO"]...
 //!     [--threshold 0.25] [--hotwords "chụp màn hình,tắt âm thanh"] [THƯ_MỤC]
 //! ```
 //! Cột `kind` của manifest: `wake` (phải bắt), `neg` (không được bắt), `vi` (câu tiếng Việt: chấm ASR, không được

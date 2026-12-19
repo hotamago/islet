@@ -63,9 +63,12 @@ fn spm_matches_reference_sentencepiece() {
     let Some(cfg) = config() else { return };
     // Kết quả tham chiếu lấy từ thư viện sentencepiece gốc (Python).
     let kws = SpmModel::load(&cfg.models_dir.join(&cfg.wake.model).join("bpe.model")).unwrap();
-    for (text, want) in
-        [("HEY X BOT", "▁HE Y ▁ X ▁BO T"), ("HEY EX BOT", "▁HE Y ▁EX ▁BO T"), ("HEY XBOT", "▁HE Y ▁ X B O T")]
-    {
+    for (text, want) in [
+        ("HEY NEKO", "▁HE Y ▁NE K O"),
+        ("OKAY NEKO", "▁OKAY ▁NE K O"),
+        ("HIGH NEGO", "▁HIGH ▁NE G O"),
+        ("HEY NECK", "▁HE Y ▁NE CK"),
+    ] {
         assert_eq!(kws.encode(text).join(" "), want, "{text}");
     }
     let asr = SpmModel::load(&cfg.models_dir.join(&cfg.asr.model).join("bpe.model")).unwrap();
@@ -94,8 +97,7 @@ fn wake_word_fires_only_on_wake_fixtures() {
             pos += c.len() as u64;
             hit |= det.accept(c, pos).is_some();
         }
-        // "hey xbot" viết liền: TTS đọc thành "ksbot", không coi là bắt buộc.
-        let must = matches!(kind.as_str(), "combo" | "silent") || file.starts_with("en_wake_hey_x_bot");
+        let must = matches!(kind.as_str(), "combo" | "silent") || file.starts_with("en_wake_");
         let must_not = matches!(kind.as_str(), "neg" | "vi");
         if (must && !hit) || (must_not && hit) {
             wrong.push(format!("{file} ({kind}) bắt={hit}"));

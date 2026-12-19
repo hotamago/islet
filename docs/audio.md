@@ -5,7 +5,7 @@ tĩnh), thu âm và phát bằng `cpal`. Không gửi âm thanh đi đâu.
 
 ```
 micro (Pulse của PipeWire, đoạn 100 ms, 16 kHz mono; ưu tiên nguồn khử vọng "Islet echo-cancel")
-  └─> cổng VAD Silero ──có tiếng nói──> KWS "hey xbot" ──bắt được──> chế độ Listen
+  └─> cổng VAD Silero ──có tiếng nói──> KWS "hey neko" ──bắt được──> chế độ Listen
                                                                      └─> VAD cắt câu ─> ASR tiếng Việt ─> Utterance
 
 câu cần đọc ─> libespeak-ng (âm vị IPA) ─> VITS vais1000 (22,05 kHz) ─> loa mặc định   (từng câu, nối tiếp)
@@ -17,7 +17,7 @@ Tải bằng `scripts/fetch-models.sh` về `/data/ai/islet/models` (kiểm sha2
 
 | Việc | Model mặc định | Vì sao |
 |---|---|---|
-| Từ đánh thức | `kws-gigaspeech-3.3M` (zipformer streaming, BPE tiếng Anh) | Bắt đủ 6/6 mẫu "hey ex bot"; bản `kws-zh-en-3M` (âm vị) bỏ sót 6/8 |
+| Từ đánh thức | `kws-gigaspeech-3.3M` (zipformer streaming, BPE tiếng Anh) | Bắt 10/10 mẫu TTS "hey / hi / okay neko" và 14/15 lần đọc giọng Việt thật (với các cách viết ở dưới); bản `kws-zh-en-3M` (âm vị) bỏ sót 6/8 mẫu của từ cũ "hey ex bot" |
 | Cắt câu | `vad-silero` (`silero_vad.onnx`) | Chỉ tốn 0,17 % một nhân khi chạy liên tục |
 | Nhận dạng | `asr-vi-int8-2025-04-20` (zipformer offline, 70 nghìn giờ tiếng Việt) | 27/45 câu lệnh đúng nguyên văn, bản `asr-vi-30M-int8` 24/45 |
 | Đọc thành tiếng | `tts-vi-vais1000` (Piper `vi_VN-vais1000-medium`, int8, CC BY 4.0) | Rõ dấu nhất trong ba giọng Piper tiếng Việt; chính ASR ở trên nghe lại đúng nguyên văn phần lớn câu |
@@ -40,8 +40,8 @@ buffer_ms = 100             # đoạn thu; ngắn hơn thì trễ ít hơn nhưn
 prefer_aec = true           # không ghi device: dùng nguồn "Islet echo-cancel" nếu có, không thì nguồn mặc định
 
 [audio.wake]
-keywords = ["HEY X BOT", "HEY EX BOT", "HEY XBOT"]
-threshold = 0.25            # thấp: dễ bắt hơn, dễ bắt nhầm hơn
+keywords = ["HEY NEKO", "HEY NECK", "HIGH NEGO", "OK NECO", ...]   # mặc định: 5 lời gọi × 7 cách nghe "neko", xem dưới
+threshold = 0.3             # thấp: dễ bắt hơn, dễ bắt nhầm hơn
 vad_gate = true             # chỉ chạy KWS khi có tiếng nói
 
 [audio.vad]
@@ -62,26 +62,43 @@ unload_after_s = 300        # bỏ giọng khỏi RAM sau 5 phút không đọc;
 ```
 
 **Từ đánh thức** ghi bằng chữ; Islet tự tách thành token của model KWS (SentencePiece cho model BPE, từ điển phát âm cho
-model âm vị). Mỗi cách viết cho ra một chuỗi token khác nhau ("HEY X BOT" là `▁HE Y ▁ X ▁BO T`, "HEY XBOT" là
-`▁HE Y ▁ X B O T`), nên ghi vài cách viết thì bắt được nhiều cách đọc hơn. Muốn thử cách đọc lạ thì ghi thẳng token:
+model âm vị). Mỗi cách viết cho ra một chuỗi token khác nhau ("HEY NEKO" là `▁HE Y ▁NE K O`, "HEY NECK" là
+`▁HE Y ▁NE CK`), nên ghi vài cách viết thì bắt được nhiều cách đọc hơn. Muốn thử cách đọc lạ thì ghi thẳng token:
 
 ```toml
 [audio.wake]
 keywords = [
-  "HEY X BOT",
-  { phrase = "hey ích bót", tokens = "▁HE Y ▁I CH ▁BO T", threshold = 0.2 },
+  "HEY NEKO",
+  { phrase = "hây nê cô", tokens = "▁HE Y ▁NE CK", threshold = 0.2 },
 ]
 ```
 
 Token phải có trong `tokens.txt` của model, không có thì daemon báo lỗi ngay lúc khởi động.
 
-**Bắt nhầm nhiều:** tăng `threshold` (0,3–0,4) hoặc bỏ bớt cách viết. **Hay bị lỡ:** giảm `threshold` (0,15), thêm cách
+**Bắt nhầm nhiều:** tăng `threshold` (0,35–0,4) hoặc bỏ bớt cách viết. **Hay bị lỡ:** giảm `threshold` (0,2), thêm cách
 viết, hoặc đặt `vad_gate = false` nếu lỡ là do âm đầu bị nuốt.
+
+**Vì sao mặc định có nhiều cách viết.** Model KWS học tiếng Anh. Giọng Việt đọc "hey xbot" (từ cũ) ra 0/14 lần, đọc
+"hey neko" với đúng cách viết chuẩn cũng chỉ 0–1/15, hạ ngưỡng hay tăng `boost` không giúp: model không đi qua chuỗi token
+`▁NE K O`. Giải mã chính các lần đọc đó bằng model KWS như một bộ nhận dạng streaming thường thì thấy nó nghe "nê cô"
+thành `▁NE CK`, `▁NE G O`, `▁N IC K`, `▁NE CO`, `▁NA K O`, và "hai" thành `▁HIGH`. Mặc định vì thế ghép 5 lời gọi (HEY,
+HI, HIGH, OKAY, OK) với 7 cách nghe (NEKO, NECK, NEGO, NECO, NICK, NICKO, NAKO), ngưỡng 0,3:
+
+| Bộ thử | Kết quả |
+|---|---|
+| 15 lần đọc "hey / ok / hi neko" giọng Việt thật | bắt 14 |
+| 14 lần đọc "hey xbot" và 3 câu tiếng Việt của cùng người | không bắt nhầm |
+| `tests/fixtures`: 10 mẫu có từ đánh thức, 53 mẫu không có | bắt 10/10, không bắt nhầm |
+| 2 phút lời nói tổng hợp tiếng Việt và tiếng Anh (`make-fixtures.py --long`) | không bắt nhầm |
+
+Đổi lại, câu tiếng Anh như "hey Nick" hay "okay, neck…" cũng đánh thức. Giọng khác hẳn mà hay bị lỡ thì làm lại cách trên
+với giọng mình: ghi vài lần đọc, giải mã bằng model KWS (`OnlineRecognizer.from_transducer` của sherpa-onnx với
+encoder, decoder, joiner, `tokens.txt` trong thư mục model), thêm các chuỗi token hay gặp vào `keywords`.
 
 ## Hành vi của engine
 
 - `WaitWake`: chỉ VAD chạy; có tiếng nói thì KWS nhận cả 1 s trước đó. Bắt được từ khoá thì phát `Wake`, tự sang
-  `Listen` và cắt câu bắt đầu ngay sau từ khoá, nên nói liền "hey xbot chụp màn hình" vẫn được.
+  `Listen` và cắt câu bắt đầu ngay sau từ khoá, nên nói liền "hey neko chụp màn hình" vẫn được.
 - `Listen`: phát `Level` (25 lần/giây), `SpeechStart`, rồi `Utterance` khi nói xong và tự về `WaitWake`. Không nói gì
   trong `no_speech_timeout_ms` thì phát `NoSpeech`. Câu chỉ toàn tiếng ồn (ASR ra chữ rỗng) thì nghe tiếp.
 - `Barge`: nhận dạng mọi câu nói, gửi `Utterance { mode: Barge }` để daemon xét có phải câu huỷ không; không tự đổi chế độ.
@@ -100,7 +117,7 @@ phần 200 ms VAD lấy lùi lúc bắt đầu nghe, nên câu trả lời đầ
 giống Piper, kể cả đọc số ("20%" là "hai mươi phần trăm"). Thiếu thư viện thì bộ đọc tắt, phần còn lại vẫn chạy.
 
 **Khử vọng.** Loa và micro cùng mở thì tiếng đọc lọt vào micro. Trong lúc đọc daemon chỉ dò từ đánh thức, nhưng để "hey
-xbot" vẫn bắt được khi loa đang phát, nên cài module khử vọng WebRTC của PipeWire:
+neko" vẫn bắt được khi loa đang phát, nên cài module khử vọng WebRTC của PipeWire:
 `packaging/pipewire/islet-echo-cancel.conf` chép vào `~/.config/pipewire/pipewire.conf.d/` (`scripts/install.sh` làm
 sẵn, `--no-aec` để bỏ). Nó tạo nguồn "Islet echo-cancel" lấy tham chiếu từ monitor của loa mặc định, nên không phải đổi
 loa của app nào. Nguồn mặc định của máy không đổi; chỉ Islet dùng nguồn này. Tắt tự chỉnh âm lượng và lọc ồn để tiếng
@@ -160,7 +177,7 @@ Phần lớn CPU lúc chờ là của host Pulse trong `cpal` (luồng hỏi đ�
   mẫu phải chịu được kiểu sai này. Độ chính xác với giọng thật chưa đo.
 - **"hủy" một tiếng** rất khó nhận dạng khi đứng một mình (TTS: ra "bởi", "bưởi"). Nên để câu huỷ có hai tiếng trở lên
   trong thư viện câu mẫu ("hủy bỏ", "thôi dừng lại", "dừng lại") và cho phép nói lại từ đánh thức để huỷ.
-- **Từ đánh thức dùng model tiếng Anh.** Chưa thử với giọng Việt đọc "hey xbot"; nếu hay lỡ thì thêm cách viết theo
-  cách đọc thật (mục cấu hình ở trên) hoặc giảm ngưỡng.
+- **Từ đánh thức dùng model tiếng Anh.** Cách viết mặc định mới đo trên giọng một người; giọng khác có thể cần thêm cách
+  viết (mục cấu hình ở trên).
 - Không bị bắt nhầm trên khoảng 2 phút lời nói tổng hợp tiếng Việt và tiếng Anh. Tỉ lệ bắt nhầm mỗi giờ với âm thanh
   thật (phim, nhạc, hội thoại) chưa đo.

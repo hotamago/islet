@@ -15,7 +15,8 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ### Đổi
 
-- Trong lúc đọc, micro chỉ dò từ đánh thức; hòn đảo chờ đọc xong mới thu. "hey xbot", huỷ, Esc hay câu gõ mới cắt lời đọc ngay.
+- Từ đánh thức đổi từ "hey xbot" sang "hey neko" (cả "hi neko", "ok neko"). Model KWS tiếng Anh gần như không bắt được "hey xbot" đọc giọng Việt (0/14 đoạn giọng thật). Mặc định khai thêm các cách model nghe "nê cô" (NECK, NEGO, NICK, NECO, NAKO) ghép với HEY, HI, HIGH, OKAY, OK, ngưỡng 0,3: giọng thật bắt 14/15, không bắt nhầm trên các mẫu âm. Thư viện câu nhận "neko", "nê cô", "neco" làm lời gọi. Cấu hình cũ còn ghi `keywords` thì phải sửa tay (`data/config.example.toml`).
+- Trong lúc đọc, micro chỉ dò từ đánh thức; hòn đảo chờ đọc xong mới thu. "hey neko", huỷ, Esc hay câu gõ mới cắt lời đọc ngay.
 - `scripts/fetch-models.sh` tải cả giọng đọc trong bộ mặc định. Giọng đọc cần `libespeak-ng1` lúc chạy.
 
 ## [0.1.0] - 2026-12-19

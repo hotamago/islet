@@ -76,10 +76,17 @@ buffer_ms = 100
 prefer_aec = true
 
 [audio.wake]
-# Từ đánh thức, ghi bằng chữ. Vài cách viết thì bắt được nhiều cách đọc hơn.
-keywords = ["HEY X BOT", "HEY EX BOT", "HEY XBOT"]
-# Thấp: dễ bắt hơn và dễ bắt nhầm hơn. Bắt nhầm nhiều thì tăng lên 0.3–0.4.
-threshold = 0.25
+# Từ đánh thức "hey neko" (cả "hi neko", "ok neko"), ghi bằng chữ. Model KWS tiếng Anh nghe "nê cô" giọng Việt thành
+# NECK, NEGO, NICK, NECO, NAKO… nên mỗi lời gọi ghép với các cách nghe đó. Cách tìm cách viết hợp giọng mình: docs/audio.md
+keywords = [
+  "HEY NEKO", "HEY NECK", "HEY NEGO", "HEY NECO", "HEY NICK", "HEY NICKO", "HEY NAKO",
+  "HI NEKO", "HI NECK", "HI NEGO", "HI NECO", "HI NICK", "HI NICKO", "HI NAKO",
+  "HIGH NEKO", "HIGH NECK", "HIGH NEGO", "HIGH NECO", "HIGH NICK", "HIGH NICKO", "HIGH NAKO",
+  "OKAY NEKO", "OKAY NECK", "OKAY NEGO", "OKAY NECO", "OKAY NICK", "OKAY NICKO", "OKAY NAKO",
+  "OK NEKO", "OK NECK", "OK NEGO", "OK NECO", "OK NICK", "OK NICKO", "OK NAKO",
+]
+# Thấp: dễ bắt hơn và dễ bắt nhầm hơn. Bắt nhầm nhiều thì tăng lên 0.35–0.4.
+threshold = 0.3
 # Chỉ chạy dò từ đánh thức khi có tiếng nói (tiết kiệm CPU).
 vad_gate = true
 

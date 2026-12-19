@@ -5,7 +5,7 @@
 <h1 align="center">Islet</h1>
 
 <p align="center">
-  Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey xbot" hoặc phím tắt, một hòn đảo nhỏ thả xuống từ mép trên màn hình.
+  Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey neko" hoặc phím tắt, một hòn đảo nhỏ thả xuống từ mép trên màn hình.
 </p>
 
 <p align="center">
@@ -24,7 +24,7 @@
 - ⚡ **Lệnh nhanh cục bộ:** nhận dạng tiếng Việt, khớp câu mẫu và đọc thành tiếng chạy ngay trên máy, không cần mạng.
 - 🤖 **Claude Code lớp 2:** câu không khớp lớp 1 được chuyển cho một phiên Claude Code cố định.
 - 🔊 **Đọc thành tiếng:** kết quả lớp 1, câu hỏi lại và đoạn đầu câu trả lời được đọc bằng giọng chạy cục bộ.
-- 🛑 **Huỷ mọi lúc:** nói "huỷ", bấm Esc hay nút đóng. Đang đọc thì nói "hey xbot" để cắt lời.
+- 🛑 **Huỷ mọi lúc:** nói "huỷ", bấm Esc hay nút đóng. Đang đọc thì nói "hey neko" để cắt lời.
 - 🔒 **Riêng tư:** âm thanh xử lý cục bộ, chỉ câu rơi xuống lớp 2 mới được gửi lên Claude.
 
 ## Ảnh chụp
@@ -50,7 +50,7 @@ Một lần gọi đi qua các bước sau.
 
 ```mermaid
 flowchart TD
-    call["Gọi: hey xbot hoặc phím tắt"] --> listen["Nghe, cắt câu khi im lặng (VAD)"]
+    call["Gọi: hey neko hoặc phím tắt"] --> listen["Nghe, cắt câu khi im lặng (VAD)"]
     listen --> asr["Nhận dạng tiếng Việt, chạy cục bộ (ASR)"]
     asr --> match["Khớp câu mẫu (lớp 1)"]
     match -->|"khớp"| layer1["Chạy hành động, hiện và đọc kết quả ngắn"]
@@ -112,7 +112,7 @@ flowchart LR
    ```
 
    Thêm `--no-start` nếu chưa muốn bật daemon, `--no-aec` nếu không muốn cài module khử vọng. Module khử vọng giúp
-   "hey xbot" vẫn bắt được khi loa đang đọc; nó có hiệu lực sau khi đăng nhập lại.
+   "hey neko" vẫn bắt được khi loa đang đọc; nó có hiệu lực sau khi đăng nhập lại.
 
 3. Bật extension. `install.sh` đã chép extension qua `scripts/install-extension.sh`.
 
@@ -126,7 +126,7 @@ flowchart LR
 
 ## Dùng
 
-Gọi bằng "hey xbot" hoặc phím tắt. Phím tắt mặc định là Super+Alt+Space, đổi trong cài đặt extension.
+Gọi bằng "hey neko" (hay "hi neko", "ok neko") hoặc phím tắt. Phím tắt mặc định là Super+Alt+Space, đổi trong cài đặt extension.
 
 Nói câu lệnh. Vài ví dụ lớp 1:
 
@@ -139,13 +139,13 @@ Nói câu lệnh. Vài ví dụ lớp 1:
 
 Lệnh nguy hiểm như tắt máy, khởi động lại, đăng xuất thì hòn đảo hỏi lại trước. Trả lời bằng giọng hoặc bấm.
 
-Huỷ được: nói "huỷ", bấm Esc, hoặc bấm nút đóng. Lúc đang đọc thì "hey xbot", Esc hay nút đóng cắt tiếng; nói "huỷ"
+Huỷ được: nói "huỷ", bấm Esc, hoặc bấm nút đóng. Lúc đang đọc thì "hey neko", Esc hay nút đóng cắt tiếng; nói "huỷ"
 dùng được khi không đọc.
 
 Câu không khớp lớp 1 thì sang lớp 2. Hòn đảo hiện câu sẽ gửi trong 1,2 s. Huỷ trong lúc đó thì câu không được gửi.
 
 Lượt gọi bằng giọng nói được đọc thành tiếng: kết quả lớp 1, câu hỏi lại, và đoạn đầu câu trả lời của Claude (thẻ vẫn
-hiện đủ). Lượt gõ chữ thì không đọc. Nói "hey xbot", bấm Esc hay nút đóng để cắt lời đọc. Tắt hẳn bằng
+hiện đủ). Lượt gõ chữ thì không đọc. Nói "hey neko", bấm Esc hay nút đóng để cắt lời đọc. Tắt hẳn bằng
 `[speech] enabled = false` trong cấu hình.
 
 ## Lệnh CLI

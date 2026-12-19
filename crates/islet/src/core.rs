@@ -751,7 +751,7 @@ impl Core {
         self.ui(UiMsg::State { state: name, data });
     }
 
-    /// Chế độ micro theo trạng thái. Đang đọc thì chỉ dò từ đánh thức: "hey xbot" vẫn ngắt được lời đọc, còn câu
+    /// Chế độ micro theo trạng thái. Đang đọc thì chỉ dò từ đánh thức: "hey neko" vẫn ngắt được lời đọc, còn câu
     /// đang đọc không bị nhận dạng thành lệnh (nhất là "đồng ý" lúc đang hỏi lại).
     fn wanted_audio_mode(&self) -> AudioMode {
         if self.speaking {

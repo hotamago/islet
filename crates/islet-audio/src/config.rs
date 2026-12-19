@@ -66,13 +66,13 @@ pub enum HostChoice {
     Alsa,
 }
 
-/// Một từ đánh thức. Trong TOML ghi được dạng chuỗi (`"HEY X BOT"`) hoặc bảng có ngưỡng riêng.
+/// Một từ đánh thức. Trong TOML ghi được dạng chuỗi (`"HEY NEKO"`) hoặc bảng có ngưỡng riêng.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Keyword {
     Phrase(String),
     Detailed {
-        /// Cụm từ, viết thường hay hoa đều được ("hey x bot").
+        /// Cụm từ, viết thường hay hoa đều được ("hey neko").
         phrase: String,
         /// Chuỗi token viết sẵn, bỏ qua bước tách tự động (để thử cách phát âm lạ).
         #[serde(default)]
@@ -100,7 +100,7 @@ impl Keyword {
 pub struct WakeConfig {
     pub model: String,
     pub keywords: Vec<Keyword>,
-    /// Ngưỡng chung (0..1). Mặc định của sherpa-onnx là 0.25.
+    /// Ngưỡng chung (0..1). Mặc định của sherpa-onnx là 0.25; Islet dùng 0.3 vì có nhiều cách viết từ đánh thức.
     pub threshold: f32,
     /// Điểm cộng chung.
     pub boost: f32,
@@ -111,13 +111,21 @@ pub struct WakeConfig {
     pub vad_gate: bool,
 }
 
+/// Lời gọi đứng trước tên: "hey neko", "hi neko", "ok neko". "HIGH" là cách model nghe "hai" của giọng Việt.
+const WAKE_GREETINGS: [&str; 5] = ["HEY", "HI", "HIGH", "OKAY", "OK"];
+/// Tên "neko" và các cách model KWS tiếng Anh nghe "nê cô" giọng Việt (giải mã giọng thật ra NECK, NEGO, NICK, NECO,
+/// NAKO). Mỗi lời gọi ghép với mọi cách nghe; chi tiết và số đo ở `docs/audio.md`.
+const WAKE_NAMES: [&str; 7] = ["NEKO", "NECK", "NEGO", "NECO", "NICK", "NICKO", "NAKO"];
+
 impl Default for WakeConfig {
     fn default() -> Self {
-        // Ba cách viết của "hey xbot" tách ra ba chuỗi token khác nhau, bắt được nhiều cách đọc hơn.
         Self {
             model: "kws-gigaspeech-3.3M".into(),
-            keywords: ["HEY X BOT", "HEY EX BOT", "HEY XBOT"].into_iter().map(|p| Keyword::Phrase(p.into())).collect(),
-            threshold: 0.25,
+            keywords: WAKE_GREETINGS
+                .iter()
+                .flat_map(|g| WAKE_NAMES.iter().map(move |n| Keyword::Phrase(format!("{g} {n}"))))
+                .collect(),
+            threshold: 0.3,
             boost: 1.0,
             num_threads: 1,
             variant: None,
@@ -225,7 +233,7 @@ mod tests {
             [input]
             device = "USB Audio"
             [wake]
-            keywords = ["HEY X BOT", { phrase = "hey ích bót", tokens = "▁HE Y ▁I CH ▁BO T", threshold = 0.2 }]
+            keywords = ["HEY NEKO", { phrase = "hây nê cô", tokens = "▁HE Y ▁NE CK", threshold = 0.2 }]
             [asr]
             unload_after_s = 0
             "#,
@@ -233,7 +241,7 @@ mod tests {
         .unwrap();
         assert_eq!(cfg.input.device.as_deref(), Some("USB Audio"));
         assert_eq!(cfg.input.buffer_ms, 100);
-        assert_eq!(cfg.wake.keywords[0], Keyword::Phrase("HEY X BOT".into()));
+        assert_eq!(cfg.wake.keywords[0], Keyword::Phrase("HEY NEKO".into()));
         assert!(matches!(
             &cfg.wake.keywords[1],
             Keyword::Detailed { tokens: Some(t), threshold: Some(_), .. } if t.starts_with("▁HE")

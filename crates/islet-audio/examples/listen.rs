@@ -1,7 +1,7 @@
 //! Chạy engine âm thanh và in sự kiện, để thử bằng giọng thật hoặc file.
 //!
 //! ```sh
-//! cargo run -p islet-audio --release --example listen                    # micro mặc định, chờ "hey xbot"
+//! cargo run -p islet-audio --release --example listen                    # micro mặc định, chờ "hey neko"
 //! cargo run -p islet-audio --release --example listen -- --listen        # nghe câu ngay, không cần gọi
 //! cargo run -p islet-audio --release --example listen -- --file a.wav    # chạy trên file
 //! cargo run -p islet-audio --release --example listen -- --devices       # liệt kê micro
@@ -60,7 +60,7 @@ fn main() -> Result<()> {
     let engine = Engine::start_with(cfg, input, mode, move |e| {
         let _ = tx.send(e);
     })?;
-    println!("đã nạp model sau {} ms; nói \"hey x bot\" rồi câu lệnh", t0.elapsed().as_millis());
+    println!("đã nạp model sau {} ms; nói \"hey neko\" rồi câu lệnh", t0.elapsed().as_millis());
     let start = Instant::now();
     let deadline = seconds.map(|s| start + Duration::from_secs(s));
     let mut last_level = Instant::now();

@@ -58,7 +58,7 @@ impl Tokenizer {
                         phrase: phrase.to_owned(),
                         reason: format!(
                             "từ \"{word}\" không có trong từ điển phát âm; tách thành từ quen hơn \
-                             (\"XBOT\" thành \"X BOT\") hoặc ghi `tokens`"
+                             (\"NEKO\" thành \"NECK O\") hoặc ghi `tokens`"
                         ),
                     })?;
                     let mut next = Vec::new();
@@ -171,8 +171,8 @@ mod tests {
 
     #[test]
     fn unknown_word_is_reported() {
-        let e = lex().tokenize("hey xbot").unwrap_err();
-        assert!(e.to_string().contains("XBOT"), "{e}");
+        let e = lex().tokenize("hey neko").unwrap_err();
+        assert!(e.to_string().contains("NEKO"), "{e}");
     }
 
     #[test]

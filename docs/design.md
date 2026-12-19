@@ -1,6 +1,6 @@
 # Thiết kế Islet
 
-Islet là trợ lý giọng nói cho GNOME. Gọi bằng từ đánh thức ("hey xbot") hoặc phím tắt, một "hòn đảo" nhỏ thả xuống
+Islet là trợ lý giọng nói cho GNOME. Gọi bằng từ đánh thức ("hey neko") hoặc phím tắt, một "hòn đảo" nhỏ thả xuống
 từ giữa mép trên màn hình, nghe câu lệnh rồi làm ngay (lớp 1) hoặc chuyển cho một phiên Claude Code cố định (lớp 2).
 Kết quả và đoạn đầu câu trả lời được đọc thành tiếng.
 
@@ -13,7 +13,7 @@ Kết quả và đoạn đầu câu trả lời được đọc thành tiếng.
   Claude.
 - **Thư viện câu là dữ liệu:** thêm lệnh mới bằng cách sửa YAML, không sửa code, trừ khi cần một loại hành động mới.
 - **Huỷ được ở mọi trạng thái:** nói "huỷ", bấm Esc, bấm vào nút đóng, hoặc hết thời gian chờ. Lúc đang đọc, micro
-  chỉ dò từ đánh thức nên nói "huỷ" không có tác dụng; dùng "hey xbot", Esc hay nút đóng để cắt tiếng.
+  chỉ dò từ đánh thức nên nói "huỷ" không có tác dụng; dùng "hey neko", Esc hay nút đóng để cắt tiếng.
 - **Chỉ GNOME Shell 50 trên Wayland.** Mutter không có layer-shell, nên app thường không ghim được một khung luôn nằm
   trên cùng ở giữa mép trên. Phần giao diện vì thế là extension GNOME Shell.
 
@@ -64,7 +64,7 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
    (`StateChanged("confirm")`).
 7. **Huỷ:** ở mọi trạng thái. Trong lúc Claude đang chạy, micro vẫn nghe ở chế độ "chen ngang": chỉ khớp nhóm câu huỷ.
    Nói lại từ đánh thức cũng huỷ việc đang làm và bắt đầu lượt mới. Lúc đang đọc, micro chỉ dò từ đánh thức nên nói
-   "huỷ" không có tác dụng; dùng "hey xbot", Esc hay nút đóng để cắt tiếng.
+   "huỷ" không có tác dụng; dùng "hey neko", Esc hay nút đóng để cắt tiếng.
 8. **Đọc thành tiếng:** kết quả lớp 1 và đoạn đầu câu trả lời của Claude được đọc; xem mục dưới.
 
 ## Đọc thành tiếng
@@ -97,7 +97,7 @@ Từ đánh thức vẫn bắt được khi loa đang phát nhờ module khử v
 nguồn "Islet echo-cancel" khi có (`[audio.input] prefer_aec`). Thiếu module thì tiếng loa to có thể làm trượt từ đánh
 thức, khi đó dùng phím tắt hay Esc để ngắt.
 
-**Ngắt.** "hey xbot", "huỷ" (gõ hoặc bấm), Esc, nút đóng, hay một câu gõ mới cắt tiếng ngay, bỏ các câu đang chờ.
+**Ngắt.** "hey neko", "huỷ" (gõ hoặc bấm), Esc, nút đóng, hay một câu gõ mới cắt tiếng ngay, bỏ các câu đang chờ.
 
 **Thu hòn đảo.** Quá `done_hide_ms` mà còn đang đọc thì daemon chờ đọc xong, giữ thêm `[speech] linger_ms` rồi mới phát
 `idle`. Bộ đọc treo không báo xong thì sau 30 s vẫn thu và cắt tiếng.

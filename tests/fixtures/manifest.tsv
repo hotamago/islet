@@ -1,12 +1,14 @@
 # file	kind	voice	text
-en_wake_hey_x_bot_amy.wav	wake	amy	hey ex bot
-en_wake_hey_xbot_amy.wav	wake	amy	hey xbot
+en_wake_hey_neko_amy.wav	wake	amy	hey neko
+en_wake_okay_neko_amy.wav	wake	amy	okay neko
+en_wake_hi_neko_amy.wav	wake	amy	hi neko
 en_neg_hey_robot_amy.wav	neg	amy	hey robot
 en_neg_hello_world_amy.wav	neg	amy	hello world
 en_neg_box_shop_amy.wav	neg	amy	the box shop is open
 en_neg_hey_bob_amy.wav	neg	amy	hey bob
-en_wake_hey_x_bot_ryan.wav	wake	ryan	hey ex bot
-en_wake_hey_xbot_ryan.wav	wake	ryan	hey xbot
+en_wake_hey_neko_ryan.wav	wake	ryan	hey neko
+en_wake_okay_neko_ryan.wav	wake	ryan	okay neko
+en_wake_hi_neko_ryan.wav	wake	ryan	hi neko
 en_neg_hey_robot_ryan.wav	neg	ryan	hey robot
 en_neg_hello_world_ryan.wav	neg	ryan	hello world
 en_neg_box_shop_ryan.wav	neg	ryan	the box shop is open

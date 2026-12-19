@@ -197,8 +197,11 @@ const MATCHES: &[Case] = &[
     ("thôi được rồi cảm ơn", "Cancel", &[]),
     ("cảm ơn nhé", "Cancel", &[]),
     // Lời lịch sự, từ đệm, từ đánh thức còn sót
-    ("xbot ơi chụp màn hình giúp tôi", "Screenshot", &[("mode", "screen")]),
-    ("hey xbot tắt tiếng", "Mute", &[("mute", "1")]),
+    ("neko ơi chụp màn hình giúp tôi", "Screenshot", &[("mode", "screen")]),
+    ("hey neko tắt tiếng", "Mute", &[("mute", "1")]),
+    // ASR tiếng Việt nghe "neko" thành "nê cô" hoặc "neco"
+    ("nê cô ơi chụp màn hình", "Screenshot", &[("mode", "screen")]),
+    ("hây neco tắt tiếng", "Mute", &[("mute", "1")]),
     ("làm ơn tăng âm lượng lên nhé", "VolumeUp", &[]),
 ];
 
