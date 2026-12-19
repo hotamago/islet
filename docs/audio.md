@@ -110,8 +110,12 @@ trong 60 ms sau đó, báo cuối từ đánh thức là cuối khung đỉnh l�
 mở, như KWS. Có mẫu giọng thì nó thay KWS hẳn, không chạy cả hai.
 
 **Ghi mẫu.** Mặc định 4 lần (3–8), mỗi lần là một câu VAD cắt ra. Một lần bị từ chối khi: đỉnh dưới 0,03 (nhỏ quá),
-phần có tiếng dưới 0,25 s (ngắn quá) hay trên 1,6 s (dài quá), hoặc điểm khớp với các mẫu trước dưới 0,6 (khác các
-lần trước). Xong thì tính độ đều: so mỗi mẫu với các mẫu còn lại, lấy điểm thấp nhất. Nói như lúc gọi thật, ở chỗ hay
+phần có tiếng dưới 0,25 s (ngắn quá) hay trên 1,6 s (dài quá), hoặc điểm khớp với các mẫu trước dưới 0,55 (khác hẳn
+các lần trước). Mức này để thấp vì điểm giữa hai lần gọi thật đổi theo đường micro: qua bộ khử vọng (có lọc ồn) thì từ
+0,72 trở lên, micro thô chỉ 0,61–0,76. Câu khác lọt qua được bắt khi đủ mẫu: mỗi mẫu được so với các mẫu còn lại, mẫu
+thấp nhất kém trung vị của các mẫu kia từ 0,07 trở lên thì bị bỏ và xin thêm một lần (trên giọng thật, bộ toàn lần gọi
+cách nhau tối đa 0,055, bộ lẫn "chụp màn hình" hay một câu nói thường cách từ 0,089). Xong thì tính độ đều: so mỗi mẫu
+với các mẫu còn lại, lấy điểm thấp nhất. Nói như lúc gọi thật, ở chỗ hay
 ngồi, cùng micro. Đổi micro thì ghi lại.
 
 **Lưu.** Các mẫu nằm ở `~/.local/share/islet/voice/sample-N.wav`, thư mục 0700, file 0600. Ghi lại thì thay hết mẫu cũ.
@@ -131,8 +135,10 @@ Số đo (2026-12-19, i5-14600K, micro USB, nguồn khử vọng của PipeWire)
 
 | Đo | Kết quả |
 |---|---|
-| KWS mặc định, giọng thật một người nói nhanh | 0/16 lần gọi ở mọi ngưỡng |
-| Mẫu giọng, 3–4 mẫu, ngưỡng 0,80, 16 lần gọi không dùng làm mẫu | bắt 14–16/16 (micro thô: 16/16) |
+| KWS mặc định, giọng thật một người nói nhanh | không bắt lần nào trong 18 lần gọi, ở mọi ngưỡng thử |
+| Mẫu giọng cắt tay, 3 mẫu, ngưỡng 0,80, 16 lần gọi không dùng làm mẫu (ba bộ mẫu khác nhau) | khử vọng: 14, 15 và 16/16; micro thô: 16/16 cả ba |
+| Như trên, 4 mẫu, 15 lần gọi không dùng làm mẫu | khử vọng 14/15, micro thô 15/15 |
+| Ghi mẫu qua engine (VAD tự cắt, 4 mẫu từ các lần gọi đầu), cả bản ghi 19 lần gọi kể cả 4 lần làm mẫu | khử vọng 18/19 (lỡ lần đầu, lúc bộ khử vọng chưa ổn định), micro thô 19/19 |
 | Báo nhầm, 7,3 giờ giọng đọc tiếng Việt và tiếng Anh của nhiều người (FLEURS), chạy liên tục không cổng VAD | 0–0,4 lần/giờ ở 0,80; 0 ở 0,82 |
 | TTS: cùng giọng nói "hey neko" so với giọng khác nói đúng câu đó | điểm 0,92 so với 0,35 |
 | CPU | khoảng 0,014 % một nhân (1,2 giờ âm thanh trong 0,6 s) |

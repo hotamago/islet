@@ -108,12 +108,12 @@ phải khởi động lại. Riêng trang Giao diện ghi thẳng GSettings củ
 Mở bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions. Daemon không chạy thì banner báo và
 các nhóm bị khoá; daemon lên lại thì tự tải.
 
-Trang Từ đánh thức có nhóm Giọng của bạn. Bấm Ghi mẫu giọng rồi nói từ đánh thức 4 lần, mỗi lần một câu, ngắt hơi
-giữa các lần. Từng lần hiện ngay: nhận được thì đếm thêm, không nhận thì kèm lý do (nhỏ quá,
-ngắn quá, dài quá, khác các lần trước). Đủ mẫu thì daemon lưu, bật mẫu giọng và áp ngay; độ đều thấp hơn ngưỡng mẫu
-giọng thì cửa sổ cảnh báo nên ghi lại. Công tắc Dùng mẫu giọng bật tắt việc dò bằng mẫu; có mẫu thì nó thay KWS.
-Ngưỡng mẫu giọng chỉnh 0,60–0,95, áp ngay không cần khởi động lại. Xoá mẫu hỏi lại trước khi xoá, xoá xong thì về
-KWS. Nghe thử trong lúc dùng mẫu giọng hiện điểm khớp của từng câu thay cho chữ model nghe được.
+Trang Từ đánh thức có nhóm Giọng của bạn. Bấm Ghi mẫu giọng rồi nói từ đánh thức 4 lần, mỗi lần một câu, ngắt hơi giữa
+các lần. Từng lần hiện ngay: nhận được thì đếm thêm, không nhận thì kèm lý do (nhỏ quá, ngắn quá, dài quá, khác các
+lần trước, một lần khác hẳn các lần còn lại đã bị bỏ). Đủ mẫu thì daemon lưu, bật mẫu giọng và áp ngay; độ đều thấp
+hơn ngưỡng mẫu giọng thì cửa sổ cảnh báo nên ghi lại. Công tắc Dùng mẫu giọng bật tắt việc dò bằng mẫu; có mẫu thì nó
+thay KWS. Ngưỡng mẫu giọng chỉnh 0,60–0,95, áp ngay không cần khởi động lại. Xoá mẫu hỏi lại trước khi xoá, xoá xong
+thì về KWS. Nghe thử trong lúc dùng mẫu giọng hiện điểm khớp của từng câu thay cho chữ model nghe được.
 
 ## Kiểm thử
 

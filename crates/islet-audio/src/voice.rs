@@ -371,8 +371,15 @@ const MIN_SPEECH: usize = SAMPLE_RATE as usize / 4;
 const MAX_SPEECH: usize = SAMPLE_RATE as usize * 8 / 5;
 /// Đỉnh nhỏ hơn thế này thì quá nhỏ.
 const MIN_PEAK: f32 = 0.03;
-/// Mẫu mới khớp với các mẫu trước dưới mức này thì coi là nói khác đi.
-const MIN_AGREEMENT: f32 = 0.6;
+/// Mẫu mới khớp với các mẫu trước dưới mức này thì khác hẳn, từ chối ngay. Để thấp vì điểm giữa hai lần gọi thật đổi
+/// theo đường micro: có khử vọng và lọc ồn thì 0,72 trở lên, micro thô chỉ 0,61–0,76. Câu khác nói lọt qua mức này thì
+/// bị luật mẫu lạc loài ([`OUTLIER_GAP`]) bắt khi đủ mẫu.
+const MIN_AGREEMENT: f32 = 0.55;
+/// Khi đủ mẫu, mỗi mẫu được so với các mẫu còn lại. Mẫu thấp nhất kém trung vị của các mẫu kia từ mức này trở lên thì
+/// là lần nói khác (câu khác, ho, tiếng người khác): bỏ nó, xin thêm một lần. Đo trên giọng thật: bộ toàn lần gọi thật
+/// cách nhau tối đa 0,055; bộ có một câu khác ("chụp màn hình", câu nói thường) cách 0,089 trở lên, cả micro thô lẫn
+/// nguồn khử vọng.
+const OUTLIER_GAP: f32 = 0.07;
 
 impl Enrollment {
     pub fn new(needed: usize) -> Self {
@@ -414,26 +421,54 @@ impl Enrollment {
             let agree = bank.best_in(&mut self.mfcc, clip);
             tracing::debug!(agree, "mẫu giọng mới so với các mẫu trước");
             if agree < MIN_AGREEMENT {
-                return reject("Khác các lần trước: nói lại giống lúc nãy");
+                return reject("Khác các lần trước: nói lại giống lúc nãy, hoặc Huỷ rồi ghi lại từ đầu");
             }
         }
         self.clips.push(clip.to_vec());
         self.feats.push(feats);
+        if self.complete()
+            && let Some(i) = self.outlier()
+        {
+            self.clips.remove(i);
+            self.feats.remove(i);
+            return EnrollStep::Rejected {
+                count: self.clips.len(),
+                reason: "Một lần nói khác hẳn các lần còn lại nên đã bỏ: nói thêm một lần".into(),
+            };
+        }
         EnrollStep::Accepted { count: self.clips.len() }
+    }
+
+    /// Điểm của từng mẫu khi so với bộ dò dựng từ các mẫu còn lại.
+    fn leave_one_out(&mut self) -> Vec<f32> {
+        (0..self.clips.len())
+            .map(|i| {
+                let others: Vec<Vec<Feat>> =
+                    self.feats.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, f)| f.clone()).collect();
+                Bank::new(&others).map_or(0.0, |bank| bank.best_in(&mut self.mfcc, &self.clips[i]))
+            })
+            .collect()
+    }
+
+    /// Mẫu lạc loài (xem [`OUTLIER_GAP`]), nếu có.
+    fn outlier(&mut self) -> Option<usize> {
+        let loo = self.leave_one_out();
+        if loo.len() < 3 {
+            return None;
+        }
+        let (worst, &low) = loo.iter().enumerate().min_by(|a, b| a.1.total_cmp(b.1))?;
+        let mut rest: Vec<f32> = loo.iter().enumerate().filter(|(i, _)| *i != worst).map(|(_, v)| *v).collect();
+        rest.sort_by(f32::total_cmp);
+        let n = rest.len();
+        let median = if n % 2 == 1 { rest[n / 2] } else { (rest[n / 2 - 1] + rest[n / 2]) / 2.0 };
+        tracing::debug!(?loo, median, "so từng mẫu giọng với các mẫu còn lại");
+        (median - low >= OUTLIER_GAP).then_some(worst)
     }
 
     /// Độ đều của các mẫu: mỗi mẫu so với bộ dò dựng từ các mẫu còn lại, lấy điểm thấp nhất. Thấp hơn ngưỡng thì
     /// chính người đó nói cũng có lần không bắt.
     pub fn consistency(&mut self) -> f32 {
-        let mut worst = f32::INFINITY;
-        for i in 0..self.clips.len() {
-            let others: Vec<Vec<Feat>> =
-                self.feats.iter().enumerate().filter(|(j, _)| *j != i).map(|(_, f)| f.clone()).collect();
-            if let Some(bank) = Bank::new(&others) {
-                worst = worst.min(bank.best_in(&mut self.mfcc, &self.clips[i]));
-            }
-        }
-        if worst.is_finite() { worst } else { 0.0 }
+        self.leave_one_out().into_iter().reduce(f32::min).unwrap_or(0.0)
     }
 
     /// Các đoạn đã nhận.
@@ -530,5 +565,20 @@ mod tests {
         assert!(e.complete());
         assert!(e.consistency() > DEFAULT_VOICE_THRESHOLD);
         assert_eq!(e.into_clips().len(), 3);
+    }
+
+    #[test]
+    fn enrollment_drops_an_outlier_when_complete() {
+        let word = |k: f32| padded(&tone(&[(300.0 * k, 1.0), (900.0 * k, 1.0), (500.0 * k, 1.5)], 0.6));
+        // Gần giống (qua mức từ chối ngay) nhưng phần cuối khác: như nói một câu khác cùng độ dài.
+        let near = padded(&tone(&[(300.0, 1.0), (900.0, 1.0), (700.0, 1.5)], 0.6));
+        let mut e = Enrollment::new(4);
+        for k in [1.0, 1.02, 0.98] {
+            assert!(matches!(e.push(&word(k)), EnrollStep::Accepted { .. }));
+        }
+        assert!(matches!(e.push(&near), EnrollStep::Rejected { count: 3, .. }), "mẫu lạc loài bị bỏ khi đủ mẫu");
+        assert!(!e.complete());
+        assert_eq!(e.push(&word(1.01)), EnrollStep::Accepted { count: 4 });
+        assert!(e.complete());
     }
 }

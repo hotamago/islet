@@ -311,18 +311,28 @@ impl SettingsService {
             }
         }
 
+        // Kiểm hết rồi mới ghi: lỗi ở một khoá thì không khoá nào được lưu.
         let voice_dir = self.store.voice_dir();
         let has_voice = voice_dir.as_deref().is_some_and(|d| !crate::voice::sample_files(d).is_empty());
         if voice_enabled == Some(true) && (voice_delete || !has_voice) {
             return Err(SettingsError::invalid("Chưa ghi mẫu giọng, hãy ghi trước khi bật"));
         }
-        if let Some(t) = voice_threshold {
-            validate_voice_threshold(t)?;
+        if voice_delete && self.wake.enrolling() {
+            return Err(SettingsError::Busy("Đang ghi mẫu giọng, dừng ghi trước khi xoá".into()));
         }
-        if voice_delete {
-            if self.wake.enrolling() {
-                return Err(SettingsError::Busy("Đang ghi mẫu giọng, dừng ghi trước khi xoá".into()));
+        if !reset {
+            if let Some(t) = voice_threshold {
+                validate_voice_threshold(t)?;
             }
+            if let Some(keywords) = &keywords {
+                self.validate_keywords(keywords)?;
+            }
+            if let Some(t) = threshold {
+                validate_threshold(t)?;
+            }
+        }
+
+        if voice_delete {
             if let Some(dir) = &voice_dir {
                 crate::voice::delete(dir).map_err(|e| SettingsError::failed(format!("xoá mẫu giọng: {e:#}")))?;
             }
@@ -330,7 +340,6 @@ impl SettingsService {
         } else if let Some(on) = voice_enabled {
             self.store.set_setting(WAKE_VOICE_ENABLED, &serde_json::json!(on)).map_err(db_error)?;
         }
-
         if reset {
             self.store.delete_setting(WAKE_KEYWORDS).map_err(db_error)?;
             self.store.delete_setting(WAKE_THRESHOLD).map_err(db_error)?;
@@ -338,12 +347,6 @@ impl SettingsService {
         } else {
             if let Some(t) = voice_threshold {
                 self.store.set_setting(WAKE_VOICE_THRESHOLD, &serde_json::json!(t)).map_err(db_error)?;
-            }
-            if let Some(keywords) = &keywords {
-                self.validate_keywords(keywords)?;
-            }
-            if let Some(t) = threshold {
-                validate_threshold(t)?;
             }
             if let Some(keywords) = keywords {
                 self.store.set_setting(WAKE_KEYWORDS, &serde_json::json!(keywords)).map_err(db_error)?;
@@ -745,6 +748,21 @@ mod tests {
         let info = svc.set_wake(&changes(&[("reset", OwnedVariant::from(true))])).unwrap();
         assert_eq!(info.voice_threshold, info.voice_default_threshold);
         assert!(info.voice_active, "reset không xoá mẫu giọng");
+
+        // Một khoá sai thì không khoá nào được ghi: xoá mẫu kèm cách viết sai không xoá gì.
+        let err = svc
+            .set_wake(&changes(&[
+                ("voice_delete", OwnedVariant::from(true)),
+                ("keywords", owned(vec!["HEY XYZ".to_owned()]).unwrap()),
+            ]))
+            .unwrap_err();
+        assert_eq!(err_name(&err), INVALID);
+        assert_eq!(svc.get_wake().unwrap().voice_samples, 4, "mẫu giọng còn nguyên");
+        let err = svc
+            .set_wake(&changes(&[("voice_enabled", OwnedVariant::from(false)), ("threshold", OwnedVariant::from(2.0))]))
+            .unwrap_err();
+        assert_eq!(err_name(&err), INVALID);
+        assert!(svc.get_wake().unwrap().voice_enabled, "voice_enabled không bị ghi");
 
         // Xoá: hết mẫu, về KWS; bật lại cùng lúc thì từ chối.
         let err = svc
