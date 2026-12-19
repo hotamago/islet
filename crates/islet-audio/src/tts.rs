@@ -18,8 +18,9 @@ use sherpa_onnx::{
 };
 
 use crate::AudioError;
-use crate::config::TtsConfig;
+use crate::config::{TtsConfig, TtsMode};
 use crate::models::{model_dir, path_str, pick_onnx, require, sherpa_debug};
+use crate::online_tts::{MAX_CHUNK_CHARS, OnlineTts, split_chunks};
 use crate::source::pick_host;
 
 /// Các file của một giọng, tìm sẵn để kiểm lúc khởi động mà chưa nạp.
@@ -148,6 +149,8 @@ pub enum SpeakEvent {
 const OUTPUT_IDLE: Duration = Duration::from_secs(3);
 /// Đệm phát nhỏ để `stop` cắt tiếng ngay.
 const OUTPUT_BUFFER_MS: u32 = 60;
+/// Khi TTS online lỗi ở chế độ `auto`, tạm dùng offline trong khoảng này để khỏi chờ timeout mỗi câu.
+const ONLINE_COOLDOWN: Duration = Duration::from_secs(30);
 /// Hàng đợi cạn rồi chờ thêm chừng này mới báo xong. Phải dài hơn đệm phát (PipeWire còn giữ chừng
 /// `OUTPUT_BUFFER_MS`) cộng `vad.pre_roll_ms` (200 ms): daemon chuyển sang nghe ngay khi nhận `Finished`, và engine lấy
 /// lùi `pre_roll` âm thanh trước đó, nên đuôi câu vừa đọc không được lọt vào câu nghe tiếp theo.
@@ -190,12 +193,20 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// Kiểm giọng có đủ file rồi chạy luồng nền. Giọng chỉ nạp ở lần đọc đầu.
+    /// Kiểm giọng có đủ file rồi chạy luồng nền. Giọng offline chỉ nạp ở lần đọc đầu khi cần.
     pub fn start<F>(cfg: TtsConfig, models_dir: PathBuf, on_event: F) -> Result<Self, AudioError>
     where
         F: FnMut(SpeakEvent) + Send + 'static,
     {
-        Voice::check(&cfg, &models_dir)?;
+        match cfg.mode {
+            TtsMode::Offline => Voice::check(&cfg, &models_dir)?,
+            TtsMode::Auto => {
+                if let Err(e) = Voice::check(&cfg, &models_dir) {
+                    tracing::warn!("thiếu giọng đọc offline ({e}), sẽ chỉ dùng TTS online");
+                }
+            }
+            TtsMode::Online => {}
+        }
         let shared = Arc::new(Shared {
             ctl: Mutex::new(Ctl {
                 epoch: 0,
@@ -223,7 +234,16 @@ impl Speaker {
                             f(e);
                         }
                     };
-                    SynthLoop { cfg, models_dir, shared, voice: None, out: None }.run(rx, emit);
+                    SynthLoop {
+                        online: (cfg.mode != TtsMode::Offline).then(|| OnlineTts::new(&cfg)),
+                        online_failed_at: None,
+                        cfg,
+                        models_dir,
+                        shared,
+                        voice: None,
+                        out: None,
+                    }
+                    .run(rx, emit);
                 })
                 .map_err(|e| AudioError::Output(e.to_string()))?
         };
@@ -351,6 +371,8 @@ struct SynthLoop {
     models_dir: PathBuf,
     shared: Arc<Shared>,
     voice: Option<Voice>,
+    online: Option<OnlineTts>,
+    online_failed_at: Option<Instant>,
     out: Option<Output>,
 }
 
@@ -371,36 +393,124 @@ impl SynthLoop {
         }
     }
 
+    fn online_in_cooldown(&self) -> bool {
+        self.online_failed_at.is_some_and(|at| at.elapsed() < ONLINE_COOLDOWN)
+    }
+
+    fn use_online(&self) -> bool {
+        match self.cfg.mode {
+            TtsMode::Online => self.online.is_some(),
+            TtsMode::Auto => self.online.is_some() && !self.online_in_cooldown(),
+            TtsMode::Offline => false,
+        }
+    }
+
+    fn ensure_voice(&mut self) -> Result<(), AudioError> {
+        if self.voice.is_none() {
+            let t0 = Instant::now();
+            self.voice = Some(Voice::new(&self.cfg, &self.models_dir)?);
+            tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp giọng đọc offline");
+        }
+        Ok(())
+    }
+
+    fn ensure_output(&mut self, preferred_rate: u32) -> Result<u32, AudioError> {
+        if self.out.is_none() {
+            self.out = Some(open_output(&self.cfg, preferred_rate, self.shared.clone())?);
+        }
+        Ok(self.out.as_ref().expect("vừa mở").rate)
+    }
+
+    fn push_pcm(&mut self, samples: &[f32], src_rate: u32, epoch: u64) -> Result<bool, AudioError> {
+        if epoch != self.shared.epoch.load(Ordering::SeqCst) {
+            return Ok(false);
+        }
+        let out_rate = self.ensure_output(src_rate)?;
+        let mut chunk = if out_rate == src_rate {
+            samples.to_vec()
+        } else {
+            let resampler = LinearResampler::create(src_rate as i32, out_rate as i32)
+                .ok_or_else(|| AudioError::Output(format!("không đổi được {src_rate} Hz sang {out_rate} Hz")))?;
+            resampler.resample(samples, false)
+        };
+        let volume = self.cfg.volume.clamp(0.0, 2.0);
+        for s in &mut chunk {
+            *s = (*s * volume).clamp(-1.0, 1.0);
+        }
+        lock(&self.shared.buf).extend(chunk);
+        Ok(true)
+    }
+
     fn speak(&mut self, job: &Job) -> Result<(), AudioError> {
         if job.epoch != self.shared.epoch.load(Ordering::SeqCst) {
             return Ok(());
         }
-        if self.voice.is_none() {
-            let t0 = Instant::now();
-            self.voice = Some(Voice::new(&self.cfg, &self.models_dir)?);
-            tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp giọng đọc");
-        }
         if job.text.is_empty() {
-            // Chỉ nạp trước (`warm`); tính là vừa dùng để không bị bỏ ngay.
+            // Chỉ nạp trước (`warm`): không nạp giọng offline khi TTS online đang khoẻ ở chế độ `auto`/`online`.
+            if self.cfg.mode == TtsMode::Offline || (self.cfg.mode == TtsMode::Auto && self.online_in_cooldown()) {
+                self.ensure_voice()?;
+            }
             lock(&self.shared.ctl).last_active = Instant::now();
             return Ok(());
         }
-        let voice = self.voice.as_ref().expect("vừa nạp");
-        if self.out.is_none() {
-            self.out = Some(open_output(&self.cfg, voice.sample_rate(), self.shared.clone())?);
+
+        if self.use_online() {
+            let chunks = split_chunks(&job.text, MAX_CHUNK_CHARS);
+            let mut fallback_rest: Option<String> = None;
+            for (idx, chunk) in chunks.iter().enumerate() {
+                if job.epoch != self.shared.epoch.load(Ordering::SeqCst) {
+                    return Ok(());
+                }
+                let fetched = self.online.as_ref().expect("đã kiểm online").fetch_chunk(chunk);
+                match fetched {
+                    Ok((samples, rate)) => {
+                        self.online_failed_at = None;
+                        if !self.push_pcm(&samples, rate, job.epoch)? {
+                            return Ok(());
+                        }
+                    }
+                    Err(e) if self.cfg.mode == TtsMode::Auto => {
+                        self.online_failed_at = Some(Instant::now());
+                        tracing::info!("TTS online lỗi ({e}), chuyển sang offline");
+                        fallback_rest = Some(chunks[idx..].join(" "));
+                        break;
+                    }
+                    Err(e) => return Err(e),
+                }
+            }
+            if let Some(rest) = fallback_rest {
+                self.speak_offline(&rest, job.epoch)?;
+            }
+        } else {
+            self.speak_offline(&job.text, job.epoch)?;
         }
-        let out_rate = self.out.as_ref().expect("vừa mở").rate;
-        let resampler = if out_rate == voice.sample_rate() {
+
+        let mut c = lock(&self.shared.ctl);
+        if c.epoch == job.epoch {
+            c.pending = c.pending.saturating_sub(1);
+        }
+        Ok(())
+    }
+
+    fn speak_offline(&mut self, text: &str, epoch: u64) -> Result<(), AudioError> {
+        if epoch != self.shared.epoch.load(Ordering::SeqCst) {
+            return Ok(());
+        }
+        self.ensure_voice()?;
+        let voice_rate = self.voice.as_ref().expect("vừa nạp").sample_rate();
+        let out_rate = self.ensure_output(voice_rate)?;
+        let resampler = if out_rate == voice_rate {
             None
         } else {
-            Some(LinearResampler::create(voice.sample_rate() as i32, out_rate as i32).ok_or_else(|| {
-                AudioError::Output(format!("không đổi được {} Hz sang {out_rate} Hz", voice.sample_rate()))
-            })?)
+            Some(
+                LinearResampler::create(voice_rate as i32, out_rate as i32)
+                    .ok_or_else(|| AudioError::Output(format!("không đổi được {voice_rate} Hz sang {out_rate} Hz")))?,
+            )
         };
+        let voice = self.voice.as_ref().expect("vừa nạp");
         let shared = self.shared.clone();
-        let epoch = job.epoch;
         let volume = self.cfg.volume.clamp(0.0, 2.0);
-        voice.synth_streaming(&job.text, move |samples| {
+        voice.synth_streaming(text, move |samples| {
             if shared.epoch.load(Ordering::SeqCst) != epoch {
                 return false;
             }
@@ -413,12 +523,7 @@ impl SynthLoop {
             }
             lock(&shared.buf).extend(chunk);
             true
-        })?;
-        let mut c = lock(&self.shared.ctl);
-        if c.epoch == job.epoch {
-            c.pending = c.pending.saturating_sub(1);
-        }
-        Ok(())
+        })
     }
 
     /// Đoạn lỗi: bỏ cả lượt để không treo ở trạng thái đang đọc.

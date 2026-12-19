@@ -20,7 +20,7 @@ use crate::config::Config;
 use crate::core::{AgentPort, AudioEvt, AudioMode, AudioPort, Input, SpeechPort};
 use crate::store::Store;
 
-pub use agent::AgentControl;
+pub use agent::{AgentControl, initial_yolo};
 pub use audio::WakeControl;
 
 struct NoAudio;
@@ -73,8 +73,9 @@ pub fn start_agent(
     inputs: UnboundedSender<Input>,
     ui: UnboundedSender<UiMsg>,
     enabled: bool,
+    yolo: Arc<std::sync::atomic::AtomicBool>,
 ) -> (Box<dyn AgentPort>, AgentControl) {
-    agent::start(cfg, store, inputs, ui, enabled)
+    agent::start(cfg, store, inputs, ui, enabled, yolo)
 }
 
 pub use speech::no_speech;

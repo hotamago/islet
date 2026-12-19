@@ -192,10 +192,28 @@ impl Default for AsrConfig {
     }
 }
 
-/// Đọc thành tiếng (giọng Piper VITS của sherpa-onnx).
+/// Chế độ giọng đọc: `auto` ưu tiên online (Google Translate TTS) và tự rơi về offline (Piper) khi lỗi/mất mạng.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum TtsMode {
+    #[default]
+    Auto,
+    Online,
+    Offline,
+}
+
+/// Đọc thành tiếng (online Google Translate TTS miễn phí và/hoặc giọng Piper VITS offline qua sherpa-onnx).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TtsConfig {
+    /// `auto` (thử online trước, lỗi thì fallback offline), `online` (chỉ online), `offline` (chỉ offline).
+    pub mode: TtsMode,
+    /// Ngôn ngữ cho TTS online (ví dụ `"vi"`, `"en"`).
+    pub online_lang: String,
+    /// Thời gian chờ mỗi yêu cầu TTS online (ms).
+    pub online_timeout_ms: u64,
+    /// Đường dẫn gốc của TTS online (mặc định Google Translate TTS; hữu ích khi thử bằng server cục bộ).
+    pub online_url: Option<String>,
     /// Thư mục giọng trong `models_dir` (hoặc đường dẫn tuyệt đối): file `.onnx`, `tokens.txt`, `espeak-ng-data/`.
     pub model: String,
     /// Tốc độ đọc: 1.0 bình thường, lớn hơn là nhanh hơn (0.5..2).
@@ -215,6 +233,10 @@ pub struct TtsConfig {
 impl Default for TtsConfig {
     fn default() -> Self {
         Self {
+            mode: TtsMode::Auto,
+            online_lang: "vi".into(),
+            online_timeout_ms: 3000,
+            online_url: None,
             model: "tts-vi-vais1000".into(),
             speed: 1.0,
             speaker: 0,

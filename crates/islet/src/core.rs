@@ -3,6 +3,7 @@
 //! Lõi chạy trong một task, nhận mọi thứ qua `Input` và nói chuyện với thế giới ngoài qua các cổng (trait), nên
 //! test được bằng bản giả mà không cần micro, Claude hay GNOME Shell.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -44,6 +45,7 @@ pub enum AgentEvt {
     Permission {
         id: String,
         tool: String,
+        kind: String,
         detail: String,
     },
     /// Agent rút lại một lần xin quyền (ví dụ lượt bị ngắt).
@@ -138,10 +140,12 @@ pub struct CoreConfig {
     pub speak_max_chars: usize,
     /// Đọc xong thì hiện thêm chừng này rồi mới thu (khi đã quá giờ thu trong lúc đọc).
     pub speak_linger: Duration,
+    /// Tự động cho phép agent chạy công cụ mà không hỏi xác nhận (chia sẻ với bộ giám sát agent).
+    pub yolo: Arc<AtomicBool>,
 }
 
 impl CoreConfig {
-    pub fn from_config(c: &crate::config::Config) -> Self {
+    pub fn from_config(c: &crate::config::Config, yolo: Arc<AtomicBool>) -> Self {
         Self {
             min_score: c.nlu.min_score,
             agent_enabled: c.claude.enabled,
@@ -157,6 +161,7 @@ impl CoreConfig {
             speak_typed: c.speech.speak_typed,
             speak_max_chars: c.speech.max_chars,
             speak_linger: Duration::from_millis(c.speech.linger_ms),
+            yolo,
         }
     }
 }
@@ -549,22 +554,28 @@ impl Core {
                 self.update_message(message);
             }
             AgentEvt::Notice(message) if busy && !waiting_permission => self.update_message(message),
-            AgentEvt::Permission { id, tool, detail } => {
+            AgentEvt::Permission { id, tool, kind, detail } => {
                 if !busy {
                     // Lượt đã bị huỷ: không ai trả lời nên từ chối luôn.
                     self.p.agent.respond(id, false);
                     return;
                 }
+                if self.cfg.yolo.load(Ordering::Relaxed) {
+                    self.p.agent.respond(id, true);
+                    self.update_message(permission_running_label(&tool, &kind));
+                    return;
+                }
                 let label = self.p.agent.label();
+                let (message, clean_detail) = permission_display(&label, &tool, &kind, &detail);
                 let st = St::Confirm {
                     request_id: format!("p{}-{id}", self.epoch),
                     pending: Pending::Permission { agent_id: id },
-                    message: format!("{label} muốn dùng {tool}"),
-                    detail,
+                    message,
+                    detail: clean_detail,
                 };
                 self.set_state(st, vec![]);
                 self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
-                self.speak(&format!("{label} xin dùng {tool}."));
+                self.speak(&permission_spoken(&label, &tool, &kind));
             }
             AgentEvt::PermissionCancelled(id) => {
                 if matches!(&self.st, St::Confirm { pending: Pending::Permission { agent_id }, .. } if *agent_id == id)
@@ -939,6 +950,108 @@ fn spoken_error(message: &str) -> String {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PermKind {
+    Execute,
+    Edit,
+    Read,
+    Delete,
+    Move,
+    Fetch,
+    Search,
+    Other,
+}
+
+fn permission_kind(tool: &str, kind: &str) -> PermKind {
+    match kind {
+        "execute" => return PermKind::Execute,
+        "edit" => return PermKind::Edit,
+        "read" => return PermKind::Read,
+        "delete" => return PermKind::Delete,
+        "move" => return PermKind::Move,
+        "fetch" => return PermKind::Fetch,
+        "search" => return PermKind::Search,
+        _ => {}
+    }
+    match tool {
+        "Bash" => PermKind::Execute,
+        "Edit" | "Write" | "NotebookEdit" => PermKind::Edit,
+        "Read" => PermKind::Read,
+        "WebFetch" => PermKind::Fetch,
+        "WebSearch" | "Grep" | "Glob" => PermKind::Search,
+        _ => PermKind::Other,
+    }
+}
+
+fn is_clean_tool_name(tool: &str) -> bool {
+    !tool.is_empty()
+        && tool.chars().count() <= 32
+        && !tool.chars().any(|c| {
+            c.is_whitespace()
+                || matches!(c, '/' | '\\' | '\'' | '"' | '{' | '}' | '(' | ')' | ';' | '|' | '$' | '=' | '?' | '&')
+        })
+}
+
+/// Tiêu đề và chi tiết sạch khi agent xin quyền dùng tool.
+fn permission_display(label: &str, tool: &str, kind: &str, detail: &str) -> (String, String) {
+    let mut tool_in_title = false;
+    let title = match permission_kind(tool, kind) {
+        PermKind::Execute => format!("{label} muốn chạy lệnh"),
+        PermKind::Edit => format!("{label} muốn sửa tệp"),
+        PermKind::Read => format!("{label} muốn đọc tệp"),
+        PermKind::Delete => format!("{label} muốn xoá tệp"),
+        PermKind::Move => format!("{label} muốn di chuyển tệp"),
+        PermKind::Fetch => format!("{label} muốn truy cập mạng"),
+        PermKind::Search => format!("{label} muốn tìm kiếm"),
+        PermKind::Other if is_clean_tool_name(tool) => {
+            tool_in_title = true;
+            format!("{label} muốn dùng {tool}")
+        }
+        PermKind::Other => format!("{label} cần xác nhận"),
+    };
+    let clean_detail = {
+        let d = detail.trim();
+        if !d.is_empty() {
+            d.to_owned()
+        } else if !tool_in_title {
+            tool.trim().to_owned()
+        } else {
+            String::new()
+        }
+    };
+    (title, clean_detail)
+}
+
+/// Câu đọc gọn khi agent xin quyền: không đọc lệnh thô/URL/JSON và không chứa từ "đồng ý".
+fn permission_spoken(label: &str, tool: &str, kind: &str) -> String {
+    match permission_kind(tool, kind) {
+        PermKind::Execute => format!("{label} xin chạy lệnh."),
+        PermKind::Edit => format!("{label} xin sửa tệp."),
+        PermKind::Read => format!("{label} xin đọc tệp."),
+        PermKind::Delete => format!("{label} xin xoá tệp."),
+        PermKind::Move => format!("{label} xin di chuyển tệp."),
+        PermKind::Fetch => format!("{label} xin truy cập mạng."),
+        PermKind::Search => format!("{label} xin tìm kiếm."),
+        PermKind::Other if is_clean_tool_name(tool) => format!("{label} xin dùng {tool}."),
+        PermKind::Other => format!("{label} cần xác nhận, xem trên màn hình."),
+    }
+}
+
+/// Dòng trạng thái ngắn trên viên thuốc khi chế độ YOLO tự động cho phép tool.
+fn permission_running_label(tool: &str, kind: &str) -> String {
+    match permission_kind(tool, kind) {
+        PermKind::Execute => "Đang chạy lệnh…".into(),
+        PermKind::Edit => "Đang sửa tệp…".into(),
+        PermKind::Read => "Đang đọc tệp…".into(),
+        PermKind::Delete => "Đang xoá tệp…".into(),
+        PermKind::Move => "Đang di chuyển tệp…".into(),
+        PermKind::Fetch => "Đang truy cập mạng…".into(),
+        PermKind::Search => "Đang tìm kiếm…".into(),
+        PermKind::Other if is_clean_tool_name(tool) => format!("Đang dùng {tool}…"),
+        PermKind::Other => "Đang thực hiện…".into(),
+    }
+}
+
 /// Tên icon (theme symbolic) cho hành động đang chạy.
 fn icon_for(a: &RenderedAction) -> &'static str {
     match &a.kind {
@@ -1119,6 +1232,7 @@ Recall: { builtin: recall }
                 speak_typed: false,
                 speak_max_chars: 300,
                 speak_linger: Duration::from_millis(5),
+                yolo: Arc::new(AtomicBool::new(false)),
             };
             let ports = Ports {
                 audio: Box::new(FakeAudio(log.clone())),
@@ -1519,12 +1633,22 @@ Recall: { builtin: recall }
         h.core.handle(Input::Activate);
         h.say("dọn thư mục tải về");
         h.pump(20).await;
-        h.core.handle(Input::Agent(AgentEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: "rm".into() }));
+        h.core.handle(Input::Agent(AgentEvt::Permission {
+            id: "t1".into(),
+            tool: "Bash".into(),
+            kind: String::new(),
+            detail: "rm".into(),
+        }));
         assert_eq!(h.core.state(), "confirm");
         h.say("đồng ý");
         assert!(h.log.take().contains(&"agent:respond:t1:true".to_string()));
         assert_eq!(h.core.state(), "thinking");
-        h.core.handle(Input::Agent(AgentEvt::Permission { id: "t2".into(), tool: "Bash".into(), detail: "rm".into() }));
+        h.core.handle(Input::Agent(AgentEvt::Permission {
+            id: "t2".into(),
+            tool: "Bash".into(),
+            kind: String::new(),
+            detail: "rm".into(),
+        }));
         h.core.handle(Input::Cancel);
         let log = h.log.take();
         assert!(log.contains(&"agent:respond:t2:false".to_string()) && log.contains(&"agent:interrupt".to_string()));
@@ -1532,6 +1656,7 @@ Recall: { builtin: recall }
         h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t3".into(),
             tool: "Bash".into(),
+            kind: String::new(),
             detail: String::new(),
         }));
         assert!(h.log.take().contains(&"agent:respond:t3:false".to_string()));
@@ -1566,6 +1691,7 @@ Recall: { builtin: recall }
         h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t1".into(),
             tool: "Bash".into(),
+            kind: String::new(),
             detail: String::new(),
         }));
         assert_eq!(h.core.state(), "confirm");
@@ -1576,12 +1702,77 @@ Recall: { builtin: recall }
             })
             .unwrap();
         let message = confirm.iter().find(|(k, _)| *k == "message").map(|(_, v)| v.clone()).unwrap();
-        assert_eq!(message, UiVal::Str("omp muốn dùng Bash".into()));
+        assert_eq!(message, UiVal::Str("omp muốn chạy lệnh".into()));
         assert!(
-            h.logged("speech:say").iter().any(|l| l.ends_with(":omp xin dùng Bash.")),
+            h.logged("speech:say").iter().any(|l| l.ends_with(":omp xin chạy lệnh.")),
             "{:?}",
             h.logged("speech:say")
         );
+    }
+
+    #[tokio::test]
+    async fn acp_raw_command_permission_uses_clean_title_and_tts() {
+        let mut h = H::build(true, true, "omp");
+        h.core.handle(Input::Activate);
+        h.say("thời tiết hôm nay");
+        h.pump(20).await;
+        let cmd = "curl -s --max-time 12 'https://wttr.in/?format=%l:+%c+%t' ; echo";
+        h.core.handle(Input::Agent(AgentEvt::Permission {
+            id: "t1".into(),
+            tool: cmd.into(),
+            kind: "execute".into(),
+            detail: cmd.into(),
+        }));
+        assert_eq!(h.core.state(), "confirm");
+        let confirm = std::iter::from_fn(|| h.ui.try_recv().ok())
+            .find_map(|m| match m {
+                UiMsg::State { state: "confirm", data } => Some(data),
+                _ => None,
+            })
+            .unwrap();
+        let message = confirm.iter().find(|(k, _)| *k == "message").map(|(_, v)| v.clone()).unwrap();
+        let detail = confirm.iter().find(|(k, _)| *k == "detail").map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(message, UiVal::Str("omp muốn chạy lệnh".into()));
+        assert_eq!(detail, UiVal::Str(cmd.into()));
+        assert!(
+            h.logged("speech:say").iter().any(|l| l.ends_with(":omp xin chạy lệnh.")),
+            "{:?}",
+            h.logged("speech:say")
+        );
+    }
+
+    #[tokio::test]
+    async fn yolo_auto_approves_agent_permission_without_prompt_or_tts() {
+        let mut h = H::build(true, true, "omp");
+        h.core.cfg.yolo.store(true, Ordering::Relaxed);
+        h.core.handle(Input::Activate);
+        h.say("thời tiết hôm nay");
+        h.pump(20).await;
+        h.core.handle(Input::Agent(AgentEvt::Permission {
+            id: "t1".into(),
+            tool: "curl -s 'https://wttr.in'".into(),
+            kind: "execute".into(),
+            detail: "curl -s 'https://wttr.in'".into(),
+        }));
+        assert_eq!(h.core.state(), "thinking");
+        assert!(h.logged("agent:respond").contains(&"agent:respond:t1:true".to_string()));
+        assert!(h.logged("speech:say").is_empty(), "{:?}", h.logged("speech:say"));
+        h.core.handle(Input::Agent(AgentEvt::Delta("Trời mát.".into())));
+        h.core.handle(Input::Agent(AgentEvt::Done { text: String::new() }));
+        assert_eq!(h.core.state(), "done");
+
+        // Tắt YOLO -> hỏi xác nhận lại như cũ.
+        h.core.cfg.yolo.store(false, Ordering::Relaxed);
+        h.core.handle(Input::Activate);
+        h.say("thời tiết hôm nay");
+        h.pump(20).await;
+        h.core.handle(Input::Agent(AgentEvt::Permission {
+            id: "t2".into(),
+            tool: "Bash".into(),
+            kind: "execute".into(),
+            detail: "ls".into(),
+        }));
+        assert_eq!(h.core.state(), "confirm");
     }
 
     #[tokio::test]
@@ -1592,6 +1783,7 @@ Recall: { builtin: recall }
         h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t1".into(),
             tool: "Bash".into(),
+            kind: String::new(),
             detail: String::new(),
         }));
         h.log.take();
@@ -1612,6 +1804,7 @@ Recall: { builtin: recall }
         h.core.handle(Input::Agent(AgentEvt::Permission {
             id: "t1".into(),
             tool: "Bash".into(),
+            kind: String::new(),
             detail: String::new(),
         }));
         h.core.handle(Input::Agent(AgentEvt::PermissionCancelled("t1".into())));

@@ -119,7 +119,7 @@ pub enum Event {
     /// Tool chạy xong (thành công hoặc lỗi).
     ToolCallDone { id: String, failed: bool },
     /// Agent xin quyền dùng tool; trả lời bằng [`Client::respond`].
-    PermissionRequest { request_id: String, title: String, detail: String },
+    PermissionRequest { request_id: String, title: String, kind: String, detail: String },
     /// Câu xin quyền bị huỷ (lượt bị huỷ hoặc agent rút lại).
     PermissionCancelled { request_id: String },
     /// Bộ lựa chọn cấu hình của phiên vừa đổi.
@@ -723,12 +723,17 @@ impl Actor {
             }
         };
         let request_id = id_to_string(&id);
-        let title = request.tool_call.fields.title.clone().filter(|title| !title.is_empty()).unwrap_or_else(|| {
-            request.tool_call.fields.kind.as_ref().map(protocol::tool_kind).unwrap_or_else(|| "other".to_owned())
-        });
+        let kind = request.tool_call.fields.kind.as_ref().map(protocol::tool_kind).unwrap_or_default();
+        let title = request
+            .tool_call
+            .fields
+            .title
+            .clone()
+            .filter(|title| !title.is_empty())
+            .unwrap_or_else(|| if kind.is_empty() { "other".to_owned() } else { kind.clone() });
         let detail = detail_of(request.tool_call.fields.raw_input.as_ref());
         self.permissions.insert(request_id.clone(), PendingPermission { id, options: request.options });
-        self.emit(Event::PermissionRequest { request_id, title, detail });
+        self.emit(Event::PermissionRequest { request_id, title, kind, detail });
     }
 
     async fn handle_response(&mut self, id: u64, result: Result<Value, RpcError>) {
@@ -952,7 +957,15 @@ fn detail_of(raw: Option<&Value>) -> String {
     let Some(raw) = raw else {
         return String::new();
     };
-    let text = serde_json::to_string(raw).unwrap_or_default();
+    let text = if let Some(obj) = raw.as_object() {
+        ["command", "cmd", "file_path", "path", "url", "query", "pattern", "description"]
+            .into_iter()
+            .find_map(|k| obj.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()))
+            .map(str::to_owned)
+            .unwrap_or_else(|| serde_json::to_string(raw).unwrap_or_default())
+    } else {
+        serde_json::to_string(raw).unwrap_or_default()
+    };
     if text.chars().count() <= DETAIL_MAX { text } else { text.chars().take(DETAIL_MAX).collect() }
 }
 

@@ -605,10 +605,10 @@ export class Overlay extends Signals.EventEmitter {
 
     _cardGeometry(pill) {
         const mon = this._monitor();
-        const w = Math.round(Math.min(cssLength(this._card, '-islet-card-width', 1080),
+        const w = Math.round(Math.min(cssLength(this._card, '-islet-card-width', 720),
             mon.width * cssDouble(this._card, '-islet-card-max-fraction', 0.9)));
         const x = mon.x + Math.round((mon.width - w) / 2);
-        const y = pill.y + pill.h + Math.round(cssLength(this._card, '-islet-card-gap', 115));
+        const y = pill.y + pill.h + Math.round(cssLength(this._card, '-islet-card-gap', 10));
         const maxH = Math.min(cssLength(this._card, '-islet-card-max-height', 640),
             (mon.y + mon.height - y) * cssDouble(this._card, '-islet-card-max-fraction-height', 0.8));
         return {x, y, w, maxH};
@@ -669,11 +669,11 @@ export class Overlay extends Signals.EventEmitter {
             this._card.set_size(g.w, h);
             this._card.visible = true;
             this._card.opacity = 0;
-            this._card.translation_y = -16;
+            this._card.translation_y = -10;
             this._card.ease({
                 opacity: this._captureHidden ? 0 : 255,
                 translation_y: 0,
-                duration: 260,
+                duration: 200,
                 mode: Clutter.AnimationMode.EASE_OUT_CUBIC,
             });
             return;
@@ -780,8 +780,8 @@ export class Overlay extends Signals.EventEmitter {
         const c = this._card;
         c.ease({
             opacity: 0,
-            translation_y: -16,
-            duration: 180,
+            translation_y: -10,
+            duration: 160,
             mode: Clutter.AnimationMode.EASE_IN_QUAD,
             onStopped: isFinished => {
                 if (isFinished && !this._cardShown)

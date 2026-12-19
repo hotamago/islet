@@ -244,6 +244,19 @@ async function main() {
         call = callsSince(count, 'SetAgent')[0];
         check('phiên mới gọi SetAgent({session: new})', call?.args?.[0]?.session === 'new', JSON.stringify(call));
 
+        count = readCalls().length;
+        agentPage.yoloRow.set_active(true);
+        await waitFor(() => callsSince(count, 'SetAgent').length > 0, 5000);
+        call = callsSince(count, 'SetAgent')[0];
+        check('bật YOLO gọi SetAgent({yolo: true})', call?.args?.[0]?.yolo === true, JSON.stringify(call));
+        await waitFor(() => agentPage._agent?.yolo === true, 5000);
+        count = readCalls().length;
+        agentPage.yoloRow.set_active(false);
+        await waitFor(() => callsSince(count, 'SetAgent').length > 0, 5000);
+        call = callsSince(count, 'SetAgent')[0];
+        check('tắt YOLO gọi SetAgent({yolo: false})', call?.args?.[0]?.yolo === false, JSON.stringify(call));
+        await waitFor(() => agentPage._agent?.yolo === false, 5000);
+
         const agyIndex = agentPage._agents.findIndex(agent => agent.id === 'agy');
         count = readCalls().length;
         agentPage.agentRow.set_selected(agyIndex);

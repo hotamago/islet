@@ -72,6 +72,13 @@ class AgentPage extends Adw.PreferencesPage {
         this.statusRow = new Adw.ActionRow({title: 'Trạng thái', subtitle: 'Sẵn sàng'});
         this.agentGroup.add(this.statusRow);
 
+        this.yoloRow = new Adw.SwitchRow({
+            title: 'Chế độ YOLO',
+            subtitle: 'Tự động cho phép agent chạy công cụ mà không hỏi xác nhận',
+        });
+        this.yoloRow.connect('notify::active', () => this._onYoloToggled());
+        this.agentGroup.add(this.yoloRow);
+
         this.modelGroup = new Adw.PreferencesGroup({title: 'Model'});
         this.add(this.modelGroup);
 
@@ -184,6 +191,9 @@ class AgentPage extends Adw.PreferencesPage {
     _applyAgent(agent) {
         this._agent = agent;
         this.statusRow.subtitle = agent.error || 'Sẵn sàng';
+        this._guard = true;
+        this.yoloRow.set_active(!!agent.yolo);
+        this._guard = false;
         this._selectAgent(agent.agent);
         this._renderSessions();
     }
@@ -225,6 +235,26 @@ class AgentPage extends Adw.PreferencesPage {
     _busyStop(row, spinner) {
         spinner.stop();
         row.remove(spinner);
+    }
+
+    async _onYoloToggled() {
+        if (this._guard)
+            return;
+        const active = this.yoloRow.get_active();
+        if (active === !!this._agent?.yolo)
+            return;
+        const spinner = this._busyStart(this.yoloRow);
+        try {
+            const [agent] = await this._client.setAgent({yolo: active});
+            this._applyAgent(agent);
+        } catch (e) {
+            this._toast(e.message);
+            this._guard = true;
+            this.yoloRow.set_active(!!this._agent?.yolo);
+            this._guard = false;
+        } finally {
+            this._busyStop(this.yoloRow, spinner);
+        }
     }
 
     async _setAgent(changes, row) {

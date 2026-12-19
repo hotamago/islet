@@ -12,7 +12,7 @@
   background-gradient-direction: horizontal;
   background-gradient-start: #050a26;
   background-gradient-end: #0b0d33;
-  box-shadow: 0 6px 24px rgba(28, 56, 255, 0.28);
+  box-shadow: 0 4px 16px rgba(5, 10, 38, 0.45);
   padding: 0 10px;
 }
 
@@ -98,56 +98,56 @@
 
 /* Khung ngoài vẽ viền gradient xanh sang tím và quầng sáng; thẻ trong nằm lọt bên trong. */
 .islet-card-frame {
-  -islet-card-width: 1080px;
+  -islet-card-width: 720px;
   -islet-card-max-fraction: 0.9;              /* không rộng quá 90 % màn hình */
-  -islet-card-gap: 115px;                     /* khoảng cách từ đáy viên thuốc */
+  -islet-card-gap: 10px;                      /* khoảng cách từ đáy viên thuốc */
   -islet-card-max-height: 640px;
   -islet-card-max-fraction-height: 0.8;       /* phần chiều cao còn lại được dùng */
-  border-radius: 16px;
-  padding: 2px;
+  border-radius: 20px;
+  padding: 1px;
   background-gradient-direction: horizontal;
   background-gradient-start: #2f6bff;
   background-gradient-end: #9b5cff;
-  box-shadow: 0 10px 40px rgba(60, 90, 255, 0.28);
+  box-shadow: 0 12px 32px rgba(8, 16, 48, 0.45);
 }
 
 .islet-card {
-  border-radius: 14px;
-  background-color: #0f1a2e;
-  padding: 26px 30px;
-  spacing: 14px;
+  border-radius: 19px;
+  background-color: #080d26;
+  padding: 18px 22px;
+  spacing: 10px;
   color: #ffffff;
 }
 
 .islet-card-query {
   color: rgba(200, 212, 255, 0.62);
-  font-size: 15px;
+  font-size: 13px;
   font-style: italic;
 }
 
 .islet-reply {
   color: #ffffff;
-  font-size: 24px;
+  font-size: 18px;
 }
 
 .islet-card-title {
   color: #ffffff;
-  font-size: 22px;
+  font-size: 17px;
   font-weight: 600;
 }
 
 .islet-detail {
   font-family: monospace;
-  font-size: 14px;
+  font-size: 13px;
   color: rgba(210, 220, 255, 0.85);
   background-color: rgba(255, 255, 255, 0.06);
   border-radius: 8px;
-  padding: 10px 12px;
+  padding: 8px 12px;
 }
 
 .islet-hint {
   color: rgba(200, 212, 255, 0.7);
-  font-size: 15px;
+  font-size: 14px;
 }
 
 .islet-dots {
@@ -169,8 +169,8 @@
 
 .islet-button {
   border-radius: 999px;
-  padding: 10px 26px;
-  font-size: 16px;
+  padding: 8px 20px;
+  font-size: 14px;
   font-weight: 600;
   color: #e8ecff;
   background-color: rgba(255, 255, 255, 0.1);

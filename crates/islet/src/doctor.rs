@@ -182,9 +182,22 @@ fn check_speech(cfg: &Config, acfg: &islet_audio::AudioConfig, dir: &std::path::
         r.warn("giọng đọc", "đã tắt trong cấu hình ([speech] enabled = false)");
         return;
     }
-    match islet_audio::Voice::check(&acfg.tts, dir) {
-        Ok(()) => r.ok("giọng đọc", format!("{} (âm vị qua libespeak-ng)", acfg.tts.model)),
-        Err(e) => r.err("giọng đọc", e.to_string()),
+    let mode = match acfg.tts.mode {
+        islet_audio::TtsMode::Auto => "auto (online Google TTS + dự phòng offline)",
+        islet_audio::TtsMode::Online => "online (Google TTS)",
+        islet_audio::TtsMode::Offline => "offline (Piper)",
+    };
+    r.ok("chế độ giọng đọc", mode);
+    match acfg.tts.mode {
+        islet_audio::TtsMode::Online => {}
+        islet_audio::TtsMode::Auto => match islet_audio::Voice::check(&acfg.tts, dir) {
+            Ok(()) => r.ok("giọng đọc offline", format!("{} (âm vị qua libespeak-ng)", acfg.tts.model)),
+            Err(e) => r.warn("giọng đọc offline", format!("không sẵn sàng ({e}), chỉ dùng được khi có mạng")),
+        },
+        islet_audio::TtsMode::Offline => match islet_audio::Voice::check(&acfg.tts, dir) {
+            Ok(()) => r.ok("giọng đọc offline", format!("{} (âm vị qua libespeak-ng)", acfg.tts.model)),
+            Err(e) => r.err("giọng đọc offline", e.to_string()),
+        },
     }
     match islet_audio::list_output_devices(acfg.tts.host) {
         Ok(devices) if devices.is_empty() => r.err("loa", "không thấy thiết bị phát nào"),

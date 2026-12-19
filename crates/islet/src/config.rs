@@ -26,6 +26,8 @@ pub struct Config {
 pub struct AgentConfig {
     /// Agent mặc định khi bảng `setting` chưa có khoá `agent`.
     pub default: String,
+    /// Tự động cho phép agent chạy công cụ mà không hỏi xác nhận (mặc định khi `setting` chưa có `agent.yolo`).
+    pub yolo: bool,
     /// Agent ACP theo id: `omp`, `agy` có sẵn, người dùng khai thêm hoặc ghi đè.
     pub acp: HashMap<String, AcpAgentConfig>,
 }
@@ -55,7 +57,7 @@ impl Default for AgentConfig {
                 env: HashMap::new(),
             },
         );
-        Self { default: "claude".into(), acp }
+        Self { default: "claude".into(), yolo: false, acp }
     }
 }
 
@@ -68,12 +70,16 @@ impl<'de> Deserialize<'de> for AgentConfig {
         #[serde(default, deny_unknown_fields)]
         struct Raw {
             default: Option<String>,
+            yolo: Option<bool>,
             acp: Option<HashMap<String, AcpAgentConfig>>,
         }
         let raw = Raw::deserialize(deserializer)?;
         let mut out = AgentConfig::default();
         if let Some(default) = raw.default {
             out.default = default;
+        }
+        if let Some(yolo) = raw.yolo {
+            out.yolo = yolo;
         }
         if let Some(acp) = raw.acp {
             out.acp.extend(acp);
@@ -133,7 +139,7 @@ pub struct SpeechConfig {
 
 impl Default for SpeechConfig {
     fn default() -> Self {
-        Self { enabled: true, speak_typed: false, max_chars: 300, linger_ms: 1500 }
+        Self { enabled: true, speak_typed: false, max_chars: 500, linger_ms: 1500 }
     }
 }
 
@@ -294,6 +300,7 @@ mod tests {
     fn agent_defaults_and_user_override() {
         let c: Config = toml::from_str("").unwrap();
         assert_eq!(c.agent.default, "claude");
+        assert!(!c.agent.yolo);
         assert_eq!(c.agent.acp["omp"].command, ["omp", "acp"]);
         assert_eq!(c.agent.acp["agy"].label, "Antigravity");
 
@@ -301,6 +308,7 @@ mod tests {
             r#"
             [agent]
             default = "omp"
+            yolo = true
             [agent.acp.omp]
             command = ["/opt/omp", "acp"]
             label = "omp riêng"
@@ -313,6 +321,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(c.agent.default, "omp");
+        assert!(c.agent.yolo);
         assert_eq!(c.agent.acp["omp"].command, ["/opt/omp", "acp"]);
         assert_eq!(c.agent.acp["omp"].label, "omp riêng");
         assert_eq!(c.agent.acp["omp"].env["OMP_MODE"], "yolo");

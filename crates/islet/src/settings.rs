@@ -25,6 +25,8 @@ pub const WAKE_VOICE_ENABLED: &str = "wake.voice_enabled";
 pub const WAKE_VOICE_THRESHOLD: &str = "wake.voice_threshold";
 /// Agent lớp 2 đang dùng.
 pub const AGENT: &str = "agent";
+/// Chế độ YOLO: tự động cho phép agent chạy công cụ mà không hỏi xác nhận.
+pub const AGENT_YOLO: &str = "agent.yolo";
 /// Agent Claude Code.
 pub const AGENT_CLAUDE: &str = "claude";
 

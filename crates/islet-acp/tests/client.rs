@@ -69,7 +69,7 @@ async fn until_end(rx: &mut UnboundedReceiver<Event>) -> (Vec<Event>, StopReason
 async fn next_permission(rx: &mut UnboundedReceiver<Event>) -> (String, String, String) {
     loop {
         match next_event(rx).await {
-            Event::PermissionRequest { request_id, title, detail } => return (request_id, title, detail),
+            Event::PermissionRequest { request_id, title, detail, .. } => return (request_id, title, detail),
             Event::TurnEnded { stop, .. } => panic!("lượt kết thúc trước khi xin quyền: {stop:?}"),
             _ => {}
         }
@@ -188,7 +188,7 @@ async fn permission_allow_and_deny() {
     let (request_id, title, detail) = next_permission(&mut rx).await;
     assert_eq!(request_id, "100");
     assert_eq!(title, "Chạy lệnh");
-    assert_eq!(detail, r#"{"command":"ls -la"}"#);
+    assert_eq!(detail, "ls -la");
     client.respond(&request_id, true).await.unwrap();
     let (_, stop, text) = until_end(&mut rx).await;
     assert_eq!(stop, StopReason::EndTurn);
@@ -225,7 +225,7 @@ async fn permission_title_fallback_and_detail_truncation() {
     client.prompt(vec!["long-input".into()]).await.unwrap();
     let (request_id, _, detail) = next_permission(&mut rx).await;
     assert_eq!(detail.chars().count(), 200);
-    assert!(detail.starts_with(r#"{"command":"xxx"#));
+    assert!(detail.starts_with("xxx"));
     client.respond(&request_id, true).await.unwrap();
     until_end(&mut rx).await;
     client.shutdown().await;

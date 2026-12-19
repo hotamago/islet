@@ -172,10 +172,7 @@ impl Feed {
                 return;
             }
             if t.is_empty() {
-                // Dòng trống sau phần đã đọc: hết đoạn đầu.
-                if self.said > 0 {
-                    self.closed = true;
-                }
+                // Dòng trống giữa các dòng/đoạn: bỏ qua và tiếp tục đọc cho tới max_chars hoặc mục/khối mã mới.
                 return;
             }
         }
@@ -254,9 +251,18 @@ mod tests {
     }
 
     #[test]
-    fn only_the_first_paragraph_is_spoken() {
-        let out = feed_all(&["Có ba việc.\nViệc đầu là họp.", "\n\n## Chi tiết\n- Họp lúc 9 giờ.\n"], 500);
-        assert_eq!(out, vec!["Có ba việc.", "Việc đầu là họp."]);
+    fn multiple_paragraphs_are_spoken_until_heading_or_code() {
+        let out = feed_all(
+            &["Có ba việc.\nViệc đầu là họp.", "\n\nViệc thứ hai là ăn trưa.\n\n## Chi tiết\n- Họp lúc 9 giờ.\n"],
+            500,
+        );
+        assert_eq!(out, vec!["Có ba việc.", "Việc đầu là họp.", "Việc thứ hai là ăn trưa."]);
+    }
+
+    #[test]
+    fn multiple_paragraphs_without_heading_are_all_spoken() {
+        let out = feed_all(&["Hôm nay trời mát.\n\nBuổi tối có gió nhẹ.\n\nNgày mai trời nắng."], 500);
+        assert_eq!(out, vec!["Hôm nay trời mát.", "Buổi tối có gió nhẹ.", "Ngày mai trời nắng."]);
     }
 
     #[test]

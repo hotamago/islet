@@ -45,6 +45,8 @@ idle_timeout_ms = 600000
 [agent]
 # Agent lớp 2: claude, omp, agy, hoặc id khai trong [agent.acp.<id>]. Đổi lúc đang chạy bằng cửa sổ cài đặt.
 default = "claude"
+# Tự động cho phép agent chạy công cụ mà không hỏi xác nhận (mặc định tắt; có thể bật/tắt trong cửa sổ cài đặt).
+yolo = false
 
 # Agent ACP khai thêm hoặc ghi đè. omp và agy có sẵn; chương trình tìm theo PATH rồi ~/.local/bin.
 # [agent.acp.omp]
@@ -68,8 +70,8 @@ confirm_timeout_ms = 10000
 enabled = true
 # Đọc cả lượt gõ chữ (islet say, ô nhập trên hòn đảo). Mặc định chỉ đọc lượt gọi bằng giọng nói.
 speak_typed = false
-# Đọc tối đa bao nhiêu ký tự của câu trả lời Claude (chỉ đoạn đầu, cắt ở hết câu).
-max_chars = 300
+# Đọc tối đa bao nhiêu ký tự của câu trả lời (cắt ở hết câu, bỏ tiêu đề/bảng/khối mã phía sau).
+max_chars = 500
 # Đọc xong mà đã quá giờ thu thì hiện thêm bao lâu (ms) rồi thu.
 linger_ms = 1500
 
@@ -121,7 +123,14 @@ hotwords_score = 1.5
 unload_after_s = 300
 
 [audio.tts]
-# Thư mục giọng trong models_dir: giọng Piper/VITS của sherpa-onnx (model .onnx, tokens.txt, .onnx.json).
+# auto: ưu tiên online (Google Translate TTS miễn phí), mất mạng/lỗi tự chuyển sang offline (Piper).
+# online: chỉ dùng online. offline: chỉ dùng giọng Piper cục bộ.
+mode = "auto"
+# Ngôn ngữ cho TTS online.
+online_lang = "vi"
+# Thời gian chờ mỗi yêu cầu TTS online (ms).
+online_timeout_ms = 3000
+# Thư mục giọng offline trong models_dir: giọng Piper/VITS của sherpa-onnx (model .onnx, tokens.txt, .onnx.json).
 model = "tts-vi-vais1000"
 # Lớn hơn 1 là đọc nhanh hơn.
 speed = 1.0

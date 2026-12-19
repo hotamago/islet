@@ -75,16 +75,19 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
 
 ## Đọc thành tiếng
 
-Daemon tự đọc, không qua extension hay Claude: giọng VITS (Piper) chạy cục bộ trong `islet-audio`, phát ra loa mặc
-định. Chỉ lượt gọi bằng giọng nói (từ đánh thức hoặc phím tắt rồi nói) được đọc. Lượt gõ chữ (`SubmitText`, `islet say`)
-không đọc, kể cả khi gõ vào một lượt đang mở bằng giọng; bật `[speech] speak_typed` để đọc cả lượt gõ.
+Daemon tự đọc, không qua extension hay Claude: mặc định chế độ `auto` (`[audio.tts] mode = "auto"`), ưu tiên giọng
+online (Google Translate TTS miễn phí, MP3) và tự động rơi về giọng VITS (Piper) cục bộ khi mất mạng hoặc lỗi (trong
+30 s tiếp theo tạm dùng offline để không chờ timeout mỗi câu). Có thể chọn `mode = "online"` hoặc `mode = "offline"`.
+Phát ra loa mặc định qua `islet-audio`. Chỉ lượt gọi bằng giọng nói (từ đánh thức hoặc phím tắt rồi nói) được đọc. Lượt
+gõ chữ (`SubmitText`, `islet say`) không đọc, kể cả khi gõ vào một lượt đang mở bằng giọng; bật `[speech] speak_typed` để
+đọc cả lượt gõ.
 
 | Lúc | Đọc gì |
 |---|---|
 | Lớp 1 xong | `message` của `done` ("Đã chụp màn hình", "11 giờ 49 phút"), các câu báo "Không nghe rõ", "Chưa có lệnh này" |
 | Hỏi lại lớp 1 | Chỉ câu hỏi ("Tắt máy nhé?"), không đọc "nói đồng ý hoặc huỷ" |
-| Claude xin quyền | "Claude xin dùng {tool}." |
-| Claude trả lời | Đoạn đầu (tới dòng trống, tiêu đề hay khối mã đầu tiên), tối đa `[speech] max_chars` ký tự, cắt ở hết câu. Đọc từng câu ngay khi câu đó về đủ, không chờ hết câu trả lời |
+| Agent xin quyền | Câu ngắn theo loại công cụ ("omp xin chạy lệnh.", "Claude xin sửa tệp."); không đọc lệnh thô, URL hay JSON và không chứa từ "đồng ý" |
+| Agent trả lời | Đọc các đoạn chữ thường nối tiếp (bỏ qua dòng trống) tới khi gặp tiêu đề/khối mã mới hoặc đạt `[speech] max_chars` ký tự (mặc định 500), cắt ở hết câu. Đọc từng câu ngay khi câu đó về đủ, không chờ hết câu trả lời |
 | Lỗi | Lỗi ngắn, dễ hiểu thì đọc nguyên; lỗi kỹ thuật chỉ đọc "Không làm được, xem chi tiết trên màn hình." |
 
 Chữ đọc được bỏ markdown (đậm, mã, liên kết, bảng, gạch đầu dòng); đường link đọc là "đường link". Thẻ trên hòn đảo vẫn
@@ -167,10 +170,10 @@ chạy, `org.freedesktop.DBus.Error.Failed` cho lỗi khác.
 | Thành viên | Chữ ký | Ý nghĩa |
 |---|---|---|
 | `ListAgents() -> a(ssbs)` | method | Các agent lớp 2: (`id`, tên hiển thị, dùng được không, chi tiết). `id` là `claude`, `omp`, `agy` hoặc agent ACP khai thêm trong cấu hình. Chi tiết là đường dẫn chương trình, hoặc lý do không dùng được |
-| `GetAgent() -> a{sv}` | method | Agent đang dùng, gồm `agent` (s), `label` (s), `model` (s, trống là mặc định của CLI), `effort` (s, trống là mặc định), `session` (s, id phiên đang ghim, trống nếu chưa có), `cwd` (s), `ready` (b, đã mở được phiên), `error` (s, lỗi mở phiên gần nhất, trống nếu không lỗi) |
+| `GetAgent() -> a{sv}` | method | Agent đang dùng, gồm `agent` (s), `label` (s), `model` (s, trống là mặc định của CLI), `effort` (s, trống là mặc định), `session` (s, id phiên đang ghim, trống nếu chưa có), `cwd` (s), `ready` (b, đã mở được phiên), `error` (s, lỗi mở phiên gần nhất, trống nếu không lỗi), `yolo` (b, tự động cho phép agent chạy công cụ mà không hỏi xác nhận) |
 | `AgentOptions() -> a{sv}` | method | Lựa chọn của agent đang dùng: `models` và `efforts` (a(ss), từng cặp giá trị và tên hiển thị), `model` và `effort` (s, giá trị hiện tại), `custom_model` (b, true thì nhận cả tên model gõ tay). Agent ACP lấy từ `configOptions` của phiên đang mở, nên chưa mở thì daemon mở trước (chờ tối đa 30 s) |
 | `ListSessions() -> a(ssss)` | method | Phiên của agent đang dùng, mới nhất trước, tối đa 50: (`id`, tiêu đề, `cwd`, thời điểm cập nhật ISO 8601). Tiêu đề có thể trống |
-| `SetAgent(a{sv} changes) -> a{sv}` | method | Mọi khoá đều tuỳ chọn: `agent` (s), `model` (s, trống là mặc định), `effort` (s), `session` (s, id có trong `ListSessions`, hoặc `new` để mở phiên mới ở `default_cwd`). Daemon kiểm, lưu, áp ngay rồi trả về như `GetAgent`. Đổi agent thì đóng tiến trình cũ và mở phiên đã ghim của agent mới. Đang có lượt lớp 2 thì báo `Busy` |
+| `SetAgent(a{sv} changes) -> a{sv}` | method | Mọi khoá đều tuỳ chọn: `agent` (s), `model` (s, trống là mặc định), `effort` (s), `session` (s, id có trong `ListSessions`, hoặc `new` để mở phiên mới ở `default_cwd`), `yolo` (b, lưu và áp ngay kể cả khi đang có lượt chạy). Daemon kiểm, lưu, áp ngay rồi trả về như `GetAgent`. Đổi agent thì đóng tiến trình cũ và mở phiên đã ghim của agent mới. Đang có lượt lớp 2 thì báo `Busy` (trừ khi chỉ đổi `yolo`) |
 | `AgentChanged(a{sv} agent)` | signal | Như `GetAgent`, phát sau mỗi thay đổi, kể cả khi mở phiên xong hay lỗi |
 | `GetWake() -> a{sv}` | method | `keywords` (as), `threshold` (d), `default_keywords` (as), `default_threshold` (d), `custom` (b, true khi đã chỉnh trong cửa sổ cài đặt), `voice_samples` (u, số mẫu giọng đã ghi), `voice_enabled` (b, cho dùng mẫu giọng, mặc định true), `voice_active` (b, đang dò bằng mẫu giọng: có mẫu và được dùng), `voice_threshold` (d), `voice_default_threshold` (d) |
 | `CheckKeywords(as keywords) -> a(sbs)` | method | Kiểm từng cách viết: (cách viết, được không, chuỗi token như `▁HE Y ▁NE K O` hoặc câu báo lỗi) |

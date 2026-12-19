@@ -250,10 +250,23 @@ fn speak(cfg: &Config, text: &str, out: Option<&std::path::Path>) -> Result<()> 
     let acfg = glue::audio::audio_config(cfg)?;
     let text = speech::spoken(text);
     if let Some(path) = out {
-        let voice = islet_audio::Voice::new(&acfg.tts, &acfg.models_dir)?;
-        let samples = voice.synth(&text)?;
-        islet_audio::write_wav(path, &samples, voice.sample_rate())?;
-        println!("đã ghi {}", path.display());
+        let (samples, rate) = match acfg.tts.mode {
+            islet_audio::TtsMode::Online => islet_audio::OnlineTts::new(&acfg.tts).synth(&text)?,
+            islet_audio::TtsMode::Auto => match islet_audio::OnlineTts::new(&acfg.tts).synth(&text) {
+                Ok(res) => res,
+                Err(e) => {
+                    tracing::warn!("TTS online lỗi ({e}), dùng offline");
+                    let voice = islet_audio::Voice::new(&acfg.tts, &acfg.models_dir)?;
+                    (voice.synth(&text)?, voice.sample_rate())
+                }
+            },
+            islet_audio::TtsMode::Offline => {
+                let voice = islet_audio::Voice::new(&acfg.tts, &acfg.models_dir)?;
+                (voice.synth(&text)?, voice.sample_rate())
+            }
+        };
+        islet_audio::write_wav(path, &samples, rate)?;
+        println!("đã ghi {} ({rate} Hz)", path.display());
         return Ok(());
     }
     let (tx, rx) = std::sync::mpsc::channel();
@@ -289,8 +302,9 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     };
 
     let service = Arc::new(SettingsService::new(cfg.clone(), store.clone(), wake, state_name.clone()));
+    let yolo = Arc::new(std::sync::atomic::AtomicBool::new(glue::initial_yolo(&cfg, &store)));
     let (agent, agent_control) =
-        glue::start_agent(&cfg, &store, in_tx.clone(), ui_tx.clone(), !no_claude && cfg.claude.enabled);
+        glue::start_agent(&cfg, &store, in_tx.clone(), ui_tx.clone(), !no_claude && cfg.claude.enabled, yolo.clone());
     let conn = zbus::connection::Builder::session()
         .name(BUS_NAME)
         .serve_at(OBJECT_PATH, IsletIface::new(in_tx.clone(), state_name.clone()))
@@ -319,7 +333,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
         store: Some(store),
         state_name,
     };
-    let core = Core::new(CoreConfig::from_config(&cfg), actions, ports);
+    let core = Core::new(CoreConfig::from_config(&cfg, yolo), actions, ports);
     tracing::info!("islet sẵn sàng");
     tokio::select! {
         _ = core.run(in_rx) => {}

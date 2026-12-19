@@ -15,7 +15,7 @@ use tracing::warn;
 use crate::bus::UiMsg;
 use crate::config::{Config, expand_tilde, home};
 use crate::core::{AgentEvt, AgentPort, Input};
-use crate::settings::{AGENT, AGENT_CLAUDE, agent_effort, agent_model};
+use crate::settings::{AGENT, AGENT_CLAUDE, AGENT_YOLO, agent_effort, agent_model};
 use crate::store::Store;
 
 use super::{acp, claude};
@@ -40,6 +40,7 @@ pub struct AgentInfo {
     pub cwd: String,
     pub ready: bool,
     pub error: String,
+    pub yolo: bool,
 }
 
 /// Lựa chọn của agent đang dùng (`AgentOptions`).
@@ -68,6 +69,7 @@ pub struct AgentChanges {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub session: Option<String>,
+    pub yolo: Option<bool>,
 }
 
 /// Lỗi của phần agent; lớp D-Bus đổi thành lỗi `SettingsError`.
@@ -151,18 +153,24 @@ impl AgentPort for AgentBridge {
     }
 }
 
+pub fn initial_yolo(cfg: &Config, store: &Store) -> bool {
+    store.setting(AGENT_YOLO).ok().flatten().and_then(|v| v.as_bool()).unwrap_or(cfg.agent.yolo)
+}
+
 pub fn start(
     cfg: &Config,
     store: &Arc<Store>,
     inputs: mpsc::UnboundedSender<Input>,
     ui: mpsc::UnboundedSender<UiMsg>,
     enabled: bool,
+    yolo: Arc<AtomicBool>,
 ) -> (Box<dyn AgentPort>, AgentControl) {
     let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
     let (req_tx, req_rx) = mpsc::unbounded_channel();
     let label = Arc::new(Mutex::new(String::new()));
     let available = Arc::new(AtomicBool::new(false));
-    let supervisor = Supervisor::new(cfg, store, inputs, ui, cmd_rx, req_rx, enabled, label.clone(), available.clone());
+    let supervisor =
+        Supervisor::new(cfg, store, inputs, ui, cmd_rx, req_rx, enabled, label.clone(), available.clone(), yolo);
     tokio::spawn(supervisor.run());
     let port: Box<dyn AgentPort> =
         if enabled { Box::new(AgentBridge { tx: cmd_tx, label, available }) } else { no_agent(cmd_tx) };
@@ -319,6 +327,7 @@ struct Supervisor {
     agent_id: String,
     label: Arc<Mutex<String>>,
     available: Arc<AtomicBool>,
+    yolo: Arc<AtomicBool>,
     running: Option<Running>,
     busy: bool,
     last_error: String,
@@ -336,6 +345,7 @@ impl Supervisor {
         enabled: bool,
         label: Arc<Mutex<String>>,
         available: Arc<AtomicBool>,
+        yolo: Arc<AtomicBool>,
     ) -> Self {
         let catalog = catalog(cfg, enabled);
         let stored = store.setting(AGENT).ok().flatten().and_then(|v| v.as_str().map(str::to_owned));
@@ -365,6 +375,7 @@ impl Supervisor {
             agent_id,
             label,
             available,
+            yolo,
             running: None,
             busy: false,
             last_error: String::new(),
@@ -530,6 +541,18 @@ impl Supervisor {
         if !self.enabled {
             return Err(AgentError::Failed("lớp 2 đã tắt trong cấu hình".into()));
         }
+        // Chỉ bật/tắt YOLO thì lưu và áp ngay, kể cả khi agent đang chạy hoặc chưa mở.
+        if let Some(yolo) = changes.yolo
+            && changes.agent.is_none()
+            && changes.model.is_none()
+            && changes.effort.is_none()
+            && changes.session.is_none()
+        {
+            self.store.set_setting(AGENT_YOLO, &serde_json::json!(yolo)).map_err(db_error)?;
+            self.yolo.store(yolo, Ordering::Relaxed);
+            self.emit_changed();
+            return Ok(self.get_agent());
+        }
         if self.busy {
             return Err(AgentError::Busy("Đang có lượt chạy, đổi agent sau khi xong".into()));
         }
@@ -589,6 +612,10 @@ impl Supervisor {
         }
         if let Some(effort) = &changes.effort {
             self.save_setting(&agent_effort(&target), effort)?;
+        }
+        if let Some(yolo) = changes.yolo {
+            self.store.set_setting(AGENT_YOLO, &serde_json::json!(yolo)).map_err(db_error)?;
+            self.yolo.store(yolo, Ordering::Relaxed);
         }
 
         self.apply_model_effort(changes.model.as_deref(), changes.effort.as_deref()).await?;
@@ -726,6 +753,7 @@ impl Supervisor {
             cwd: cwd.to_string_lossy().into_owned(),
             ready: self.running.as_ref().is_some_and(Running::is_open),
             error: self.last_error.clone(),
+            yolo: self.yolo.load(Ordering::Relaxed),
         }
     }
 
@@ -831,9 +859,12 @@ fn claude_event(ev: islet_claude::Event, label: &str) -> Option<AgentEvent> {
         Event::TextDelta(text) => AgentEvent::Core(AgentEvt::Delta(text)),
         Event::Thinking => AgentEvent::Core(AgentEvt::Notice("Đang suy nghĩ…".into())),
         Event::ToolUse { name, summary, .. } => AgentEvent::Core(AgentEvt::Tool { name, summary }),
-        Event::PermissionRequest { request_id, tool_name, summary, .. } => {
-            AgentEvent::Core(AgentEvt::Permission { id: request_id, tool: tool_name, detail: summary })
-        }
+        Event::PermissionRequest { request_id, tool_name, summary, .. } => AgentEvent::Core(AgentEvt::Permission {
+            id: request_id,
+            tool: tool_name,
+            kind: String::new(),
+            detail: summary,
+        }),
         Event::PermissionCancelled { request_id } => AgentEvent::Core(AgentEvt::PermissionCancelled(request_id)),
         Event::TurnEnded(summary) => match summary.outcome {
             TurnOutcome::Completed => AgentEvent::Core(AgentEvt::Done { text: summary.text }),
@@ -857,12 +888,16 @@ fn acp_event(ev: islet_acp::Event, label: &str) -> Option<AgentEvent> {
     Some(match ev {
         Event::TextDelta(text) => AgentEvent::Core(AgentEvt::Delta(text)),
         Event::Thinking => AgentEvent::Core(AgentEvt::Notice("Đang suy nghĩ…".into())),
-        Event::ToolCall { title, kind, .. } => AgentEvent::Core(AgentEvt::Tool {
-            name: if title.is_empty() { kind } else { title },
-            summary: String::new(),
-        }),
-        Event::PermissionRequest { request_id, title, detail } => {
-            AgentEvent::Core(AgentEvt::Permission { id: request_id, tool: title, detail })
+        Event::ToolCall { title, kind, .. } => {
+            let (name, summary) = if kind == "execute" && title.chars().count() > 50 {
+                (title, "Đang chạy lệnh…".into())
+            } else {
+                (if title.is_empty() { kind } else { title }, String::new())
+            };
+            AgentEvent::Core(AgentEvt::Tool { name, summary })
+        }
+        Event::PermissionRequest { request_id, title, kind, detail } => {
+            AgentEvent::Core(AgentEvt::Permission { id: request_id, tool: title, kind, detail })
         }
         Event::PermissionCancelled { request_id } => AgentEvent::Core(AgentEvt::PermissionCancelled(request_id)),
         Event::TurnEnded { stop, text } => match stop {
@@ -989,7 +1024,8 @@ mod tests {
         let store = Arc::new(Store::open_in_memory().unwrap());
         let (in_tx, inputs) = mpsc::unbounded_channel();
         let (ui_tx, ui) = mpsc::unbounded_channel();
-        let (bridge, control) = start(&cfg, &store, in_tx, ui_tx, true);
+        let yolo = Arc::new(AtomicBool::new(initial_yolo(&cfg, &store)));
+        let (bridge, control) = start(&cfg, &store, in_tx, ui_tx, true, yolo);
         H { _tmp: tmp, control, bridge, inputs, ui, store, log }
     }
 
@@ -1156,6 +1192,7 @@ mod tests {
                 model: Some("other-model".into()),
                 effort: Some("high".into()),
                 session: None,
+                yolo: None,
             })
             .await
             .unwrap();

@@ -355,6 +355,12 @@ pub async fn run_emitter(
 fn parse_changes(changes: &HashMap<String, OwnedVariant>) -> Result<AgentChanges, SettingsError> {
     let mut out = AgentChanges::default();
     for (key, value) in changes {
+        if key == "yolo" {
+            out.yolo = Some(
+                bool::try_from(value.clone()).map_err(|_| SettingsError::invalid("yolo phải là true hoặc false"))?,
+            );
+            continue;
+        }
         let text =
             String::try_from(value.clone()).map_err(|_| SettingsError::invalid(format!("{key} phải là chuỗi")))?;
         match key.as_str() {
@@ -378,6 +384,7 @@ fn info_map(info: &AgentInfo) -> Result<HashMap<String, OwnedVariant>, SettingsE
     map.insert("cwd".to_owned(), owned(info.cwd.clone())?);
     map.insert("ready".to_owned(), OwnedVariant::from(info.ready));
     map.insert("error".to_owned(), owned(info.error.clone())?);
+    map.insert("yolo".to_owned(), OwnedVariant::from(info.yolo));
     Ok(map)
 }
 
@@ -401,6 +408,7 @@ fn agent_variants(info: &AgentInfo) -> HashMap<&str, Variant<'_>> {
     map.insert("cwd", Variant::from(info.cwd.as_str()));
     map.insert("ready", Variant::from(info.ready));
     map.insert("error", Variant::from(info.error.as_str()));
+    map.insert("yolo", Variant::from(info.yolo));
     map
 }
 

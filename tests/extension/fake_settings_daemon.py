@@ -129,6 +129,7 @@ class Daemon:
         self.model = ""
         self.effort = ""
         self.session = SESSIONS[0][0]
+        self.yolo = False
         self.keywords = list(DEFAULT_KEYWORDS)
         self.threshold = DEFAULT_THRESHOLD
         self.custom = False
@@ -213,6 +214,7 @@ class Daemon:
             "cwd": GLib.Variant("s", SESSIONS[0][2]),
             "ready": GLib.Variant("b", True),
             "error": GLib.Variant("s", ""),
+            "yolo": GLib.Variant("b", self.yolo),
         }
 
     def _options_dict(self) -> dict:
@@ -262,6 +264,8 @@ class Daemon:
             if session != "new" and session not in [item[0] for item in SESSIONS]:
                 raise ValueError(f"Phiên không có: {session}")
             self.session = session
+        if "yolo" in changes:
+            self.yolo = bool(changes["yolo"])
         self._emit("AgentChanged", "(a{sv})", self._agent_dict())
         return self._agent_dict()
 
