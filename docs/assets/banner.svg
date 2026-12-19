@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 360" width="1280" height="360">
+  <title>Islet — Dynamic Island Voice Assistant for GNOME 50 Wayland</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0b1035"/>
+      <stop offset="0.52" stop-color="#070c29"/>
+      <stop offset="1" stop-color="#111644"/>
+    </linearGradient>
+    <radialGradient id="auroraLeft" cx="0.24" cy="0.5" r="0.38">
+      <stop offset="0" stop-color="#6238ff" stop-opacity="0.48"/>
+      <stop offset="0.55" stop-color="#2c8bff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#6238ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auroraRight" cx="0.82" cy="0.22" r="0.36">
+      <stop offset="0" stop-color="#ff4fd8" stop-opacity="0.24"/>
+      <stop offset="0.6" stop-color="#8a5cff" stop-opacity="0.08"/>
+      <stop offset="1" stop-color="#ff4fd8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="auroraCyan" cx="0.12" cy="0.85" r="0.28">
+      <stop offset="0" stop-color="#3fd8ff" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3fd8ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="borderRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3fd8ff" stop-opacity="0.48"/>
+      <stop offset="0.5" stop-color="#8a5cff" stop-opacity="0.32"/>
+      <stop offset="1" stop-color="#ff4fd8" stop-opacity="0.45"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3fd8ff"/>
+      <stop offset="0.5" stop-color="#8a5cff"/>
+      <stop offset="1" stop-color="#ff4fd8"/>
+    </linearGradient>
+    <linearGradient id="pill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0b0f2e"/>
+      <stop offset="1" stop-color="#02030c"/>
+    </linearGradient>
+    <radialGradient id="nekoAura" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#946bff" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#946bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="headFill" cx="0.42" cy="0.32" r="0.78">
+      <stop offset="0" stop-color="#382e8f"/>
+      <stop offset="0.65" stop-color="#14174d"/>
+      <stop offset="1" stop-color="#0a0d2e"/>
+    </radialGradient>
+    <linearGradient id="earFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#292475"/>
+      <stop offset="1" stop-color="#0f123d"/>
+    </linearGradient>
+    <linearGradient id="nekoRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff52d6"/>
+      <stop offset="0.5" stop-color="#8a5cff"/>
+      <stop offset="1" stop-color="#40e0ff"/>
+    </linearGradient>
+    <linearGradient id="earLeftRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff52d6"/>
+      <stop offset="1" stop-color="#8a5cff"/>
+    </linearGradient>
+    <linearGradient id="earRightRim" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#40e0ff"/>
+      <stop offset="1" stop-color="#8a5cff"/>
+    </linearGradient>
+    <radialGradient id="blush" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff6bc2" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff6bc2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="eyeGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#40e0ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#40e0ff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="bars" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#3fd8ff"/>
+      <stop offset="0.55" stop-color="#8a5cff"/>
+      <stop offset="1" stop-color="#ff4fd8"/>
+    </linearGradient>
+    <linearGradient id="titleGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#f8fbff"/>
+      <stop offset="0.65" stop-color="#e3ebff"/>
+      <stop offset="1" stop-color="#c9baff"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-60%" width="180%" height="220%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <pattern id="grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#8aa4ff" stroke-opacity="0.045" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <!-- Card background -->
+  <rect x="2" y="2" width="1276" height="356" rx="28" fill="url(#bg)"/>
+  <rect x="2" y="2" width="1276" height="356" rx="28" fill="url(#grid)"/>
+  <rect x="2" y="2" width="1276" height="356" rx="28" fill="url(#auroraLeft)"/>
+  <rect x="2" y="2" width="1276" height="356" rx="28" fill="url(#auroraRight)"/>
+  <rect x="2" y="2" width="1276" height="356" rx="28" fill="url(#auroraCyan)"/>
+  <rect x="2.5" y="2.5" width="1275" height="355" rx="27.5" fill="none" stroke="url(#borderRim)" stroke-width="1.5"/>
+
+  <!-- Subtle top notch bar echoing GNOME top panel -->
+  <line x1="64" y1="42" x2="1216" y2="42" stroke="#9cb2ff" stroke-opacity="0.1" stroke-width="1"/>
+  <circle cx="80" cy="26" r="3" fill="#ff5f57" fill-opacity="0.5"/>
+  <circle cx="94" cy="26" r="3" fill="#febc2e" fill-opacity="0.5"/>
+  <circle cx="108" cy="26" r="3" fill="#28c840" fill-opacity="0.5"/>
+  <rect x="596" y="22" width="88" height="8" rx="4" fill="#9cb2ff" fill-opacity="0.16"/>
+
+  <!-- Dynamic Island Pill + Neko Cat + Waveform (translated from logo.svg) -->
+  <g transform="translate(88, 102) scale(1.18)">
+    <!-- Adjust logo.svg coordinates (pill at x=84..428, y=186..326) to local origin (0,0) -->
+    <g transform="translate(-84, -186)">
+      <rect x="84" y="186" width="344" height="140" rx="70" fill="none" stroke="url(#rim)" stroke-width="14" opacity="0.55" filter="url(#soft)"/>
+      <rect x="84" y="186" width="344" height="140" rx="70" fill="url(#pill)"/>
+      <rect x="86" y="188" width="340" height="136" rx="68" fill="none" stroke="url(#rim)" stroke-width="3.6"/>
+
+      <!-- Neko aura -->
+      <circle cx="168" cy="256" r="56" fill="url(#nekoAura)"/>
+
+      <!-- Left ear -->
+      <path d="M 133.6 254.4 Q 128.8 233.6 133.6 212.9 Q 145.6 216.8 156.8 236.6 Z"
+            fill="url(#earFill)" stroke="url(#earLeftRim)" stroke-width="3.6" stroke-linejoin="round"/>
+      <path d="M 139.2 249.2 L 137.6 222.8 L 152.0 239.3 Z" fill="#ff6bc2" fill-opacity="0.72"/>
+
+      <!-- Right ear -->
+      <path d="M 202.4 254.4 Q 207.2 233.6 202.4 212.9 Q 190.4 216.8 179.2 236.6 Z"
+            fill="url(#earFill)" stroke="url(#earRightRim)" stroke-width="3.6" stroke-linejoin="round"/>
+      <path d="M 196.8 249.2 L 198.4 222.8 L 184.0 239.3 Z" fill="#ff6bc2" fill-opacity="0.72"/>
+
+      <!-- Head -->
+      <path d="M 168 232
+               C 199.2 232, 211.2 254.4, 208 269.6
+               C 206.4 293.0, 187.2 298.7, 168 297.3
+               C 148.8 298.7, 129.6 293.0, 128 269.6
+               C 124.8 254.4, 136.8 232, 168 232 Z"
+            fill="url(#headFill)" stroke="url(#nekoRim)" stroke-width="3.8"/>
+
+      <!-- Blush -->
+      <ellipse cx="144.8" cy="273.6" rx="11.5" ry="9" fill="url(#blush)"/>
+      <ellipse cx="191.2" cy="273.6" rx="11.5" ry="9" fill="url(#blush)"/>
+
+      <!-- Glowing eyes -->
+      <circle cx="152.8" cy="262.4" r="11" fill="url(#eyeGlow)"/>
+      <ellipse cx="152.8" cy="262.4" rx="5.4" ry="6.7" fill="#ccfaff"/>
+      <circle cx="150.9" cy="260.0" r="2.0" fill="#ffffff"/>
+
+      <circle cx="183.2" cy="262.4" r="11" fill="url(#eyeGlow)"/>
+      <ellipse cx="183.2" cy="262.4" rx="5.4" ry="6.7" fill="#ccfaff"/>
+      <circle cx="181.3" cy="260.0" r="2.0" fill="#ffffff"/>
+
+      <!-- Nose and ω mouth -->
+      <circle cx="168" cy="270.3" r="2.5" fill="#ff8fd6"/>
+      <path d="M 162.0 274.9 Q 165.0 279.6 168.0 275.3 Q 171.0 279.6 174.0 274.9"
+            fill="none" stroke="#ebf2ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+      <!-- Whiskers -->
+      <g stroke="#c2e0ff" stroke-opacity="0.48" stroke-width="1.6" stroke-linecap="round">
+        <line x1="138.4" y1="270.3" x2="123.2" y2="267.6"/>
+        <line x1="138.4" y1="274.9" x2="124.2" y2="278.5"/>
+        <line x1="197.6" y1="270.3" x2="212.8" y2="267.6"/>
+        <line x1="197.6" y1="274.9" x2="211.8" y2="278.5"/>
+      </g>
+
+      <!-- 5-bar neon waveform -->
+      <g fill="url(#bars)">
+        <rect x="244" y="240" width="16" height="32" rx="8"/>
+        <rect x="276" y="220" width="16" height="72" rx="8"/>
+        <rect x="308" y="204" width="16" height="104" rx="8"/>
+        <rect x="340" y="226" width="16" height="60" rx="8"/>
+        <rect x="372" y="242" width="16" height="28" rx="8"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- Right side typography -->
+  <g transform="translate(556, 152)">
+    <text x="0" y="0" font-family="Inter, 'Cantarell', 'Ubuntu', 'DejaVu Sans', system-ui, sans-serif"
+          font-size="88" font-weight="800" letter-spacing="-2.5" fill="url(#titleGrad)">Islet</text>
+
+    <text x="2" y="48" font-family="Inter, 'Cantarell', 'Ubuntu', 'DejaVu Sans', system-ui, sans-serif"
+          font-size="25" font-weight="500" fill="#c7d2f5">Dynamic Island Voice Assistant · GNOME 50 Wayland</text>
+
+    <!-- Subtle pill tags -->
+    <g transform="translate(2, 76)" font-family="Inter, 'Cantarell', 'Ubuntu', 'DejaVu Sans', system-ui, sans-serif" font-size="16" font-weight="600">
+      <rect x="0" y="0" width="132" height="36" rx="18" fill="#182050" fill-opacity="0.72" stroke="#3fd8ff" stroke-opacity="0.45" stroke-width="1"/>
+      <text x="66" y="23.5" text-anchor="middle" fill="#a8eeff">“Hey Neko”</text>
+
+      <rect x="146" y="0" width="132" height="36" rx="18" fill="#1e1b52" fill-opacity="0.72" stroke="#8a5cff" stroke-opacity="0.48" stroke-width="1"/>
+      <text x="212" y="23.5" text-anchor="middle" fill="#d8caff">Local-First</text>
+
+      <rect x="292" y="0" width="212" height="36" rx="18" fill="#2c194a" fill-opacity="0.72" stroke="#ff4fd8" stroke-opacity="0.45" stroke-width="1"/>
+      <text x="398" y="23.5" text-anchor="middle" fill="#ffc4f0">Claude · omp · agy</text>
+    </g>
+  </g>
+</svg>
