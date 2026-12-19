@@ -35,7 +35,8 @@ jobs:
         shell: bash
         run: |
           if [ ! -d target/sherpa-onnx-prebuilt ]; then
-            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+            # Bố cục cũ: build/sherpa-onnx-sys-<hash>, .fingerprint/; từ cargo 1.100: build/sherpa-onnx-sys/<hash>/.
+            rm -rf target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
           fi
       - name: Kiểm
         run: CI=true scripts/check.sh
@@ -62,7 +63,8 @@ jobs:
         shell: bash
         run: |
           if [ ! -d target/sherpa-onnx-prebuilt ]; then
-            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+            # Bố cục cũ: build/sherpa-onnx-sys-<hash>, .fingerprint/; từ cargo 1.100: build/sherpa-onnx-sys/<hash>/.
+            rm -rf target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
           fi
       - uses: actions/cache@v6
         with:
