@@ -2,6 +2,7 @@
 // Nhận SettingsClient qua tham số để test dựng được trang mà không cần lớp ExtensionPreferences.
 
 import Adw from 'gi://Adw';
+import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
@@ -10,6 +11,10 @@ const MAX_HEARD = 30;
 function removeChild(group, widget) {
     if (widget.get_parent())
         group.remove(widget);
+}
+
+function formatScore(value) {
+    return Number(value).toFixed(2).replace('.', ',');
 }
 
 export const WakePage = GObject.registerClass(
@@ -37,6 +42,11 @@ class WakePage extends Adw.PreferencesPage {
         this._window = null;
         this._closeId = 0;
         this._pageId = 0;
+        this._voice = {samples: 0, enabled: true, active: false, threshold: 0.8, defaultThreshold: 0.8};
+        this._enrolling = false;
+        this._enrollCount = 0;
+        this._enrollAccepted = 0;
+        this._voiceThresholdTimer = 0;
 
         this.keywordGroup = new Adw.PreferencesGroup({title: 'Cách viết'});
 
@@ -44,6 +54,11 @@ class WakePage extends Adw.PreferencesPage {
             title: 'Giải thích',
             subtitle: 'Model đánh thức học tiếng Anh, nên ghi theo cách nó nghe giọng mình; dùng phần Nghe thử để biết.',
             subtitle_lines: 0,
+        });
+
+        this.voiceHintRow = new Adw.ActionRow({
+            title: 'Đang dò bằng mẫu giọng; cách viết chỉ dùng khi tắt mẫu giọng.',
+            visible: false,
         });
 
         this.addEntry = new Adw.EntryRow({title: 'Thêm cách viết'});
@@ -81,14 +96,88 @@ class WakePage extends Adw.PreferencesPage {
         this.buttons.append(this.saveButton);
         this.buttons.append(this.resetButton);
 
-        this._fixedWidgets = [this.explainRow, this.addEntry, this.thresholdSpin, this.modeRow, this.buttons];
+        this._fixedWidgets = [this.explainRow, this.voiceHintRow, this.addEntry, this.thresholdSpin, this.modeRow,
+            this.buttons];
         this._rebuildKeywordGroup();
+
+        this.voiceGroup = new Adw.PreferencesGroup({
+            title: 'Giọng của bạn',
+            description: 'Ghi vài lần bạn nói từ đánh thức để Islet nhận theo giọng bạn. Giọng khác (video, người ' +
+                'bên cạnh) khó làm nó bật nhầm.',
+        });
+
+        this.voiceStatusRow = new Adw.ActionRow({title: 'Chưa ghi mẫu giọng: đang dò bằng cách viết'});
+        this.voiceGroup.add(this.voiceStatusRow);
+
+        this.voiceSwitch = new Adw.SwitchRow({title: 'Dùng mẫu giọng', visible: false});
+        this.voiceSwitch.connect('notify::active', () => this._onVoiceEnabledChanged());
+        this.voiceGroup.add(this.voiceSwitch);
+
+        this.voiceThresholdSpin = new Adw.SpinRow({
+            title: 'Ngưỡng mẫu giọng',
+            subtitle: 'Cao: khó bắt nhầm nhưng dễ lỡ',
+            digits: 2,
+            adjustment: new Gtk.Adjustment({
+                lower: 0.6,
+                upper: 0.95,
+                step_increment: 0.01,
+                page_increment: 0.05,
+                value: 0.8,
+            }),
+        });
+        this.voiceThresholdSpin.connect('notify::value', () => this._onVoiceThresholdChanged());
+        this.voiceGroup.add(this.voiceThresholdSpin);
+
+        this.consistencyRow = new Adw.ActionRow({visible: false});
+        this.consistencyRow.add_css_class('warning');
+        this.voiceGroup.add(this.consistencyRow);
+
+        this.voiceButtons = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 12,
+            halign: Gtk.Align.CENTER,
+        });
+        this.voiceButtons.set_margin_top(6);
+        this.voiceButtons.set_margin_bottom(6);
+        this.enrollButton = new Gtk.Button({label: 'Ghi mẫu giọng'});
+        this.enrollButton.add_css_class('suggested-action');
+        this.enrollButton.connect('clicked', () => this._onEnroll());
+        this.deleteButton = new Gtk.Button({label: 'Xoá mẫu giọng'});
+        this.deleteButton.connect('clicked', () => this._onDeleteVoice());
+        this.voiceButtons.append(this.enrollButton);
+        this.voiceButtons.append(this.deleteButton);
+        this.voiceGroup.add(this.voiceButtons);
+
+        this.enrollBox = new Gtk.Box({
+            orientation: Gtk.Orientation.VERTICAL,
+            spacing: 6,
+            margin_start: 12,
+            margin_end: 12,
+            margin_top: 6,
+            margin_bottom: 6,
+            visible: false,
+        });
+        this.enrollInstruction = new Gtk.Label({label: '', xalign: 0, wrap: true});
+        this.enrollLevel = new Gtk.LevelBar({min_value: 0, max_value: 1, value: 0});
+        this.enrollProgress = new Gtk.Label({label: '', xalign: 0});
+        this.enrollMessage = new Gtk.Label({label: '', xalign: 0, wrap: true});
+        this.enrollMessage.add_css_class('warning');
+        this.enrollCancel = new Gtk.Button({label: 'Huỷ', halign: Gtk.Align.START});
+        this.enrollCancel.connect('clicked', () => this.stopEnroll());
+        this.enrollBox.append(this.enrollInstruction);
+        this.enrollBox.append(this.enrollLevel);
+        this.enrollBox.append(this.enrollProgress);
+        this.enrollBox.append(this.enrollMessage);
+        this.enrollBox.append(this.enrollCancel);
+        this.voiceGroup.add(this.enrollBox);
 
         this.testGroup = new Adw.PreferencesGroup({
             title: 'Nghe thử',
             description: 'Bấm bắt đầu rồi nói thử vài lần. Mỗi câu hiện chữ mà model đánh thức nghe được; câu nào ' +
                 'chưa bắt được thì bấm Thêm để ghi nó thành một cách viết.',
         });
+        // Mẫu giọng là cách nên dùng khi model đánh thức không nghe đúng giọng mình, nên đặt trên cùng.
+        this.add(this.voiceGroup);
         this.add(this.testGroup);
 
         this.testRow = new Adw.ActionRow({title: 'Nghe thử'});
@@ -127,6 +216,12 @@ class WakePage extends Adw.PreferencesPage {
         this._client.connect('wake-test-hit', (_client, keyword, phrase) => this._onHit(keyword, phrase));
         this._client.connect('wake-test-level', (_client, level) => this._onLevel(level));
         this._client.connect('wake-test-stopped', (_client, reason) => this._onStopped(reason));
+        this._client.connect('wake-test-score', (_client, score, threshold) => this._onScore(score, threshold));
+        this._client.connect('voice-enroll-step', (_client, accepted, count, message) =>
+            this._onEnrollStep(accepted, count, message));
+        this._client.connect('voice-enroll-done', (_client, count, consistency) =>
+            this._onEnrollDone(count, consistency));
+        this._client.connect('voice-enroll-stopped', (_client, reason) => this._onEnrollStopped(reason));
 
         this._reload();
     }
@@ -161,11 +256,15 @@ class WakePage extends Adw.PreferencesPage {
             return;
         this._closeId = window.connect('close-request', () => {
             this.stopTest();
+            this.stopEnroll();
+            this._flushVoiceThreshold();
             return false;
         });
         this._pageId = window.connect('notify::visible-page', () => {
-            if (window.get_visible_page() !== this)
+            if (window.get_visible_page() !== this) {
                 this.stopTest();
+                this.stopEnroll();
+            }
         });
     }
 
@@ -173,6 +272,7 @@ class WakePage extends Adw.PreferencesPage {
         this.keywordGroup.sensitive = running;
         this.testGroup.sensitive = running;
         this.heardGroup.sensitive = running;
+        this.voiceGroup.sensitive = running;
     }
 
     _onDaemonChanged(running) {
@@ -204,12 +304,22 @@ class WakePage extends Adw.PreferencesPage {
         this._keywords = [...(wake.keywords ?? [])];
         this._threshold = wake.threshold ?? 0.3;
         this._custom = !!wake.custom;
+        this._voice = {
+            samples: wake.voice_samples ?? 0,
+            enabled: wake.voice_enabled ?? true,
+            active: !!wake.voice_active,
+            threshold: wake.voice_threshold ?? 0.8,
+            defaultThreshold: wake.voice_default_threshold ?? 0.8,
+        };
         this._dirty = false;
         this._guard = true;
         this.thresholdSpin.set_value(this._threshold);
+        this.voiceSwitch.active = this._voice.enabled;
+        this.voiceThresholdSpin.set_value(this._voice.threshold);
         this._guard = false;
         this.modeRow.title = this._custom ? 'Đang dùng bản đã chỉnh' : 'Đang dùng mặc định';
         this._renderKeywords();
+        this._renderVoice();
         this._updateSave();
     }
 
@@ -222,6 +332,7 @@ class WakePage extends Adw.PreferencesPage {
                 removeChild(this.keywordGroup, widget);
         }
         this.keywordGroup.add(this.explainRow);
+        this.keywordGroup.add(this.voiceHintRow);
         this.keywordGroup.add(this.addEntry);
         for (const keyword of this._keywords) {
             const check = this._checks.get(keyword);
@@ -343,6 +454,7 @@ class WakePage extends Adw.PreferencesPage {
             this._testing = true;
             this.testToggle.label = 'Dừng';
             this._clearHeard();
+            this._updateButtons();
         } catch (e) {
             this._toast(e.message);
         }
@@ -353,6 +465,7 @@ class WakePage extends Adw.PreferencesPage {
             return;
         this._testing = false;
         this.testToggle.label = 'Bắt đầu nghe thử';
+        this._updateButtons();
         try {
             await this._client.stopWakeTest();
         } catch (e) {
@@ -414,7 +527,10 @@ class WakePage extends Adw.PreferencesPage {
     }
 
     _attachHit(entry, keyword, phrase) {
-        const label = new Gtk.Label({label: `Bắt được: ${phrase || keyword}`, valign: Gtk.Align.CENTER});
+        const label = new Gtk.Label({
+            label: keyword === 'VOICE' ? 'Bắt được (mẫu giọng)' : `Bắt được: ${phrase || keyword}`,
+            valign: Gtk.Align.CENTER,
+        });
         label.add_css_class('success');
         label.add_css_class('bold');
         entry.hitBox.append(label);
@@ -422,7 +538,10 @@ class WakePage extends Adw.PreferencesPage {
     }
 
     _onLevel(level) {
-        this.levelBar.set_value(Math.max(0, Math.min(1, level)));
+        const value = Math.max(0, Math.min(1, level));
+        this.levelBar.set_value(value);
+        if (this._enrolling)
+            this.enrollLevel.set_value(value);
     }
 
     _onStopped(reason) {
@@ -430,8 +549,189 @@ class WakePage extends Adw.PreferencesPage {
         this.testToggle.label = 'Bắt đầu nghe thử';
         this.levelBar.set_value(0);
         this.partialLabel.set_text('');
+        this._updateButtons();
         if (reason)
             this._toast(reason === 'timeout' ? 'Hết 2 phút nghe thử' : reason);
+    }
+
+    _renderVoice() {
+        const {samples, enabled, active} = this._voice;
+        if (samples === 0)
+            this.voiceStatusRow.title = 'Chưa ghi mẫu giọng: đang dò bằng cách viết';
+        else if (enabled)
+            this.voiceStatusRow.title = `Đang dùng ${samples} mẫu giọng`;
+        else
+            this.voiceStatusRow.title = `Có ${samples} mẫu giọng, đang tắt`;
+        this.voiceSwitch.visible = samples > 0;
+        this.voiceThresholdSpin.visible = samples > 0;
+        this.deleteButton.visible = samples > 0;
+        this.enrollButton.label = samples > 0 ? 'Ghi lại' : 'Ghi mẫu giọng';
+        this.voiceHintRow.visible = active;
+        if (samples === 0)
+            this.consistencyRow.visible = false;
+    }
+
+    _updateButtons() {
+        this.testToggle.sensitive = !this._enrolling;
+        this.enrollButton.sensitive = !this._testing;
+        this.deleteButton.sensitive = !this._enrolling && !this._testing;
+    }
+
+    _updateEnrollUi() {
+        const k = Math.min(this._enrollAccepted + 1, this._enrollCount);
+        this.enrollInstruction.set_text(
+            `Nói "hey neko" như bình thường, rồi dừng một chút. Lần ${k}/${this._enrollCount}.`);
+        this.enrollProgress.set_text(`Đã nhận ${this._enrollAccepted}/${this._enrollCount}`);
+    }
+
+    async _onEnroll() {
+        if (this._enrolling)
+            return;
+        this._enrolling = true;
+        this._updateButtons();
+        try {
+            const count = await this._client.startVoiceEnroll({});
+            this._enrollCount = count;
+            this._enrollAccepted = 0;
+            this.consistencyRow.visible = false;
+            this.enrollMessage.set_text('');
+            this.enrollLevel.set_value(0);
+            this.enrollBox.visible = true;
+            this._updateEnrollUi();
+        } catch (e) {
+            this._enrolling = false;
+            this._updateButtons();
+            this._toast(e.message);
+        }
+    }
+
+    stopEnroll() {
+        if (!this._enrolling)
+            return;
+        this._enrolling = false;
+        this.enrollBox.visible = false;
+        this.enrollLevel.set_value(0);
+        this._updateButtons();
+        this._client.stopVoiceEnroll().catch(e => this._toast(e.message));
+    }
+
+    _onEnrollStep(accepted, count, message) {
+        if (!this._enrolling)
+            return;
+        this._enrollAccepted = count;
+        this.enrollMessage.set_text(accepted ? '' : message);
+        this._updateEnrollUi();
+    }
+
+    _onEnrollDone(count, consistency) {
+        this._enrolling = false;
+        this.enrollBox.visible = false;
+        this.enrollLevel.set_value(0);
+        this._updateButtons();
+        this._toast(`Đã lưu ${count} mẫu giọng`);
+        this._reload().then(() => {
+            if (consistency < this._voice.threshold)
+                this._showConsistencyWarning(consistency);
+        }).catch(e => this._toast(e.message));
+    }
+
+    _showConsistencyWarning(consistency) {
+        this.consistencyRow.title =
+            `Các lần nói khác nhau khá nhiều (độ đều ${formatScore(consistency)}).`;
+        this.consistencyRow.subtitle =
+            'Nên ghi lại, nói đều giọng như lúc gọi thật. Dùng phần Nghe thử để kiểm.';
+        this.consistencyRow.visible = true;
+    }
+
+    _onEnrollStopped(reason) {
+        if (!this._enrolling)
+            return;
+        this._enrolling = false;
+        this.enrollBox.visible = false;
+        this.enrollLevel.set_value(0);
+        this._updateButtons();
+        if (reason)
+            this._toast(reason === 'timeout' ? 'Hết giờ ghi mẫu' : reason);
+    }
+
+    _onVoiceEnabledChanged() {
+        if (this._guard)
+            return;
+        const enabled = this.voiceSwitch.active;
+        this._client.setWake({voice_enabled: enabled}).then(([wake]) => this._applyWake(wake))
+            .catch(e => {
+                this._toast(e.message);
+                this._reload();
+            });
+    }
+
+    _onVoiceThresholdChanged() {
+        if (this._guard)
+            return;
+        if (this._voiceThresholdTimer)
+            GLib.source_remove(this._voiceThresholdTimer);
+        this._voiceThresholdTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 600, () => {
+            this._voiceThresholdTimer = 0;
+            this._saveVoiceThreshold();
+            return GLib.SOURCE_REMOVE;
+        });
+    }
+
+    _saveVoiceThreshold() {
+        const value = this.voiceThresholdSpin.get_value();
+        this._client.setWake({voice_threshold: value}).then(([wake]) => this._applyWake(wake))
+            .catch(e => this._toast(e.message));
+    }
+
+    // Đóng cửa sổ khi ngưỡng vừa đổi chưa kịp lưu: lưu ngay thay vì bỏ.
+    _flushVoiceThreshold() {
+        if (!this._voiceThresholdTimer)
+            return;
+        GLib.source_remove(this._voiceThresholdTimer);
+        this._voiceThresholdTimer = 0;
+        this._saveVoiceThreshold();
+    }
+
+    _onDeleteVoice() {
+        const dialog = new Adw.AlertDialog({
+            heading: 'Xoá mẫu giọng?',
+            body: 'Islet quay về dò bằng cách viết. Mẫu giọng đã ghi sẽ bị xoá hết.',
+        });
+        dialog.add_response('cancel', 'Huỷ');
+        dialog.add_response('ok', 'Xoá');
+        dialog.set_response_appearance('ok', Adw.ResponseAppearance.DESTRUCTIVE);
+        dialog.connect('response', (_dialog, response) => {
+            if (response !== 'ok')
+                return;
+            this._client.setWake({voice_delete: true}).then(([wake]) => {
+                this._applyWake(wake);
+                this._toast('Đã xoá mẫu giọng');
+            }).catch(e => this._toast(e.message));
+        });
+        this.deleteDialog = dialog;
+        dialog.present(this.get_root());
+    }
+
+    _onScore(score, threshold) {
+        const hit = score >= threshold;
+        const title = `Điểm ${formatScore(score)} (ngưỡng ${formatScore(threshold)})`;
+        const row = new Adw.ActionRow({title, subtitle: hit ? 'bắt được' : 'chưa đủ'});
+        const hitBox = new Gtk.Box({
+            orientation: Gtk.Orientation.HORIZONTAL,
+            spacing: 6,
+            valign: Gtk.Align.CENTER,
+        });
+        row.add_suffix(hitBox);
+        const entry = {text: title, tokens: row.get_subtitle(), row, hitBox, addButton: null, hitLabels: []};
+        this._heardRows.unshift(entry);
+        if (this._heardRows.length > MAX_HEARD) {
+            const old = this._heardRows.pop();
+            removeChild(this.heardGroup, old.row);
+        }
+        this._renderHeard();
+        for (const [keyword, phrase] of this._pendingHits)
+            this._attachHit(entry, keyword, phrase);
+        this._pendingHits = [];
     }
 
     _addHeardKeyword(text) {

@@ -154,6 +154,28 @@ impl SettingsIface {
         Ok(())
     }
 
+    /// Bắt đầu ghi mẫu giọng; trả số lần cần nói. Người gọi rời bus thì dừng ghi, bỏ phần đã nhận.
+    async fn start_voice_enroll(
+        &self,
+        options: HashMap<String, OwnedVariant>,
+        #[zbus(header)] header: Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> Result<u32, SettingsError> {
+        let caller = header.sender().map(|s| s.to_string());
+        let (generation, needed) = self.service.start_voice_enroll(&options)?;
+        if let Some(caller) = caller {
+            let wake = self.service.wake_control();
+            let conn = conn.clone();
+            tokio::spawn(async move { watch_caller(conn, caller, wake, generation).await });
+        }
+        Ok(needed)
+    }
+
+    async fn stop_voice_enroll(&self) -> Result<(), SettingsError> {
+        self.service.stop_voice_enroll();
+        Ok(())
+    }
+
     /// Các agent lớp 2: (id, tên hiển thị, dùng được không, chi tiết).
     async fn list_agents(&self) -> Result<Vec<(String, String, bool, String)>, SettingsError> {
         Ok(self.agent.list_agents().await?.into_iter().map(|a| (a.id, a.label, a.usable, a.detail)).collect())
@@ -198,9 +220,26 @@ impl SettingsIface {
 
     #[zbus(signal, name = "WakeTestStopped")]
     async fn emit_wake_test_stopped(emitter: &SignalEmitter<'_>, reason: &str) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "WakeTestScore")]
+    async fn emit_wake_test_score(emitter: &SignalEmitter<'_>, score: f64, threshold: f64) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "VoiceEnrollStep")]
+    async fn emit_voice_enroll_step(
+        emitter: &SignalEmitter<'_>,
+        accepted: bool,
+        count: u32,
+        message: &str,
+    ) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "VoiceEnrollDone")]
+    async fn emit_voice_enroll_done(emitter: &SignalEmitter<'_>, count: u32, consistency: f64) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "VoiceEnrollStopped")]
+    async fn emit_voice_enroll_stopped(emitter: &SignalEmitter<'_>, reason: &str) -> zbus::Result<()>;
 }
 
-/// Theo dõi tên unique của người gọi `StartWakeTest`; rời bus thì dừng lần thử đó.
+/// Theo dõi tên unique của người gọi `StartWakeTest` hay `StartVoiceEnroll`; rời bus thì dừng lần đó.
 async fn watch_caller(conn: zbus::Connection, caller: String, wake: Arc<WakeControl>, generation: u64) {
     let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else { return };
     let Ok(mut changes) = dbus.receive_name_owner_changed_with_args(&[(0, caller.as_str())]).await else {
@@ -245,6 +284,10 @@ pub enum UiMsg {
     WakeTestHit { keyword: String, phrase: String },
     WakeTestLevel(f64),
     WakeTestStopped(String),
+    WakeTestScore { score: f64, threshold: f64 },
+    VoiceEnrollStep { accepted: bool, count: u32, message: String },
+    VoiceEnrollDone { count: u32, consistency: f64 },
+    VoiceEnrollStopped(String),
     AgentChanged(AgentInfo),
 }
 
@@ -287,6 +330,18 @@ pub async fn run_emitter(
             }
             UiMsg::WakeTestLevel(l) => SettingsIface::emit_wake_test_level(&settings_emitter, l).await,
             UiMsg::WakeTestStopped(reason) => SettingsIface::emit_wake_test_stopped(&settings_emitter, &reason).await,
+            UiMsg::WakeTestScore { score, threshold } => {
+                SettingsIface::emit_wake_test_score(&settings_emitter, score, threshold).await
+            }
+            UiMsg::VoiceEnrollStep { accepted, count, message } => {
+                SettingsIface::emit_voice_enroll_step(&settings_emitter, accepted, count, &message).await
+            }
+            UiMsg::VoiceEnrollDone { count, consistency } => {
+                SettingsIface::emit_voice_enroll_done(&settings_emitter, count, consistency).await
+            }
+            UiMsg::VoiceEnrollStopped(reason) => {
+                SettingsIface::emit_voice_enroll_stopped(&settings_emitter, &reason).await
+            }
             UiMsg::AgentChanged(info) => {
                 SettingsIface::emit_agent_changed(&settings_emitter, agent_variants(&info)).await
             }

@@ -100,6 +100,11 @@ keywords = [
 threshold = 0.3
 # Chỉ chạy dò từ đánh thức khi có tiếng nói (tiết kiệm CPU).
 vad_gate = true
+# Dò theo mẫu giọng thay KWS: các lần ghi từ đánh thức (wav 16 kHz mono). Thường ghi bằng cửa sổ cài đặt,
+# trang Từ đánh thức, nhóm Giọng của bạn; mẫu ghi ở đó thay giá trị này.
+# voice_samples = []
+# Ngưỡng điểm khớp mẫu giọng (0..1). Cao: khó bắt nhầm hơn nhưng dễ lỡ hơn.
+# voice_threshold = 0.80
 
 [audio.vad]
 # Im lặng bao lâu (ms) thì coi là nói xong câu.

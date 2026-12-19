@@ -72,6 +72,8 @@ pub struct UnmatchedRow {
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// Thư mục chứa file cơ sở dữ liệu; `None` khi chạy trong RAM.
+    dir: Option<PathBuf>,
 }
 
 impl Store {
@@ -80,12 +82,19 @@ impl Store {
             std::fs::create_dir_all(dir).with_context(|| format!("tạo {}", dir.display()))?;
         }
         let conn = Connection::open(path).with_context(|| format!("mở {}", path.display()))?;
-        Self::init(conn)
+        let mut store = Self::init(conn)?;
+        store.dir = path.parent().map(Path::to_path_buf);
+        Ok(store)
     }
 
     #[cfg(test)]
     pub fn open_in_memory() -> Result<Self> {
         Self::init(Connection::open_in_memory()?)
+    }
+
+    /// Thư mục giữ các lần ghi mẫu giọng, cạnh file cơ sở dữ liệu. `None` khi chạy trong RAM.
+    pub fn voice_dir(&self) -> Option<PathBuf> {
+        self.dir.as_ref().map(|d| d.join("voice"))
     }
 
     fn init(mut conn: Connection) -> Result<Self> {
@@ -100,7 +109,7 @@ impl Store {
             tx.pragma_update(None, "user_version", MIGRATIONS.len() as i64)?;
             tx.commit()?;
         }
-        Ok(Self { conn: Mutex::new(conn) })
+        Ok(Self { conn: Mutex::new(conn), dir: None })
     }
 
     fn conn(&self) -> std::sync::MutexGuard<'_, Connection> {

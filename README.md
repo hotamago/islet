@@ -25,6 +25,7 @@
 - ⚙️ **Cửa sổ cài đặt:** chọn agent lớp 2 (Claude Code, omp hoặc Antigravity), model, effort và phiên; sửa từ đánh thức và nghe thử ngay trong đó.
 - 🤖 **Lớp 2 chọn được agent:** câu không khớp lớp 1 được chuyển cho phiên cố định của Claude Code, omp, Antigravity hoặc agent ACP khai trong cấu hình.
 - 🎙️ **Nghe thử từ đánh thức:** thấy chữ model đánh thức nghe được để chỉnh cách viết.
+- 🎤 **Từ đánh thức theo giọng bạn:** ghi vài lần trong cửa sổ cài đặt, như voice match của trợ lý điện thoại; dò theo cách chính bạn phát âm.
 - ✨ **Viền sáng theo giọng:** viền sáng chạy quanh viên thuốc, sáng và dày lên theo mức âm.
 - 🔊 **Đọc thành tiếng:** kết quả lớp 1, câu hỏi lại và đoạn đầu câu trả lời được đọc bằng giọng chạy cục bộ.
 - 🛑 **Huỷ mọi lúc:** nói "huỷ", bấm Esc hay nút đóng. Đang đọc thì nói "hey neko" để cắt lời.
@@ -142,6 +143,8 @@ vị trí và phím tắt.
 
 Gọi bằng "hey neko" (hay "hi neko", "ok neko") hoặc phím tắt. Phím tắt mặc định là Super+Alt+Space, đổi trong cài đặt extension.
 
+Model KWS không bắt được giọng mình, hay bắt nhầm tiếng video thì ghi mẫu giọng: Cài đặt, trang Từ đánh thức, "Ghi mẫu giọng".
+
 Nói câu lệnh. Vài ví dụ lớp 1:
 
 | Nói | Làm |
@@ -220,7 +223,8 @@ Islet cảnh báo khi thấy tiến trình khác đang giữ phiên.
 ## Riêng tư
 
 Âm thanh xử lý cục bộ: dò từ đánh thức, cắt câu, nhận dạng, đọc thành tiếng đều chạy trên máy. Chỉ câu rơi xuống lớp 2
-mới được gửi lên agent lớp 2.
+mới được gửi lên agent lớp 2. Mẫu giọng chỉ lưu trên máy, ở `~/.local/share/islet/voice/`; xoá được trong cửa sổ cài
+đặt.
 
 ## Gỡ lỗi
 

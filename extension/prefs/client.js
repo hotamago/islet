@@ -46,6 +46,11 @@ const SettingsIface = `
       <arg type="a{sv}" name="options" direction="in"/>
     </method>
     <method name="StopWakeTest"/>
+    <method name="StartVoiceEnroll">
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="count" direction="out"/>
+    </method>
+    <method name="StopVoiceEnroll"/>
     <signal name="WakeTestHeard">
       <arg type="s" name="text"/>
       <arg type="s" name="tokens"/>
@@ -59,6 +64,22 @@ const SettingsIface = `
       <arg type="d" name="level"/>
     </signal>
     <signal name="WakeTestStopped">
+      <arg type="s" name="reason"/>
+    </signal>
+    <signal name="WakeTestScore">
+      <arg type="d" name="score"/>
+      <arg type="d" name="threshold"/>
+    </signal>
+    <signal name="VoiceEnrollStep">
+      <arg type="b" name="accepted"/>
+      <arg type="u" name="count"/>
+      <arg type="s" name="message"/>
+    </signal>
+    <signal name="VoiceEnrollDone">
+      <arg type="u" name="count"/>
+      <arg type="d" name="consistency"/>
+    </signal>
+    <signal name="VoiceEnrollStopped">
       <arg type="s" name="reason"/>
     </signal>
   </interface>
@@ -107,7 +128,7 @@ function variantDict(changes) {
         if (typeof value === 'boolean')
             dict[key] = GLib.Variant.new_boolean(value);
         else if (typeof value === 'number')
-            dict[key] = GLib.Variant.new_double(value);
+            dict[key] = key === 'count' ? GLib.Variant.new_uint32(value) : GLib.Variant.new_double(value);
         else if (Array.isArray(value))
             dict[key] = GLib.Variant.new_strv(value);
         else
@@ -199,6 +220,18 @@ export class SettingsClient {
             case 'WakeTestStopped':
                 this._emit('wake-test-stopped', args[0]);
                 break;
+            case 'WakeTestScore':
+                this._emit('wake-test-score', args[0], args[1]);
+                break;
+            case 'VoiceEnrollStep':
+                this._emit('voice-enroll-step', args[0], args[1], args[2]);
+                break;
+            case 'VoiceEnrollDone':
+                this._emit('voice-enroll-done', args[0], args[1]);
+                break;
+            case 'VoiceEnrollStopped':
+                this._emit('voice-enroll-stopped', args[0]);
+                break;
             }
         });
         this._emit('daemon-changed', this._owner !== null);
@@ -257,6 +290,16 @@ export class SettingsClient {
 
     async stopWakeTest() {
         return this._call('StopWakeTest', null);
+    }
+
+    async startVoiceEnroll(options) {
+        const [count] = await this._call('StartVoiceEnroll',
+            GLib.Variant.new_tuple([new GLib.Variant('a{sv}', variantDict(options))]));
+        return count;
+    }
+
+    async stopVoiceEnroll() {
+        return this._call('StopVoiceEnroll', null);
     }
 
     destroy() {

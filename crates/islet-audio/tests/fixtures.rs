@@ -7,7 +7,10 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use islet_audio::{AudioConfig, AudioEvent, Engine, Input, Mode, SpmModel, Transcriber, WakeDetector, read_wav};
+use islet_audio::{
+    AudioConfig, AudioEvent, Engine, EnrollEvent, EnrollStep, Input, Mode, SpmModel, Transcriber, VOICE_KEYWORD,
+    VoiceSpotter, WakeDetector, read_wav, write_wav,
+};
 
 /// Câu lệnh dùng làm hotword, giống từ vựng daemon nạp từ thư viện câu mẫu.
 const HOTWORDS: &[&str] = &[
@@ -131,7 +134,10 @@ fn asr_recognizes_most_commands() {
 }
 
 fn run_engine(file: &str, mode: Mode) -> Vec<AudioEvent> {
-    let cfg = config().unwrap();
+    run_engine_with(config().unwrap(), file, mode)
+}
+
+fn run_engine_with(cfg: AudioConfig, file: &str, mode: Mode) -> Vec<AudioEvent> {
     let (tx, rx) = mpsc::channel();
     let input = Input::File { path: fixtures().join(file), realtime: false };
     let engine = Engine::start_with(cfg, input, mode, move |e| {
@@ -236,4 +242,118 @@ fn engine_wake_while_paused_is_ignored() {
     }
     let ev = run_engine("combo_amy_chup_man_hinh_vais.wav", Mode::Paused);
     assert!(!ev.iter().any(|e| matches!(e, AudioEvent::Wake { .. } | AudioEvent::Utterance(_))), "{ev:#?}");
+}
+
+/// Bốn lần "ghi mẫu giọng" tổng hợp (giọng amy nói "hey neko", đổi tốc độ và độ ngẫu nhiên).
+fn voice_samples() -> Vec<PathBuf> {
+    (1..=4).map(|i| fixtures().join(format!("voice_enroll_amy_{i}.wav"))).collect()
+}
+
+/// Số lần bắt khi đưa cả file vào bộ dò mẫu giọng theo từng đoạn 100 ms.
+fn voice_hits(spotter: &mut VoiceSpotter, file: &str) -> usize {
+    let mut x = read_wav(&fixtures().join(file)).unwrap();
+    x.extend(std::iter::repeat_n(0.0, 8000));
+    spotter.reset();
+    let mut pos = 0u64;
+    let mut hits = 0;
+    for c in x.chunks(1600) {
+        pos += c.len() as u64;
+        hits += usize::from(spotter.accept(c, pos).is_some());
+    }
+    hits
+}
+
+#[test]
+fn voice_spotter_only_wakes_on_the_enrolled_voice() {
+    // Không cần model: bộ dò mẫu giọng là Rust thuần.
+    let mut spotter = VoiceSpotter::from_files(&voice_samples(), islet_audio::DEFAULT_VOICE_THRESHOLD).unwrap();
+    let mut wrong = Vec::new();
+    for (file, kind, _) in manifest() {
+        let hits = voice_hits(&mut spotter, &file);
+        // Cùng giọng amy nói "hey neko" (cả khi kèm câu lệnh) thì bắt đúng một lần. Giọng khác nói đúng câu đó, câu
+        // tiếng Anh khác và câu tiếng Việt thì không bắt. "hi neko", "okay neko" của amy gần mẫu nên không xét.
+        let want = if file == "en_wake_hey_neko_amy.wav" || file.starts_with("combo_") {
+            Some(1)
+        } else if matches!(kind.as_str(), "neg" | "vi") || file.ends_with("_ryan.wav") {
+            Some(0)
+        } else {
+            None
+        };
+        if want.is_some_and(|w| w != hits) {
+            wrong.push(format!("{file}: bắt {hits} lần, cần {want:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn engine_voice_wake_then_command() {
+    let Some(mut cfg) = config() else { return };
+    cfg.wake.voice_samples = voice_samples();
+    let ev = run_engine_with(cfg, "combo_amy_chup_man_hinh_vais.wav", Mode::WaitWake);
+    let wake = ev.iter().position(|e| *e == AudioEvent::Wake { keyword: VOICE_KEYWORD.into() });
+    let utt = ev.iter().position(|e| matches!(e, AudioEvent::Utterance(_)));
+    assert!(wake.is_some() && utt > wake, "{ev:#?}");
+    assert_eq!(utterances(&ev), vec!["chụp màn hình"], "{ev:#?}");
+}
+
+#[test]
+fn engine_voice_wake_ignores_another_speaker() {
+    let Some(mut cfg) = config() else { return };
+    cfg.wake.voice_samples = voice_samples();
+    let ev = run_engine_with(cfg, "en_wake_hey_neko_ryan.wav", Mode::WaitWake);
+    assert!(!ev.iter().any(|e| matches!(e, AudioEvent::Wake { .. })), "{ev:#?}");
+}
+
+#[test]
+fn engine_records_voice_samples() {
+    let Some(cfg) = config() else { return };
+    // Ghép: mẫu 1, một câu dài (phải bị từ chối), rồi mẫu 2–4; giữa các lần nói 1 s im lặng.
+    let gap = vec![0f32; 16_000];
+    let mut audio = gap.clone();
+    let samples = voice_samples();
+    let long = read_wav(&fixtures().join("vi_hoi_thoi_tiet_vais.wav")).unwrap();
+    for (i, f) in samples.iter().enumerate() {
+        audio.extend(read_wav(f).unwrap());
+        audio.extend(&gap);
+        if i == 0 {
+            audio.extend(&long);
+            audio.extend(&gap);
+        }
+    }
+    let path = std::env::temp_dir().join(format!("islet-enroll-test-{}.wav", std::process::id()));
+    write_wav(&path, &audio, 16_000).unwrap();
+    let (tx, rx) = mpsc::channel();
+    // Phát theo nhịp thật để lệnh ghi mẫu tới engine trước âm thanh (file bắt đầu bằng 1 s im lặng).
+    let engine =
+        Engine::start_with(cfg, Input::File { path: path.clone(), realtime: true }, Mode::WaitWake, move |e| {
+            let _ = tx.send(e);
+        })
+        .unwrap();
+    engine.start_enroll(4).unwrap();
+    let mut steps = Vec::new();
+    let mut done = None;
+    while let Ok(e) = rx.recv_timeout(Duration::from_secs(30)) {
+        match e {
+            AudioEvent::Enroll(EnrollEvent::Step(s)) => steps.push(s),
+            AudioEvent::Enroll(EnrollEvent::Done { clips, consistency }) => done = Some((clips.len(), consistency)),
+            AudioEvent::Wake { .. } => panic!("đang ghi mẫu thì không dò từ đánh thức"),
+            AudioEvent::InputEnded => break,
+            _ => {}
+        }
+    }
+    engine.shutdown();
+    let _ = std::fs::remove_file(&path);
+    let accepted: Vec<usize> = steps
+        .iter()
+        .filter_map(|s| match s {
+            EnrollStep::Accepted { count } => Some(*count),
+            EnrollStep::Rejected { .. } => None,
+        })
+        .collect();
+    assert_eq!(accepted, vec![1, 2, 3, 4], "{steps:#?}");
+    assert!(matches!(steps[1], EnrollStep::Rejected { count: 1, .. }), "câu dài bị từ chối: {steps:#?}");
+    let (clips, consistency) = done.expect("phải xong khi đủ 4 mẫu");
+    assert_eq!(clips, 4);
+    assert!(consistency > islet_audio::DEFAULT_VOICE_THRESHOLD, "{consistency}");
 }

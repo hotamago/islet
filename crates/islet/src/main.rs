@@ -9,6 +9,7 @@ mod glue;
 mod settings;
 mod speech;
 mod store;
+mod voice;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};

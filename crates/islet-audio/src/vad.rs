@@ -12,6 +12,9 @@ use crate::{AudioError, SAMPLE_RATE};
 const WINDOW: usize = 512;
 /// Lấy thêm âm thanh thật sau câu (phần im lặng VAD đã nghe) cho ASR khỏi cụt âm cuối.
 const POST_ROLL_MS: u32 = 300;
+/// Đoạn nói liền từ phần mồi sang (không ngắt hơi sau từ đánh thức) mà phần sau mồi ngắn hơn thế này thì coi là đuôi
+/// từ đánh thức, bỏ. Bộ dò hay báo cuối từ sớm vài trăm ms; câu lệnh nói liền thường dài hơn 0,5 s.
+const WARM_TAIL_MIN_MS: u32 = 400;
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum VadEvent {
@@ -29,6 +32,10 @@ pub(crate) struct Endpointer {
     speaking: bool,
     pre_roll: usize,
     post_roll: usize,
+    /// Đoạn trả về không bắt đầu trước vị trí này (cuối phần mồi của [`Endpointer::warm_up`]).
+    floor: usize,
+    /// Đoạn bị cắt ở `floor` mà phần nói còn lại ngắn hơn thế này thì bỏ (đuôi từ đánh thức).
+    warm_tail: usize,
 }
 
 impl Endpointer {
@@ -59,6 +66,8 @@ impl Endpointer {
             speaking: false,
             pre_roll: (SAMPLE_RATE * cfg.pre_roll_ms / 1000) as usize,
             post_roll: (SAMPLE_RATE * POST_ROLL_MS / 1000) as usize,
+            floor: 0,
+            warm_tail: (SAMPLE_RATE * WARM_TAIL_MIN_MS / 1000) as usize,
         })
     }
 
@@ -68,6 +77,17 @@ impl Endpointer {
         self.audio.clear();
         self.offset = 0;
         self.speaking = false;
+        self.floor = 0;
+    }
+
+    /// Mồi Silero bằng âm thanh ngay trước điểm bắt đầu nghe (gọi ngay sau `reset`). Câu nói liền sau từ đánh thức
+    /// không có khoảng lặng, VAD bắt đầu giữa chừng thì không nhận ra; có phần mồi thì VAD đang ở trạng thái "đang nói"
+    /// từ đầu. Đoạn trả về không lấy phần mồi, và phần nói sau mồi ngắn hơn `WARM_TAIL_MIN_MS` (đuôi từ đánh thức) thì bỏ.
+    pub(crate) fn warm_up(&mut self, samples: &[f32]) {
+        let _ = self.accept(samples);
+        // Đang nói dở lúc hết mồi là từ đánh thức: giữ trạng thái "đang nói" nhưng không báo `SpeechStart`, để đuôi từ
+        // đánh thức bị bỏ không tính là người dùng đã nói (vẫn báo `NoSpeech` khi im lặng sau đó).
+        self.floor = self.offset + self.audio.len() - self.pending.len();
     }
 
     pub(crate) fn speaking(&self) -> bool {
@@ -107,13 +127,19 @@ impl Endpointer {
     fn drain_segments(&mut self, events: &mut Vec<VadEvent>) {
         while let Some(seg) = self.vad.front() {
             let start = usize::try_from(seg.start()).unwrap_or(0);
-            let from = start.saturating_sub(self.pre_roll).max(self.offset);
+            let end = start + seg.samples().len();
+            if start < self.floor && end < self.floor + self.warm_tail {
+                // Câu xong trong phần mồi, hoặc chỉ còn đuôi ngắn sau mồi.
+                self.vad.pop();
+                self.speaking = false;
+                continue;
+            }
+            let from = start.saturating_sub(self.pre_roll).max(self.offset).max(self.floor);
             let mut out = Vec::with_capacity(seg.samples().len() + self.pre_roll);
             if from < start {
                 out.extend_from_slice(&self.audio[from - self.offset..start - self.offset]);
             }
-            out.extend_from_slice(seg.samples());
-            let end = start + seg.samples().len();
+            out.extend_from_slice(&seg.samples()[from.saturating_sub(start)..]);
             let avail = (self.offset + self.audio.len()).saturating_sub(end.max(self.offset));
             if end >= self.offset && avail > 0 {
                 let from = end - self.offset;

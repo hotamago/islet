@@ -108,6 +108,13 @@ phải khởi động lại. Riêng trang Giao diện ghi thẳng GSettings củ
 Mở bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions. Daemon không chạy thì banner báo và
 các nhóm bị khoá; daemon lên lại thì tự tải.
 
+Trang Từ đánh thức có nhóm Giọng của bạn. Bấm Ghi mẫu giọng rồi nói từ đánh thức 4 lần, mỗi lần một câu, ngắt hơi
+giữa các lần. Từng lần hiện ngay: nhận được thì đếm thêm, không nhận thì kèm lý do (nhỏ quá,
+ngắn quá, dài quá, khác các lần trước). Đủ mẫu thì daemon lưu, bật mẫu giọng và áp ngay; độ đều thấp hơn ngưỡng mẫu
+giọng thì cửa sổ cảnh báo nên ghi lại. Công tắc Dùng mẫu giọng bật tắt việc dò bằng mẫu; có mẫu thì nó thay KWS.
+Ngưỡng mẫu giọng chỉnh 0,60–0,95, áp ngay không cần khởi động lại. Xoá mẫu hỏi lại trước khi xoá, xoá xong thì về
+KWS. Nghe thử trong lúc dùng mẫu giọng hiện điểm khớp của từng câu thay cho chữ model nghe được.
+
 ## Kiểm thử
 
 ```sh
@@ -130,6 +137,17 @@ Daemon chạy với `PATH` chỉ gồm lệnh giả, nên mọi `exec` (tắt m�
 báo lỗi, không đụng máy; mỗi câu còn được thử bằng `islet nlu` trước, câu ra `exec` không hỏi lại thì không gửi. Bằng
 chứng ở `target/extension-test-real/`: `states.log` (mọi `StateChanged` daemon phát), `daemon.log`, `exec-shim.log`
 (phải rỗng), `checks.txt`. Ảnh chụp thử của shell ẩn rơi vào `~/Screenshots` và được xoá sau khi chạy.
+
+Ghi mẫu giọng qua daemon thật, từ D-Bus tới file trên đĩa, không cần shell hay micro:
+
+```sh
+cargo build --release -p islet
+dbus-run-session -- python3 tests/daemon/voice_enroll.py
+```
+
+Daemon chạy `--wav` với bốn lần "hey neko" tổng hợp rồi một lần gọi kèm câu lệnh; script gọi `StartVoiceEnroll`,
+chờ `VoiceEnrollDone`, kiểm `GetWake`, quyền file mẫu (0700, 0600), kiểm lần gọi sau đó đánh thức bằng mẫu vừa ghi,
+rồi xoá mẫu. Thư mục cấu hình và dữ liệu là thư mục tạm, `PATH` của daemon trống.
 
 Mẹo khi viết thêm ca kiểm: sự kiện đầu tiên của thiết bị ảo có thể bị bỏ qua, và chuột ảo đặt ở góc dưới trái
 sẽ vướng rào của shell. Extension thăm dò đã gửi trước một sự kiện ở giữa màn hình.

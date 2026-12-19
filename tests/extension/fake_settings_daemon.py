@@ -45,6 +45,11 @@ XML = """
     </method>
     <method name="StartWakeTest"><arg type="a{sv}" name="options" direction="in"/></method>
     <method name="StopWakeTest"/>
+    <method name="StartVoiceEnroll">
+      <arg type="a{sv}" name="options" direction="in"/>
+      <arg type="u" name="count" direction="out"/>
+    </method>
+    <method name="StopVoiceEnroll"/>
     <signal name="WakeTestHeard">
       <arg type="s" name="text"/>
       <arg type="s" name="tokens"/>
@@ -56,6 +61,20 @@ XML = """
     </signal>
     <signal name="WakeTestLevel"><arg type="d" name="level"/></signal>
     <signal name="WakeTestStopped"><arg type="s" name="reason"/></signal>
+    <signal name="WakeTestScore">
+      <arg type="d" name="score"/>
+      <arg type="d" name="threshold"/>
+    </signal>
+    <signal name="VoiceEnrollStep">
+      <arg type="b" name="accepted"/>
+      <arg type="u" name="count"/>
+      <arg type="s" name="message"/>
+    </signal>
+    <signal name="VoiceEnrollDone">
+      <arg type="u" name="count"/>
+      <arg type="d" name="consistency"/>
+    </signal>
+    <signal name="VoiceEnrollStopped"><arg type="s" name="reason"/></signal>
   </interface>
 </node>
 """
@@ -113,6 +132,15 @@ class Daemon:
         self.keywords = list(DEFAULT_KEYWORDS)
         self.threshold = DEFAULT_THRESHOLD
         self.custom = False
+        self.voice_samples = 0
+        self.voice_enabled = True
+        self.voice_threshold = 0.8
+        self.voice_default_threshold = 0.8
+        self.enrolling = False
+        self.enroll_count = 0
+        self.enroll_accepted = 0
+        self.enroll_sources: list[dict] = []
+        self.low_consistency = os.environ.get("FAKE_ENROLL_LOW") == "1"
         self.test_sources: list[int] = []
         node = Gio.DBusNodeInfo.new_for_xml(XML)
         self.bus.register_object(PATH, node.interfaces[0], self._on_call, None, None)
@@ -166,6 +194,11 @@ class Daemon:
         if method == "StopWakeTest":
             self._stop_wake_test()
             return None
+        if method == "StartVoiceEnroll":
+            return "(u)", [self._start_voice_enroll(args[0])]
+        if method == "StopVoiceEnroll":
+            self._stop_voice_enroll()
+            return None
         raise ValueError(f"method lạ: {method}")
 
     # --- dữ liệu ---
@@ -198,6 +231,11 @@ class Daemon:
             "default_keywords": GLib.Variant("as", DEFAULT_KEYWORDS),
             "default_threshold": GLib.Variant("d", DEFAULT_THRESHOLD),
             "custom": GLib.Variant("b", self.custom),
+            "voice_samples": GLib.Variant("u", self.voice_samples),
+            "voice_enabled": GLib.Variant("b", self.voice_enabled),
+            "voice_active": GLib.Variant("b", self.voice_samples > 0 and self.voice_enabled),
+            "voice_threshold": GLib.Variant("d", self.voice_threshold),
+            "voice_default_threshold": GLib.Variant("d", self.voice_default_threshold),
         }
 
     def _set_agent(self, changes: dict) -> dict:
@@ -240,37 +278,64 @@ class Daemon:
         if changes.get("reset"):
             self.keywords = list(DEFAULT_KEYWORDS)
             self.threshold = DEFAULT_THRESHOLD
+            self.voice_threshold = self.voice_default_threshold
             self.custom = False
             return self._wake_dict()
         if "keywords" in changes:
-            keywords = changes["keywords"]
-            for keyword in keywords:
+            for keyword in changes["keywords"]:
                 if not keyword_ok(keyword):
                     raise ValueError(f"Cách viết không hợp lệ: {keyword}")
-            self.keywords = list(keywords)
         if "threshold" in changes:
             threshold = changes["threshold"]
             if not 0.05 <= threshold <= 0.95:
                 raise ValueError("Ngưỡng phải trong khoảng 0,05–0,95")
-            self.threshold = threshold
+        if "voice_threshold" in changes:
+            voice_threshold = changes["voice_threshold"]
+            if not 0.6 <= voice_threshold <= 0.95:
+                raise ValueError("Ngưỡng mẫu giọng phải trong khoảng 0,6–0,95")
+        if changes.get("voice_enabled") and self.voice_samples == 0:
+            raise ValueError("Chưa có mẫu giọng để bật")
+        if "keywords" in changes:
+            self.keywords = list(changes["keywords"])
+        if "threshold" in changes:
+            self.threshold = changes["threshold"]
+        if "voice_threshold" in changes:
+            self.voice_threshold = changes["voice_threshold"]
+        if "voice_enabled" in changes:
+            self.voice_enabled = bool(changes["voice_enabled"])
+        if changes.get("voice_delete"):
+            self.voice_samples = 0
+            self.voice_enabled = False
         self.custom = True
         return self._wake_dict()
 
     # --- nghe thử ---
     def _start_wake_test(self, options: dict) -> None:
         self._stop_wake_test(emit=False)
-        steps = [
-            (0, lambda: self._emit("WakeTestLevel", "(d)", 0.2)),
-            (100, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NE", "▁HE Y ▁NE", False)),
-            (200, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NECK", "▁HE Y ▁NE CK", False)),
-            (300, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NECK O", "▁HE Y ▁NE CK ▁O", True)),
-            (400, lambda: self._emit("WakeTestHit", "(ss)", "HEY_NECK", "HEY NECK")),
-            (500, lambda: self._emit("WakeTestLevel", "(d)", 0.1)),
-        ]
+        self._stop_voice_enroll(emit=True)
+        voice = options.get("voice", self.voice_samples > 0 and self.voice_enabled)
+        if voice:
+            threshold = options.get("voice_threshold", self.voice_threshold)
+            steps = [
+                (0, lambda: self._emit("WakeTestLevel", "(d)", 0.2)),
+                (100, lambda: self._emit("WakeTestScore", "(dd)", 0.62, threshold)),
+                (200, lambda: self._emit("WakeTestHit", "(ss)", "VOICE", "")),
+                (300, lambda: self._emit("WakeTestScore", "(dd)", 0.88, threshold)),
+                (400, lambda: self._emit("WakeTestLevel", "(d)", 0.1)),
+            ]
+        else:
+            steps = [
+                (0, lambda: self._emit("WakeTestLevel", "(d)", 0.2)),
+                (100, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NE", "▁HE Y ▁NE", False)),
+                (200, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NECK", "▁HE Y ▁NE CK", False)),
+                (300, lambda: self._emit("WakeTestHeard", "(ssb)", "HEY NECK O", "▁HE Y ▁NE CK ▁O", True)),
+                (400, lambda: self._emit("WakeTestHit", "(ss)", "HEY_NECK", "HEY NECK")),
+                (500, lambda: self._emit("WakeTestLevel", "(d)", 0.1)),
+            ]
         for delay, fn in steps:
             self._schedule(delay, fn)
 
-    def _schedule(self, delay: int, fn) -> None:
+    def _schedule(self, delay: int, fn, sources: list | None = None) -> None:
         holder: dict = {}
 
         def run() -> bool:
@@ -279,7 +344,7 @@ class Daemon:
             return GLib.SOURCE_REMOVE
 
         holder["id"] = GLib.timeout_add(delay, run)
-        self.test_sources.append(holder)
+        (sources if sources is not None else self.test_sources).append(holder)
 
     def _stop_wake_test(self, emit: bool = True) -> None:
         for holder in self.test_sources:
@@ -288,6 +353,48 @@ class Daemon:
         self.test_sources = []
         if emit:
             self._emit("WakeTestStopped", "(s)", "")
+
+    # --- ghi mẫu giọng ---
+    def _start_voice_enroll(self, options: dict) -> int:
+        self._stop_wake_test(emit=True)
+        self._stop_voice_enroll(emit=False)
+        count = int(options.get("count", 4))
+        if not 3 <= count <= 8:
+            raise ValueError("Số lần nói phải trong khoảng 3–8")
+        self.enrolling = True
+        self.enroll_count = count
+        self.enroll_accepted = 0
+        consistency = 0.7 if self.low_consistency else 0.86
+        steps = [
+            (0, lambda: self._emit("WakeTestLevel", "(d)", 0.3)),
+            (300, lambda: self._emit("VoiceEnrollStep", "(bus)", False, 0,
+                                     "Ngắn quá: nói đủ cả từ đánh thức")),
+        ]
+        for k in range(1, count + 1):
+            steps.append((300 + 300 * k,
+                          lambda k=k: self._emit("VoiceEnrollStep", "(bus)", True, k, "")))
+        steps.append((300 + 300 * count + 500,
+                      lambda: self._finish_voice_enroll(count, consistency)))
+        for delay, fn in steps:
+            self._schedule(delay, fn, self.enroll_sources)
+        return count
+
+    def _finish_voice_enroll(self, count: int, consistency: float) -> None:
+        self.enrolling = False
+        self.enroll_sources = []
+        self.voice_samples = count
+        self.voice_enabled = True
+        self._emit("VoiceEnrollDone", "(ud)", count, consistency)
+
+    def _stop_voice_enroll(self, emit: bool = True) -> None:
+        was_enrolling = self.enrolling
+        for holder in self.enroll_sources:
+            if not holder.get("done"):
+                GLib.source_remove(holder["id"])
+        self.enroll_sources = []
+        self.enrolling = False
+        if emit and was_enrolling:
+            self._emit("VoiceEnrollStopped", "(s)", "")
 
 
 def main() -> None:

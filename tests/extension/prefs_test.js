@@ -81,9 +81,13 @@ function ensureSchemaDir() {
     GLib.setenv('GSETTINGS_SCHEMA_DIR', dir, true);
 }
 
-function spawnDaemon() {
+function spawnDaemon(env = null) {
     const launcher = new Gio.SubprocessLauncher({flags: Gio.SubprocessFlags.STDERR_MERGE});
     launcher.set_stdout_file_path(`${OUT}/fake-settings-daemon.out`);
+    if (env) {
+        for (const [key, value] of Object.entries(env))
+            launcher.setenv(key, value, true);
+    }
     return launcher.spawnv(['python3', '-I', DAEMON, OUT]);
 }
 
@@ -168,6 +172,12 @@ async function main() {
         const agentPage = new AgentPage(client);
         const wakePage = new WakePage(client);
         const appearancePage = new AppearancePage(settings);
+        const toasts = [];
+        const wakeToast = wakePage._toast.bind(wakePage);
+        wakePage._toast = message => {
+            toasts.push(message);
+            wakeToast(message);
+        };
 
         window = new Adw.PreferencesWindow();
         window.add(agentPage);
@@ -302,6 +312,101 @@ async function main() {
         await waitFor(() => callsSince(count, 'StopWakeTest').length > 0, 5000);
         check('dừng nghe thử gọi StopWakeTest', callsSince(count, 'StopWakeTest').length > 0);
 
+        // --- giọng của bạn ---
+        check('chưa ghi mẫu giọng thì hiện trạng thái và nút Ghi mẫu giọng',
+            wakePage.voiceStatusRow.title === 'Chưa ghi mẫu giọng: đang dò bằng cách viết' &&
+                wakePage.enrollButton.label === 'Ghi mẫu giọng' && !wakePage.voiceSwitch.visible,
+            `${wakePage.voiceStatusRow.title} / ${wakePage.enrollButton.label} / ${wakePage.voiceSwitch.visible}`);
+
+        count = readCalls().length;
+        wakePage.enrollButton.emit('clicked');
+        await waitFor(() => wakePage.enrollBox.visible, 5000);
+        check('bấm Ghi mẫu giọng mở khu vực ghi', wakePage.enrollBox.visible);
+        wakePage.enrollCancel.emit('clicked');
+        await waitFor(() => callsSince(count, 'StopVoiceEnroll').length > 0, 5000);
+        check('huỷ giữa chừng gọi StopVoiceEnroll', callsSince(count, 'StopVoiceEnroll').length > 0);
+        await waitFor(() => !wakePage._enrolling, 2000);
+        check('huỷ xong đóng khu vực ghi', !wakePage.enrollBox.visible);
+
+        count = readCalls().length;
+        wakePage.enrollButton.emit('clicked');
+        await waitFor(() => callsSince(count, 'StartVoiceEnroll').length > 0, 5000);
+        check('bấm Ghi mẫu giọng gọi StartVoiceEnroll', callsSince(count, 'StartVoiceEnroll').length > 0);
+        await waitFor(() => wakePage.enrollMessage.get_text().includes('Ngắn quá'), 5000);
+        check('bước bị từ chối hiện lý do', wakePage.enrollMessage.get_text().includes('Ngắn quá'),
+            wakePage.enrollMessage.get_text());
+        await waitFor(() => wakePage.enrollProgress.get_text() === 'Đã nhận 4/4', 5000);
+        check('nhận đủ bước thì tiến độ 4/4', wakePage.enrollProgress.get_text() === 'Đã nhận 4/4',
+            wakePage.enrollProgress.get_text());
+        await waitFor(() => !wakePage._enrolling, 8000);
+        check('ghi xong có toast đã lưu', toasts.includes('Đã lưu 4 mẫu giọng'), JSON.stringify(toasts));
+        await waitFor(() => wakePage.voiceStatusRow.title === 'Đang dùng 4 mẫu giọng', 5000);
+        check('ghi xong trạng thái Đang dùng 4 mẫu giọng',
+            wakePage.voiceStatusRow.title === 'Đang dùng 4 mẫu giọng', wakePage.voiceStatusRow.title);
+        check('ghi xong nút thành Ghi lại', wakePage.enrollButton.label === 'Ghi lại', wakePage.enrollButton.label);
+        check('ghi xong công tắc hiện và bật', wakePage.voiceSwitch.visible && wakePage.voiceSwitch.active,
+            `${wakePage.voiceSwitch.visible}/${wakePage.voiceSwitch.active}`);
+
+        count = readCalls().length;
+        wakePage.voiceSwitch.active = false;
+        await waitFor(() => callsSince(count, 'SetWake').length > 0, 5000);
+        call = callsSince(count, 'SetWake')[0];
+        check('tắt công tắc gọi SetWake({voice_enabled: false})',
+            call?.args?.[0]?.voice_enabled === false, JSON.stringify(call));
+        await waitFor(() => wakePage.voiceStatusRow.title === 'Có 4 mẫu giọng, đang tắt', 5000);
+        check('tắt công tắc thì trạng thái đổi',
+            wakePage.voiceStatusRow.title === 'Có 4 mẫu giọng, đang tắt', wakePage.voiceStatusRow.title);
+
+        count = readCalls().length;
+        wakePage.voiceSwitch.active = true;
+        await waitFor(() => callsSince(count, 'SetWake').length > 0, 5000);
+        call = callsSince(count, 'SetWake')[0];
+        check('bật lại công tắc gọi SetWake({voice_enabled: true})',
+            call?.args?.[0]?.voice_enabled === true, JSON.stringify(call));
+        await waitFor(() => wakePage.voiceStatusRow.title === 'Đang dùng 4 mẫu giọng', 5000);
+
+        count = readCalls().length;
+        wakePage.testToggle.emit('clicked');
+        await waitFor(() => callsSince(count, 'StartWakeTest').length > 0, 5000);
+        await waitFor(() => wakePage._heardRows.some(entry => entry.row.get_title() === 'Điểm 0,88 (ngưỡng 0,80)'),
+            5000);
+        const scoreLow = wakePage._heardRows.find(entry => entry.row.get_title() === 'Điểm 0,62 (ngưỡng 0,80)');
+        const scoreHigh = wakePage._heardRows.find(entry => entry.row.get_title() === 'Điểm 0,88 (ngưỡng 0,80)');
+        check('nghe thử bằng mẫu giọng hiện dòng điểm thấp chưa đủ',
+            scoreLow?.row.get_subtitle() === 'chưa đủ', scoreLow?.row.get_subtitle());
+        check('nghe thử bằng mẫu giọng hiện dòng điểm cao bắt được',
+            scoreHigh?.row.get_subtitle() === 'bắt được', scoreHigh?.row.get_subtitle());
+        check('bắt được bằng mẫu giọng hiện nhãn riêng',
+            scoreHigh?.hitLabels?.[0]?.get_text() === 'Bắt được (mẫu giọng)',
+            scoreHigh?.hitLabels?.[0]?.get_text());
+        count = readCalls().length;
+        wakePage.testToggle.emit('clicked');
+        await waitFor(() => callsSince(count, 'StopWakeTest').length > 0, 5000);
+
+        count = readCalls().length;
+        wakePage.voiceThresholdSpin.set_value(0.9);
+        await waitFor(() => callsSince(count, 'SetWake').length > 0, 3000);
+        call = callsSince(count, 'SetWake')[0];
+        check('đổi ngưỡng mẫu giọng gọi SetWake({voice_threshold})',
+            Math.abs(call?.args?.[0]?.voice_threshold - 0.9) < 1e-9, JSON.stringify(call));
+
+        count = readCalls().length;
+        wakePage.deleteButton.emit('clicked');
+        await sleep(100);
+        check('bấm Xoá mẫu giọng mở hộp hỏi lại', !!wakePage.deleteDialog);
+        wakePage.deleteDialog.emit('response', 'ok');
+        if (wakePage.deleteDialog.get_visible())
+            wakePage.deleteDialog.close();
+        await waitFor(() => callsSince(count, 'SetWake').length > 0, 5000);
+        call = callsSince(count, 'SetWake')[0];
+        check('xoá mẫu giọng gọi SetWake({voice_delete: true})',
+            call?.args?.[0]?.voice_delete === true, JSON.stringify(call));
+        await waitFor(() => wakePage.voiceStatusRow.title === 'Chưa ghi mẫu giọng: đang dò bằng cách viết', 5000);
+        check('xoá xong về trạng thái chưa ghi',
+            wakePage.voiceStatusRow.title === 'Chưa ghi mẫu giọng: đang dò bằng cách viết',
+            wakePage.voiceStatusRow.title);
+        check('xoá xong ẩn công tắc', !wakePage.voiceSwitch.visible);
+
         // --- daemon thoát rồi chạy lại ---
         daemon.force_exit();
         await waitFor(() => !nameHasOwner(DAEMON_NAME), 5000);
@@ -309,10 +414,21 @@ async function main() {
         check('daemon thoát thì banner hiện', agentPage.banner.revealed);
         check('daemon thoát thì các nhóm bị khoá', !agentPage.agentGroup.sensitive);
 
-        daemon = spawnDaemon();
+        daemon = spawnDaemon({FAKE_ENROLL_LOW: '1'});
         await waitFor(() => nameHasOwner(DAEMON_NAME), 10000);
         await waitFor(() => !agentPage.banner.revealed, 10000);
         check('daemon chạy lại thì banner ẩn', !agentPage.banner.revealed);
+
+        // --- ghi mẫu giọng với độ đều thấp ---
+        await waitFor(() => wakePage.voiceStatusRow.title === 'Chưa ghi mẫu giọng: đang dò bằng cách viết', 10000);
+        count = readCalls().length;
+        wakePage.enrollButton.emit('clicked');
+        await waitFor(() => wakePage.enrollBox.visible, 5000);
+        await waitFor(() => !wakePage._enrolling, 8000);
+        await waitFor(() => wakePage.consistencyRow.visible, 5000);
+        check('độ đều thấp thì hiện cảnh báo',
+            wakePage.consistencyRow.visible && wakePage.consistencyRow.title.includes('0,70'),
+            `${wakePage.consistencyRow.visible} / ${wakePage.consistencyRow.title}`);
 
         // --- trang Giao diện ---
         await savePagePng(window, appearancePage, 'prefs-appearance');

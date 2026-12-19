@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::asr::Transcriber;
 use crate::config::{AsrConfig, AudioConfig, WakeConfig};
@@ -15,6 +15,7 @@ use crate::level::LevelMeter;
 use crate::probe::WakeProbe;
 use crate::source::{Chunk, Input, Mic, mic_channel, spawn_file};
 use crate::vad::{Endpointer, GateChange, SpeechGate, VadEvent};
+use crate::voice::{EnrollStep, Enrollment, VoiceSpotter};
 use crate::wake::{WakeDetector, WakeHit};
 use crate::{AudioError, SAMPLE_RATE};
 
@@ -49,10 +50,25 @@ pub struct Utterance {
 pub enum WakeTestEvent {
     /// Model KWS giải mã như bộ nhận dạng thường: chữ đổi trong lúc nói, rồi lần cuối khi hết câu.
     Heard { text: String, tokens: String, is_final: bool },
-    /// Bắt được từ đánh thức: nhãn KWS (`HEY_NEKO`) và cách viết gốc (`HEY NEKO`).
+    /// Bắt được từ đánh thức: nhãn KWS (`HEY_NEKO`) và cách viết gốc (`HEY NEKO`). Với mẫu giọng: nhãn
+    /// [`crate::VOICE_KEYWORD`], cách viết rỗng.
     Hit { keyword: String, phrase: String },
     /// Mức âm 0..1, khoảng `level_hz` lần mỗi giây.
     Level(f32),
+    /// Chỉ khi dò theo mẫu giọng: điểm khớp cao nhất của câu vừa nói xong và ngưỡng đang thử.
+    Score { score: f32, threshold: f32 },
+}
+
+/// Sự kiện của chế độ ghi mẫu giọng.
+#[derive(Clone, Debug, PartialEq)]
+pub enum EnrollEvent {
+    /// Mức âm 0..1, khoảng `level_hz` lần mỗi giây.
+    Level(f32),
+    /// Một câu VAD cắt ra đã được xét: nhận hay không, kèm lý do.
+    Step(EnrollStep),
+    /// Đủ mẫu: các đoạn đã nhận (16 kHz mono) và độ đều giữa chúng (xem [`Enrollment::consistency`]). Engine đã tự
+    /// về chế độ chờ từ đánh thức với bộ dò cũ; lưu và áp mẫu mới là việc của daemon.
+    Done { clips: Vec<Vec<f32>>, consistency: f32 },
 }
 
 /// Sự kiện engine gửi cho daemon.
@@ -80,6 +96,8 @@ pub enum AudioEvent {
     Error(String),
     /// Sự kiện của chế độ nghe thử từ đánh thức.
     WakeTest(WakeTestEvent),
+    /// Sự kiện của chế độ ghi mẫu giọng.
+    Enroll(EnrollEvent),
 }
 
 enum Command {
@@ -88,6 +106,8 @@ enum Command {
     SetWake(WakeConfig, Sender<Result<(), AudioError>>),
     StartWakeTest(WakeConfig, Sender<Result<(), AudioError>>),
     StopWakeTest,
+    StartEnroll(usize, Sender<Result<(), AudioError>>),
+    StopEnroll,
     Shutdown,
 }
 
@@ -148,6 +168,17 @@ impl Engine {
         let _ = self.cmd.send(Command::StopWakeTest);
     }
 
+    /// Bắt đầu ghi mẫu giọng: mỗi câu VAD cắt ra được xét như một lần nói từ đánh thức, đủ `needed` lần thì phát
+    /// [`EnrollEvent::Done`] và tự về chế độ cũ. Trong lúc ghi không dò từ đánh thức; đang nghe thử thì dừng thử.
+    pub fn start_enroll(&self, needed: usize) -> Result<(), AudioError> {
+        self.request(|reply| Command::StartEnroll(needed, reply))
+    }
+
+    /// Dừng ghi mẫu giọng, bỏ các mẫu đã nhận.
+    pub fn stop_enroll(&self) {
+        let _ = self.cmd.send(Command::StopEnroll);
+    }
+
     /// Gửi một lệnh cần engine trả lời, chờ tối đa 10 s.
     fn request(&self, cmd: impl FnOnce(Sender<Result<(), AudioError>>) -> Command) -> Result<(), AudioError> {
         let (tx, rx) = bounded(1);
@@ -177,22 +208,62 @@ impl Drop for Engine {
 
 type Sink = Box<dyn FnMut(AudioEvent) + Send>;
 
-/// Trạng thái chế độ nghe thử: bộ dò tạo từ cấu hình đưa vào, probe giải mã, và chế độ chờ áp lại khi dừng.
+/// Bộ dò từ đánh thức: KWS theo cách viết, hoặc mẫu giọng khi cấu hình có (không chạy cả hai).
+enum Spotter {
+    Kws(WakeDetector),
+    Voice(Box<VoiceSpotter>),
+}
+
+impl Spotter {
+    fn new(cfg: &WakeConfig, models_dir: &Path) -> Result<Self, AudioError> {
+        if cfg.voice_samples.is_empty() {
+            Ok(Self::Kws(WakeDetector::new(cfg, models_dir)?))
+        } else {
+            Ok(Self::Voice(Box::new(VoiceSpotter::from_files(&cfg.voice_samples, cfg.voice_threshold)?)))
+        }
+    }
+
+    fn accept(&mut self, samples: &[f32], pos_after: u64) -> Option<WakeHit> {
+        match self {
+            Self::Kws(k) => k.accept(samples, pos_after),
+            Self::Voice(v) => v.accept(samples, pos_after),
+        }
+    }
+
+    fn reset(&mut self) {
+        match self {
+            Self::Kws(k) => k.reset(),
+            Self::Voice(v) => v.reset(),
+        }
+    }
+}
+
+/// Trạng thái chế độ nghe thử: bộ dò tạo từ cấu hình đưa vào, probe giải mã (chỉ với KWS), và chế độ chờ áp lại khi
+/// dừng.
 struct TestState {
-    wake: WakeDetector,
-    probe: WakeProbe,
+    wake: Spotter,
+    probe: Option<WakeProbe>,
     /// Nhãn KWS -> cách viết gốc.
     phrases: HashMap<String, String>,
     /// `set_mode` đến trong lúc thử được lưu lại, áp khi dừng.
     pending_mode: Option<Mode>,
 }
 
+/// Trạng thái chế độ ghi mẫu giọng.
+struct EnrollState {
+    enroll: Enrollment,
+    /// `set_mode` đến trong lúc ghi được lưu lại, áp khi xong hoặc dừng.
+    pending_mode: Option<Mode>,
+}
+
 /// Phần xử lý không phụ thuộc nguồn âm thanh; thời gian tính bằng số mẫu nên chạy file nhanh vẫn đúng.
 struct Core {
-    wake: WakeDetector,
+    wake: Spotter,
     models_dir: PathBuf,
     /// Chế độ nghe thử đang chạy, nếu có.
     test: Option<TestState>,
+    /// Chế độ ghi mẫu giọng đang chạy, nếu có. Không chạy cùng lúc với nghe thử.
+    enroll: Option<EnrollState>,
     /// Cổng VAD trước KWS; `None` thì KWS chạy liên tục.
     gate: Option<SpeechGate>,
     vad: Endpointer,
@@ -214,7 +285,17 @@ struct Core {
 impl Core {
     fn new(cfg: &AudioConfig, sink: Sink) -> Result<Self, AudioError> {
         let t0 = Instant::now();
-        let wake = WakeDetector::new(&cfg.wake, &cfg.models_dir)?;
+        let wake = match Spotter::new(&cfg.wake, &cfg.models_dir) {
+            Ok(w) => w,
+            // Mẫu giọng hỏng hay mất: vẫn chạy bằng KWS, không để mất từ đánh thức.
+            Err(e) if !cfg.wake.voice_samples.is_empty() => {
+                tracing::warn!("không dùng được mẫu giọng ({e}), dò bằng KWS");
+                let mut kws = cfg.wake.clone();
+                kws.voice_samples.clear();
+                Spotter::new(&kws, &cfg.models_dir)?
+            }
+            Err(e) => return Err(e),
+        };
         let gate = if cfg.wake.vad_gate { Some(SpeechGate::new(&cfg.vad, &cfg.models_dir)?) } else { None };
         let vad = Endpointer::new(&cfg.vad, &cfg.models_dir)?;
         let asr = LazyAsr::new(&cfg.asr, &cfg.models_dir)?;
@@ -224,6 +305,7 @@ impl Core {
             wake,
             models_dir: cfg.models_dir.clone(),
             test: None,
+            enroll: None,
             gate,
             vad,
             asr,
@@ -252,16 +334,19 @@ impl Core {
     }
 
     fn set_mode(&mut self, mode: Mode) {
-        if self.test.is_some() {
+        if self.test.is_some() || self.enroll.is_some() {
+            // Dừng (Paused) thì dừng thử hay ghi luôn, chế độ đã lưu trước đó bị bỏ; chế độ khác thì lưu lại, áp khi xong.
+            let pending = (mode != Mode::Paused).then_some(mode);
+            if let Some(t) = &mut self.test {
+                t.pending_mode = pending;
+            }
+            if let Some(e) = &mut self.enroll {
+                e.pending_mode = pending;
+            }
             if mode == Mode::Paused {
-                // Dừng thử luôn; chế độ đã lưu trước đó bị bỏ.
-                if let Some(t) = &mut self.test {
-                    t.pending_mode = None;
-                }
                 self.stop_wake_test();
+                self.stop_enroll();
                 self.set_mode(mode);
-            } else if let Some(t) = &mut self.test {
-                t.pending_mode = Some(mode);
             }
             return;
         }
@@ -297,8 +382,15 @@ impl Core {
         self.speech_seen = false;
         self.listen_from = self.pos;
         let oldest = self.pos - self.ring.len() as u64;
+        let wake_end = from.is_some();
         let from = from.unwrap_or(self.pos.saturating_sub(self.pre_roll)).clamp(oldest, self.pos);
         let skip = (from - oldest) as usize;
+        if wake_end {
+            // Mồi VAD bằng cuối từ đánh thức, để câu lệnh nói liền sau nó (không ngắt hơi) vẫn được cắt ra.
+            let warm = (WARM_UP as usize).min(skip);
+            let warm: Vec<f32> = self.ring.iter().skip(skip - warm).take(warm).copied().collect();
+            self.vad.warm_up(&warm);
+        }
         let tail: Vec<f32> = self.ring.iter().skip(skip).copied().collect();
         if !tail.is_empty() {
             self.feed_vad(&tail);
@@ -318,6 +410,10 @@ impl Core {
         }
         if self.test.is_some() {
             self.process_test(chunk);
+            return;
+        }
+        if self.enroll.is_some() {
+            self.process_enroll(chunk);
             return;
         }
         if let Some(hit) = self.spot(chunk) {
@@ -343,7 +439,7 @@ impl Core {
         }
     }
 
-    /// Đưa âm thanh qua cổng VAD (nếu bật) vào KWS.
+    /// Đưa âm thanh qua cổng VAD (nếu bật) vào bộ dò từ đánh thức.
     fn spot(&mut self, chunk: &[f32]) -> Option<WakeHit> {
         let Some(gate) = &mut self.gate else {
             return self.wake.accept(chunk, self.pos);
@@ -368,7 +464,7 @@ impl Core {
 
     /// Thay bộ dò từ đánh thức; lỗi thì giữ bộ dò cũ.
     fn set_wake(&mut self, wake: WakeConfig) -> Result<(), AudioError> {
-        let det = WakeDetector::new(&wake, &self.models_dir)?;
+        let det = Spotter::new(&wake, &self.models_dir)?;
         self.wake = det;
         if let Some(g) = &mut self.gate {
             g.reset();
@@ -376,12 +472,18 @@ impl Core {
         Ok(())
     }
 
-    /// Bắt đầu nghe thử: tạo bộ dò và probe từ `wake`, không đổi chế độ.
+    /// Bắt đầu nghe thử: tạo bộ dò (và probe nếu là KWS) từ `wake`, không đổi chế độ. Đang ghi mẫu giọng thì dừng ghi.
     fn start_wake_test(&mut self, wake: WakeConfig) -> Result<(), AudioError> {
-        let det = WakeDetector::new(&wake, &self.models_dir)?;
-        let probe = WakeProbe::new(&wake, &self.models_dir)?;
+        let det = Spotter::new(&wake, &self.models_dir)?;
+        let probe = match det {
+            Spotter::Kws(_) => Some(WakeProbe::new(&wake, &self.models_dir)?),
+            Spotter::Voice(_) => None,
+        };
         let phrases = wake.keywords.iter().map(|k| (label(k.phrase()), k.phrase().to_owned())).collect();
-        self.test = Some(TestState { wake: det, probe, phrases, pending_mode: None });
+        let pending_mode = self.enroll.take().and_then(|e| e.pending_mode);
+        // Thử lại khi đang thử thì giữ chế độ đã lưu của lần trước.
+        let pending_mode = pending_mode.or_else(|| self.test.take().and_then(|t| t.pending_mode));
+        self.test = Some(TestState { wake: det, probe, phrases, pending_mode });
         self.level.reset();
         if let Some(g) = &mut self.gate {
             g.reset();
@@ -391,14 +493,8 @@ impl Core {
 
     /// Dừng nghe thử: bỏ bộ dò thử và probe, áp chế độ đã lưu, reset bộ dò thường.
     fn stop_wake_test(&mut self) {
-        let Some(t) = self.test.take() else { return };
-        self.wake.reset();
-        if let Some(g) = &mut self.gate {
-            g.reset();
-        }
-        self.level.reset();
-        if let Some(m) = t.pending_mode {
-            self.set_mode(m);
+        if let Some(t) = self.test.take() {
+            self.end_session(t.pending_mode);
         }
     }
 
@@ -429,10 +525,15 @@ impl Core {
         let mut events = Vec::new();
         if let Some(t) = &mut self.test {
             if let Some(hit) = t.wake.accept(samples, self.pos) {
-                let phrase = t.phrases.get(&hit.keyword).cloned().unwrap_or_else(|| hit.keyword.clone());
+                let phrase = match &t.wake {
+                    Spotter::Kws(_) => t.phrases.get(&hit.keyword).cloned().unwrap_or_else(|| hit.keyword.clone()),
+                    Spotter::Voice(_) => String::new(),
+                };
                 events.push(WakeTestEvent::Hit { keyword: hit.keyword, phrase });
             }
-            events.extend(t.probe.accept(samples));
+            if let Some(p) = &mut t.probe {
+                events.extend(p.accept(samples));
+            }
         }
         for e in events {
             self.emit(AudioEvent::WakeTest(e));
@@ -442,11 +543,79 @@ impl Core {
     fn test_close(&mut self) {
         let mut events = Vec::new();
         if let Some(t) = &mut self.test {
+            if let Spotter::Voice(v) = &mut t.wake {
+                events.push(WakeTestEvent::Score { score: v.take_peak(), threshold: v.threshold() });
+            }
             t.wake.reset();
-            events.extend(t.probe.finish());
+            if let Some(p) = &mut t.probe {
+                events.extend(p.finish());
+            }
         }
         for e in events {
             self.emit(AudioEvent::WakeTest(e));
+        }
+    }
+
+    /// Bắt đầu ghi mẫu giọng. Đang nghe thử thì dừng thử (giữ chế độ đã lưu).
+    fn start_enroll(&mut self, needed: usize) -> Result<(), AudioError> {
+        if needed == 0 {
+            return Err(AudioError::Config("số mẫu giọng phải lớn hơn 0".into()));
+        }
+        let pending_mode = self.test.take().and_then(|t| t.pending_mode);
+        let pending_mode = pending_mode.or_else(|| self.enroll.take().and_then(|e| e.pending_mode));
+        self.enroll = Some(EnrollState { enroll: Enrollment::new(needed), pending_mode });
+        self.vad.reset();
+        self.level.reset();
+        Ok(())
+    }
+
+    /// Dừng ghi mẫu giọng, bỏ phần đã nhận.
+    fn stop_enroll(&mut self) {
+        if let Some(e) = self.enroll.take() {
+            self.end_session(e.pending_mode);
+        }
+    }
+
+    /// Một đoạn âm thanh trong lúc ghi mẫu: mức âm, VAD cắt câu, xét từng câu.
+    fn process_enroll(&mut self, chunk: &[f32]) {
+        for l in self.level.push(chunk) {
+            self.emit(AudioEvent::Enroll(EnrollEvent::Level(l)));
+        }
+        for ev in self.vad.accept(chunk) {
+            if let VadEvent::Segment(seg) = ev {
+                self.enroll_segment(&seg);
+                if self.enroll.is_none() {
+                    return;
+                }
+            }
+        }
+    }
+
+    fn enroll_segment(&mut self, seg: &[f32]) {
+        let Some(e) = &mut self.enroll else { return };
+        let step = e.enroll.push(seg);
+        let complete = e.enroll.complete();
+        tracing::debug!(?step, "xét một lần ghi mẫu giọng");
+        self.emit(AudioEvent::Enroll(EnrollEvent::Step(step)));
+        if complete {
+            let mut st = self.enroll.take().expect("vừa kiểm");
+            let consistency = st.enroll.consistency();
+            let pending = st.pending_mode;
+            self.emit(AudioEvent::Enroll(EnrollEvent::Done { clips: st.enroll.into_clips(), consistency }));
+            self.end_session(pending);
+        }
+    }
+
+    /// Hết nghe thử hay ghi mẫu: reset bộ dò thường, cổng, VAD, rồi áp chế độ đã lưu.
+    fn end_session(&mut self, pending: Option<Mode>) {
+        self.wake.reset();
+        if let Some(g) = &mut self.gate {
+            g.reset();
+        }
+        self.vad.reset();
+        self.level.reset();
+        if let Some(m) = pending {
+            self.set_mode(m);
         }
     }
 
@@ -510,6 +679,10 @@ impl Core {
         if self.test.is_some() {
             // Nghe thử: phát lần cuối của probe trước khi báo hết file.
             self.test_close();
+        } else if self.enroll.is_some() {
+            if let Some(seg) = self.vad.flush() {
+                self.enroll_segment(&seg);
+            }
         } else if matches!(self.mode, Mode::Listen | Mode::Barge)
             && let Some(seg) = self.vad.flush()
         {
@@ -528,6 +701,9 @@ const MAX_WAKE_LAG: u64 = SAMPLE_RATE as u64 * 3 / 2;
 fn replay_from(end_sample: u64, pos: u64) -> u64 {
     if pos.saturating_sub(end_sample) > MAX_WAKE_LAG { pos } else { end_sample }
 }
+
+/// Số mẫu trước cuối từ đánh thức dùng để mồi VAD (0,6 s).
+const WARM_UP: u32 = SAMPLE_RATE * 3 / 5;
 
 const REOPEN_EVERY: Duration = Duration::from_secs(2);
 /// Số mẫu đưa vào KWS khi cổng VAD vừa mở.
@@ -592,6 +768,10 @@ fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>
                     let _ = reply.send(core.start_wake_test(w));
                 }
                 Ok(Command::StopWakeTest) => core.stop_wake_test(),
+                Ok(Command::StartEnroll(n, reply)) => {
+                    let _ = reply.send(core.start_enroll(n));
+                }
+                Ok(Command::StopEnroll) => core.stop_enroll(),
                 Ok(Command::Shutdown) | Err(_) => break,
             },
             recv(audio_rx) -> chunk => match chunk {
@@ -618,6 +798,10 @@ fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>
                                 let _ = reply.send(core.start_wake_test(w));
                             }
                             Command::StopWakeTest => core.stop_wake_test(),
+                            Command::StartEnroll(n, reply) => {
+                                let _ = reply.send(core.start_enroll(n));
+                            }
+                            Command::StopEnroll => core.stop_enroll(),
                             Command::Shutdown => break,
                         }
                     }

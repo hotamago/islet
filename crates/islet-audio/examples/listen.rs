@@ -8,6 +8,9 @@
 //!   --seconds N    dừng sau N giây và in CPU, RAM đã dùng
 //!   --device TÊN   chọn micro theo một phần tên
 //!   --threshold X  ngưỡng từ đánh thức
+//!   --voice a.wav,b.wav,…   dò theo mẫu giọng (các lần ghi từ đánh thức) thay KWS
+//!   --voice-threshold X     ngưỡng mẫu giọng
+//!   --fast         chạy file nhanh nhất có thể thay vì theo nhịp thật
 //!   --host alsa    dùng ALSA thay cho Pulse
 //! ```
 
@@ -39,6 +42,13 @@ fn main() -> Result<()> {
                 return Ok(());
             }
             "--file" => input = Input::File { path: PathBuf::from(val()?), realtime: true },
+            "--fast" => {
+                if let Input::File { realtime, .. } = &mut input {
+                    *realtime = false;
+                }
+            }
+            "--voice" => cfg.wake.voice_samples = val()?.split(',').map(PathBuf::from).collect(),
+            "--voice-threshold" => cfg.wake.voice_threshold = val()?.parse()?,
             "--listen" => mode = Mode::Listen,
             "--paused" => mode = Mode::Paused,
             "--seconds" => seconds = Some(val()?.parse()?),

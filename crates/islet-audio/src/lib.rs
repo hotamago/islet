@@ -18,16 +18,20 @@ mod source;
 mod spm;
 mod tts;
 mod vad;
+mod voice;
 mod wake;
 
 pub use asr::{Transcriber, Transcript};
 pub use config::{AsrConfig, AudioConfig, HostChoice, InputConfig, Keyword, TtsConfig, VadConfig, WakeConfig};
-pub use engine::{AudioEvent, Engine, Mode, Utterance, WakeTestEvent};
+pub use engine::{AudioEvent, Engine, EnrollEvent, Mode, Utterance, WakeTestEvent};
 pub use error::AudioError;
 pub use keywords::{KeywordCheck, check_keywords, label as keyword_label};
 pub use source::{AEC_SOURCE, Input, list_input_devices, read_wav};
 pub use spm::SpmModel;
 pub use tts::{SpeakEvent, Speaker, Voice, list_output_devices, write_wav};
+pub use voice::{
+    DEFAULT_VOICE_THRESHOLD, EnrollStep, Enrollment, VOICE_KEYWORD, VoiceSpotter, frame_scores, trim_speech,
+};
 pub use wake::{WakeDetector, WakeHit};
 
 /// Tần số mẫu mọi khối bên trong dùng.

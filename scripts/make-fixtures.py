@@ -10,6 +10,7 @@ của scripts/fetch-models.sh.
 
     scripts/make-fixtures.py                 tests/fixtures: câu lệnh, từ đánh thức, câu dễ nhầm, câu ghép
     scripts/make-fixtures.py --long DIR      DIR: vài phút lời nói dài không có từ đánh thức, để đo báo nhầm
+    scripts/make-fixtures.py --voice-only    chỉ sinh lại các lần ghi mẫu giọng (voice_enroll_*), giữ file khác
 
 Giọng tiếng Việt chỉ dùng vais1000: hai giọng 25hours và vivos bỏ mất dấu thanh với espeak-ng của bản này
 ("Skip unknown phonemes"), nên đọc sai. Biến thể tốc độ và độ ngẫu nhiên giọng thay cho nhiều người nói.
@@ -62,6 +63,10 @@ EN_SENTENCES = [
     ("neg_box_shop", "the box shop is open"),
     ("neg_hey_bob", "hey bob"),
 ]
+
+# Các lần "ghi mẫu giọng" cho bộ dò theo mẫu giọng: cùng giọng amy nói "hey neko", đổi tốc độ và độ ngẫu nhiên như
+# một người nói nhiều lần. (tốc độ, noise_scale)
+ENROLL_VARIANTS = [(0.92, 0.5), (0.97, 0.8), (1.04, 0.6), (1.09, 0.9)]
 
 # Đoạn dài để đo báo nhầm (--long): đọc liền nhiều câu, không có từ đánh thức.
 LONG_VI = """Hôm nay trời Hà Nội nhiều mây, chiều có mưa rào và dông vài nơi. Nhiệt độ cao nhất khoảng hai mươi tám độ.
@@ -158,6 +163,15 @@ def fixtures(out: Path) -> list[str]:
     f = f"combo_silent_{wk}"
     write(out, f, [wake_s, silence(6000)])
     rows.append(f"{f}.wav\tsilent\t{wk}\t")
+    return rows + voice_enroll(out)
+
+
+def voice_enroll(out: Path) -> list[str]:
+    rows = []
+    for i, (speed, noise) in enumerate(ENROLL_VARIANTS, 1):
+        f = f"voice_enroll_amy_{i}"
+        write(out, f, [speak(("amy", "tts-en-amy", 0, speed, noise), "hey neko")])
+        rows.append(f"{f}.wav\tenroll\tamy\they neko")
     return rows
 
 
@@ -179,6 +193,12 @@ def main() -> None:
         out, rows = Path(sys.argv[2]), None
         out.mkdir(parents=True, exist_ok=True)
         rows = long_negatives(out)
+    elif sys.argv[1:] == ["--voice-only"]:
+        out = ROOT / "tests" / "fixtures"
+        for old in out.glob("voice_enroll_*.wav"):
+            old.unlink()
+        keep = [r for r in (out / "manifest.tsv").read_text(encoding="utf-8").splitlines() if "\tenroll\t" not in r]
+        rows = keep + voice_enroll(out)
     elif len(sys.argv) == 1:
         out = ROOT / "tests" / "fixtures"
         out.mkdir(parents=True, exist_ok=True)

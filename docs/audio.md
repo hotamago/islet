@@ -96,6 +96,47 @@ HI, HIGH, OKAY, OK) với 7 cách nghe (NEKO, NECK, NEGO, NECO, NICK, NICKO, NAK
 đặt, trang Từ đánh thức, bấm Nghe thử rồi nói vài lần: mỗi câu hiện chữ model nghe được, bấm Thêm để ghi nó thành cách
 viết (mục "Nghe thử từ đánh thức" ở dưới).
 
+## Từ đánh thức theo mẫu giọng
+
+Model KWS học tiếng Anh. Giọng Việt nói nhanh "hey neko" có khi model nghe ra chữ khác hẳn (OH MOBILE, HOLD MACRO…),
+nên với một số người không ngưỡng nào bắt được. Mẫu giọng nhận theo đúng cách người đó phát âm, không phụ thuộc ngôn
+ngữ của model.
+
+**Cách hoạt động.** Âm thanh được đổi thành đặc trưng MFCC: khung Hann 25 ms, bước 20 ms, 40 băng mel 80–7600 Hz, lấy
+hệ số 2–19 rồi chuẩn hoá L2 từng khung. Mỗi mẫu ghi được cắt phần có tiếng (khối 10 ms có RMS từ 10 % khối to nhất,
+lùi đầu 20 ms) rồi kéo giãn về 5 độ dài, từ nhanh hơn 25 % tới chậm hơn 18 %. Điểm tại mỗi khung là trung bình tích vô
+hướng theo khung giữa mẫu và âm thanh đang nghe, lấy cao nhất trên mọi mẫu và mọi độ dài. Vượt ngưỡng thì lấy đỉnh
+trong 60 ms sau đó, báo cuối từ đánh thức là cuối khung đỉnh lùi 40 ms, rồi khoá 0,9 s. Bộ dò chỉ chạy khi cổng VAD
+mở, như KWS. Có mẫu giọng thì nó thay KWS hẳn, không chạy cả hai.
+
+**Ghi mẫu.** Mặc định 4 lần (3–8), mỗi lần là một câu VAD cắt ra. Một lần bị từ chối khi: đỉnh dưới 0,03 (nhỏ quá),
+phần có tiếng dưới 0,25 s (ngắn quá) hay trên 1,6 s (dài quá), hoặc điểm khớp với các mẫu trước dưới 0,6 (khác các
+lần trước). Xong thì tính độ đều: so mỗi mẫu với các mẫu còn lại, lấy điểm thấp nhất. Nói như lúc gọi thật, ở chỗ hay
+ngồi, cùng micro. Đổi micro thì ghi lại.
+
+**Lưu.** Các mẫu nằm ở `~/.local/share/islet/voice/sample-N.wav`, thư mục 0700, file 0600. Ghi lại thì thay hết mẫu cũ.
+Giữ âm thanh chứ không chỉ đặc trưng, để đổi thuật toán không phải ghi lại. Cấu hình tay:
+
+```toml
+[audio.wake]
+voice_samples = ["~/.local/share/islet/voice/sample-1.wav", ...]
+voice_threshold = 0.80      # cao: khó bắt nhầm hơn nhưng dễ lỡ hơn
+```
+
+Mẫu ghi trong cửa sổ cài đặt thay giá trị trong `config.toml`.
+
+**Nghe thử.** Khi dùng mẫu giọng, nghe thử không có chữ model nghe được mà có điểm khớp từng câu (`WakeTestScore`).
+
+Số đo (2026-12-19, i5-14600K, micro USB, nguồn khử vọng của PipeWire):
+
+| Đo | Kết quả |
+|---|---|
+| KWS mặc định, giọng thật một người nói nhanh | 0/16 lần gọi ở mọi ngưỡng |
+| Mẫu giọng, 3–4 mẫu, ngưỡng 0,80, 16 lần gọi không dùng làm mẫu | bắt 14–16/16 (micro thô: 16/16) |
+| Báo nhầm, 7,3 giờ giọng đọc tiếng Việt và tiếng Anh của nhiều người (FLEURS), chạy liên tục không cổng VAD | 0–0,4 lần/giờ ở 0,80; 0 ở 0,82 |
+| TTS: cùng giọng nói "hey neko" so với giọng khác nói đúng câu đó | điểm 0,92 so với 0,35 |
+| CPU | khoảng 0,014 % một nhân (1,2 giờ âm thanh trong 0,6 s) |
+
 ## Nghe thử từ đánh thức
 
 Cửa sổ cài đặt (trang Từ đánh thức, nhóm Nghe thử) giải mã micro bằng chính model KWS như một bộ nhận dạng thường, nên
@@ -126,11 +167,17 @@ Bảng này cho thấy vì sao mặc định phải có nhiều cách viết: c�
 
 ## Hành vi của engine
 
-- `WaitWake`: chỉ VAD chạy; có tiếng nói thì KWS nhận cả 1 s trước đó. Bắt được từ khoá thì phát `Wake`, tự sang
-  `Listen` và cắt câu bắt đầu ngay sau từ khoá, nên nói liền "hey neko chụp màn hình" vẫn được.
+- `WaitWake`: chỉ VAD chạy; có tiếng nói thì bộ dò từ đánh thức (KWS hoặc mẫu giọng) nhận cả 1 s trước đó. Bắt được
+  từ khoá thì phát `Wake`, tự sang `Listen` và cắt câu bắt đầu ngay sau từ khoá. VAD được mồi bằng 0,6 s cuối từ khoá
+  để câu lệnh nói liền một hơi ("hey neko bật nhạc") vẫn được cắt ra; phần nói liền sau mồi ngắn hơn 0,4 s coi là đuôi
+  từ khoá, bỏ.
 - `Listen`: phát `Level` (25 lần/giây), `SpeechStart`, rồi `Utterance` khi nói xong và tự về `WaitWake`. Không nói gì
   trong `no_speech_timeout_ms` thì phát `NoSpeech`. Câu chỉ toàn tiếng ồn (ASR ra chữ rỗng) thì nghe tiếp.
 - `Barge`: nhận dạng mọi câu nói, gửi `Utterance { mode: Barge }` để daemon xét có phải câu huỷ không; không tự đổi chế độ.
+- Ghi mẫu giọng (`Engine::start_enroll`, chạy đè lên chế độ hiện tại như nghe thử, không phải một `Mode`): mỗi câu VAD
+  cắt ra được xét, phát `AudioEvent::Enroll` với `EnrollEvent::Step` (nhận hay lý do từ chối), `Level`, và `Done` (các
+  đoạn đã nhận cùng độ đều) rồi tự về chế độ cũ. Trong lúc ghi không dò từ đánh thức. `set_mode` đến giữa chừng được
+  giữ lại, áp khi xong; `Paused` thì dừng ghi luôn.
 - `Paused`: dừng luồng thu, biểu tượng micro của GNOME tắt.
 - Rút micro ra thì phát `Error` và cứ 2 s thử mở lại.
 
@@ -165,8 +212,15 @@ cargo run -p islet-audio --release --example listen                 # nói thử
 cargo run -p islet-audio --release --example listen -- --devices    # liệt kê micro
 cargo run -p islet-audio --release --example listen -- --seconds 60 # đo CPU, RAM
 cargo run -p islet-audio --release --example eval                   # chấm KWS, ASR trên tests/fixtures
+cargo run -p islet-audio --release --example listen -- --voice a.wav,b.wav   # dò bằng mẫu giọng thay KWS
+cargo run -p islet-audio --release --example voice_eval -- spot a.wav,b.wav x.wav thu_muc/   # dò liên tục, đếm lần bắt
 scripts/make-fixtures.py                                            # sinh lại tests/fixtures bằng TTS
 ```
+
+`listen` có thêm `--voice a.wav,b.wav,…` (dò bằng mẫu giọng thay KWS), `--voice-threshold X` (ngưỡng mẫu giọng) và
+`--fast` (chạy file nhanh nhất có thể thay vì theo nhịp thật). `voice_eval` có hai lệnh: `scores` in điểm từng khung
+để đối chiếu với bản Python khi đổi thuật toán, `spot` dò liên tục trên file hay thư mục wav như engine (không cổng
+VAD) và in số lần bắt mỗi giờ; `--peaks` in thêm điểm cao nhất của từng file.
 
 **Đánh giá bằng giọng thật:** ghi mỗi câu một file rồi chấm bằng `eval`.
 
@@ -210,3 +264,6 @@ Phần lớn CPU lúc chờ là của host Pulse trong `cpal` (luồng hỏi đ�
   viết (mục cấu hình ở trên).
 - Không bị bắt nhầm trên khoảng 2 phút lời nói tổng hợp tiếng Việt và tiếng Anh. Tỉ lệ bắt nhầm mỗi giờ với âm thanh
   thật (phim, nhạc, hội thoại) chưa đo.
+- **Mẫu giọng không phải xác thực người nói.** Ồn to ngang giọng nói (SNR 0 dB) thì chỉ bắt khoảng 1/6 lần. Người
+  giọng gần giống, hay bản ghi giọng mình, vẫn làm nó bật. Vài giây đầu sau khi bộ khử vọng khởi động có thể lỡ một
+  lần gọi.

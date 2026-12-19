@@ -323,6 +323,16 @@ def scenario(h: Harness):
     except GLib.Error as e:
         h.check("StartWakeTest khi không có âm thanh trả Failed",
                 "org.freedesktop.DBus.Error.Failed" in e.message, e.message)
+    h.check("GetWake có các khoá mẫu giọng, chưa ghi mẫu",
+            wake.get("voice_samples") == 0 and wake.get("voice_enabled") is True and wake.get("voice_active") is False
+            and isinstance(wake.get("voice_threshold"), float)
+            and isinstance(wake.get("voice_default_threshold"), float), wake)
+    try:
+        h.settings("StartVoiceEnroll", GLib.Variant("(a{sv})", ({},)), "(u)")
+        h.check("StartVoiceEnroll khi không có âm thanh trả Failed", False)
+    except GLib.Error as e:
+        h.check("StartVoiceEnroll khi không có âm thanh trả Failed",
+                "org.freedesktop.DBus.Error.Failed" in e.message, e.message)
 
     h.probe("LoadIslet")
     ok = yield from wait_for(lambda: h.has_owner(SHELL_NAME), 10)

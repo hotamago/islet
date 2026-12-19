@@ -109,6 +109,10 @@ pub struct WakeConfig {
     pub variant: Option<String>,
     /// Chỉ chạy KWS khi VAD thấy có tiếng nói (tiết kiệm CPU lúc phòng yên). Tắt nếu từ đánh thức hay bị lỡ âm đầu.
     pub vad_gate: bool,
+    /// Các lần ghi mẫu giọng (wav). Có thì dò theo mẫu giọng thay KWS, `keywords` không dùng.
+    pub voice_samples: Vec<PathBuf>,
+    /// Ngưỡng điểm khớp mẫu giọng (0..1, cao: khó bắt nhầm hơn nhưng dễ lỡ hơn).
+    pub voice_threshold: f32,
 }
 
 /// Lời gọi đứng trước tên: "hey neko", "hi neko", "ok neko". "HIGH" là cách model nghe "hai" của giọng Việt.
@@ -130,6 +134,8 @@ impl Default for WakeConfig {
             num_threads: 1,
             variant: None,
             vad_gate: true,
+            voice_samples: Vec::new(),
+            voice_threshold: crate::voice::DEFAULT_VOICE_THRESHOLD,
         }
     }
 }

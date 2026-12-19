@@ -7,17 +7,26 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use islet_audio::{
-    AudioConfig, AudioEvent, Engine, Input as Source, Keyword, KeywordCheck, Mode, WakeConfig, WakeTestEvent,
+    AudioConfig, AudioEvent, Engine, EnrollEvent, EnrollStep, Input as Source, Keyword, KeywordCheck, Mode, WakeConfig,
+    WakeTestEvent,
 };
-use tokio::sync::mpsc::UnboundedSender;
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 
 use super::nlu::Nlu;
 use crate::bus::UiMsg;
 use crate::config::Config;
 use crate::core::{AudioEvt, AudioMode, AudioPort, Input};
 
-/// Thời gian tối đa của một lần nghe thử.
+/// Thời gian tối đa của một lần nghe thử hay ghi mẫu giọng.
 const WAKE_TEST_TIMEOUT: Duration = Duration::from_secs(120);
+
+/// Kết quả một lần ghi mẫu giọng đủ số lần.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Enrolled {
+    pub clips: Vec<Vec<f32>>,
+    pub consistency: f32,
+}
 
 pub struct AudioBridge {
     engine: Arc<Engine>,
@@ -36,34 +45,83 @@ impl AudioPort for AudioBridge {
     }
 }
 
-/// Tay cầm của dịch vụ cài đặt: kiểm cách viết, áp cấu hình mới, bắt đầu và dừng nghe thử.
+/// Tay cầm của dịch vụ cài đặt: kiểm cách viết, áp cấu hình mới, nghe thử và ghi mẫu giọng.
 pub struct WakeControl {
     engine: Option<Arc<Engine>>,
     ui: Option<UnboundedSender<UiMsg>>,
     /// `[audio.wake]` của `config.toml`: model và các tham số khác để kiểm cách viết.
     base: WakeConfig,
     models_dir: PathBuf,
-    test: Mutex<TestState>,
+    session: Mutex<Session>,
+}
+
+/// Việc đang chiếm micro trong cửa sổ cài đặt. Nghe thử và ghi mẫu không chạy cùng lúc.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Kind {
+    Test,
+    Enroll,
 }
 
 #[derive(Default)]
-struct TestState {
-    running: bool,
+struct Session {
+    kind: Option<Kind>,
+    /// Tăng mỗi lần bắt đầu (cả thử lẫn ghi), để hẹn giờ hay người gọi rời bus chỉ dừng đúng lần của mình.
     generation: u64,
+    /// Ghi mẫu: nơi gửi các đoạn đã nhận khi đủ.
+    done: Option<oneshot::Sender<Enrolled>>,
 }
 
 impl WakeControl {
     fn new(engine: Arc<Engine>, ui: UnboundedSender<UiMsg>, base: WakeConfig, models_dir: PathBuf) -> Self {
-        Self { engine: Some(engine), ui: Some(ui), base, models_dir, test: Mutex::new(TestState::default()) }
+        Self { engine: Some(engine), ui: Some(ui), base, models_dir, session: Mutex::new(Session::default()) }
     }
 
-    /// Không có lớp âm thanh (`--no-audio` hay engine lỗi): vẫn kiểm được cách viết, nhưng không nghe thử được.
+    /// Không có lớp âm thanh (`--no-audio` hay engine lỗi): vẫn kiểm được cách viết, nhưng không nghe thử hay ghi mẫu
+    /// được.
     pub fn disabled(base: WakeConfig, models_dir: PathBuf) -> Self {
-        Self { engine: None, ui: None, base, models_dir, test: Mutex::new(TestState::default()) }
+        Self { engine: None, ui: None, base, models_dir, session: Mutex::new(Session::default()) }
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, TestState> {
-        self.test.lock().unwrap_or_else(|e| e.into_inner())
+    fn lock(&self) -> std::sync::MutexGuard<'_, Session> {
+        self.session.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Gửi một tin ra giao diện (tín hiệu D-Bus).
+    pub fn notify(&self, msg: UiMsg) {
+        if let Some(ui) = &self.ui {
+            let _ = ui.send(msg);
+        }
+    }
+
+    /// Tin báo đã dừng của từng loại việc.
+    fn stopped(kind: Kind, reason: &str) -> UiMsg {
+        match kind {
+            Kind::Test => UiMsg::WakeTestStopped(reason.to_owned()),
+            Kind::Enroll => UiMsg::VoiceEnrollStopped(reason.to_owned()),
+        }
+    }
+
+    /// Bắt đầu một việc mới: việc cũ (nếu khác loại) đã bị engine bỏ, báo nó dừng. Trả số thế hệ mới.
+    fn begin(self: &Arc<Self>, kind: Kind, done: Option<oneshot::Sender<Enrolled>>) -> u64 {
+        let (generation, replaced) = {
+            let mut s = self.lock();
+            let replaced = s.kind.filter(|k| *k != kind);
+            s.kind = Some(kind);
+            s.generation += 1;
+            s.done = done;
+            (s.generation, replaced)
+        };
+        if let Some(old) = replaced {
+            self.notify(Self::stopped(old, ""));
+        }
+        let weak = Arc::downgrade(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(WAKE_TEST_TIMEOUT).await;
+            if let Some(control) = weak.upgrade() {
+                control.stop_if(generation, "timeout");
+            }
+        });
+        generation
     }
 
     pub fn check_keywords(&self, keywords: &[String]) -> Result<Vec<KeywordCheck>, String> {
@@ -80,64 +138,99 @@ impl WakeControl {
     }
 
     pub fn testing(&self) -> bool {
-        self.lock().running
+        self.lock().kind == Some(Kind::Test)
     }
 
-    /// Bắt đầu nghe thử; trả số thế hệ để dừng đúng lần thử này.
+    pub fn enrolling(&self) -> bool {
+        self.lock().kind == Some(Kind::Enroll)
+    }
+
+    fn engine(&self) -> Result<&Arc<Engine>, String> {
+        self.engine.as_ref().ok_or_else(|| "lớp âm thanh không chạy".into())
+    }
+
+    /// Bắt đầu nghe thử; trả số thế hệ để dừng đúng lần thử này. Đang ghi mẫu giọng thì bỏ lần ghi đó.
     pub fn start_test(self: &Arc<Self>, wake: &WakeConfig) -> Result<u64, String> {
-        let Some(engine) = &self.engine else {
-            return Err("lớp âm thanh không chạy".into());
-        };
-        engine.start_wake_test(wake.clone()).map_err(|e| e.to_string())?;
-        let generation = {
-            let mut test = self.lock();
-            test.running = true;
-            test.generation += 1;
-            test.generation
-        };
-        let weak = Arc::downgrade(self);
-        tokio::spawn(async move {
-            tokio::time::sleep(WAKE_TEST_TIMEOUT).await;
-            if let Some(control) = weak.upgrade() {
-                control.stop_if(generation, "timeout");
-            }
-        });
-        Ok(generation)
+        self.engine()?.start_wake_test(wake.clone()).map_err(|e| e.to_string())?;
+        Ok(self.begin(Kind::Test, None))
     }
 
-    /// Dừng nghe thử nếu đang thử.
-    pub fn stop(&self, reason: &str) {
-        let generation = {
-            let test = self.lock();
-            if !test.running {
+    /// Bắt đầu ghi `needed` mẫu giọng; trả số thế hệ và nơi nhận các đoạn khi đủ. Đang nghe thử thì dừng thử.
+    pub fn start_enroll(self: &Arc<Self>, needed: usize) -> Result<(u64, oneshot::Receiver<Enrolled>), String> {
+        self.engine()?.start_enroll(needed).map_err(|e| e.to_string())?;
+        let (tx, rx) = oneshot::channel();
+        Ok((self.begin(Kind::Enroll, Some(tx)), rx))
+    }
+
+    /// Engine báo đã đủ mẫu (và đã tự thoát chế độ ghi): chuyển các đoạn cho dịch vụ cài đặt lưu.
+    fn enroll_finished(&self, enrolled: Enrolled) {
+        let done = {
+            let mut s = self.lock();
+            if s.kind != Some(Kind::Enroll) {
                 return;
             }
-            test.generation
+            s.kind = None;
+            s.done.take()
+        };
+        if let Some(done) = done {
+            let _ = done.send(enrolled);
+        }
+    }
+
+    /// Dừng việc đang chạy (nghe thử hay ghi mẫu), nếu có.
+    pub fn stop(&self, reason: &str) {
+        let generation = {
+            let s = self.lock();
+            if s.kind.is_none() {
+                return;
+            }
+            s.generation
         };
         self.stop_if(generation, reason);
     }
 
-    /// Dừng nghe thử nếu đây vẫn là lần thử `generation`.
-    pub fn stop_if(&self, generation: u64, reason: &str) {
-        {
-            let mut test = self.lock();
-            if !test.running || test.generation != generation {
-                return;
-            }
-            test.running = false;
-        }
-        if let Some(engine) = &self.engine {
-            engine.stop_wake_test();
-        }
-        if let Some(ui) = &self.ui {
-            let _ = ui.send(UiMsg::WakeTestStopped(reason.to_owned()));
+    /// Dừng nghe thử nếu đang thử.
+    pub fn stop_test(&self, reason: &str) {
+        if self.testing() {
+            self.stop(reason);
         }
     }
 
-    /// Lõi đổi chế độ nghe. Sang `Listen` trong lúc đang thử (phím tắt, câu gõ) thì dừng thử trước.
+    /// Dừng ghi mẫu giọng nếu đang ghi; các mẫu đã nhận bị bỏ.
+    pub fn stop_enroll(&self, reason: &str) {
+        if self.enrolling() {
+            self.stop(reason);
+        }
+    }
+
+    /// Dừng việc đang chạy nếu đây vẫn là lần `generation`.
+    pub fn stop_if(&self, generation: u64, reason: &str) {
+        let kind = {
+            let mut s = self.lock();
+            let Some(kind) = s.kind.filter(|_| s.generation == generation) else { return };
+            s.kind = None;
+            s.done = None;
+            kind
+        };
+        if let Some(engine) = &self.engine {
+            match kind {
+                Kind::Test => engine.stop_wake_test(),
+                Kind::Enroll => engine.stop_enroll(),
+            }
+        }
+        self.notify(Self::stopped(kind, reason));
+    }
+
+    /// Lõi đổi chế độ nghe. Sang `Listen` trong lúc đang thử hay ghi mẫu (phím tắt, câu gõ) thì dừng việc đó trước.
     pub fn core_mode(&self, mode: AudioMode) {
-        if mode == AudioMode::Listen && self.testing() {
-            self.stop("Islet được gọi nên dừng nghe thử");
+        if mode != AudioMode::Listen {
+            return;
+        }
+        let kind = self.lock().kind;
+        match kind {
+            Some(Kind::Test) => self.stop("Islet được gọi nên dừng nghe thử"),
+            Some(Kind::Enroll) => self.stop("Islet được gọi nên dừng ghi mẫu giọng"),
+            None => {}
         }
     }
 }
@@ -147,6 +240,7 @@ pub fn audio_config(cfg: &Config) -> Result<AudioConfig> {
     let mut acfg: AudioConfig =
         toml::Value::Table(cfg.audio.clone()).try_into().context("mục [audio] trong cấu hình sai")?;
     acfg.models_dir = crate::config::expand_tilde(&acfg.models_dir);
+    acfg.wake.voice_samples = acfg.wake.voice_samples.iter().map(|p| crate::config::expand_tilde(p)).collect();
     Ok(acfg)
 }
 
@@ -177,7 +271,8 @@ pub fn start(
         None => Source::Microphone,
     };
     let events_ui = ui.clone();
-    let engine = Engine::start(acfg, source, move |ev| forward(&inputs, &events_ui, ev))
+    let (enroll_tx, mut enroll_rx) = unbounded_channel();
+    let engine = Engine::start(acfg, source, move |ev| forward(&inputs, &events_ui, &enroll_tx, ev))
         .context("không khởi động được lớp âm thanh")?;
     let engine = Arc::new(engine);
     engine.set_hotwords(nlu.hotwords());
@@ -191,11 +286,24 @@ pub fn start(
         }
     });
     let control = Arc::new(WakeControl::new(engine.clone(), ui, base, models_dir));
+    // Ghi mẫu đủ: engine chạy trên luồng riêng, chuyển qua đây cho tay cầm.
+    let weak = Arc::downgrade(&control);
+    tokio::spawn(async move {
+        while let Some(enrolled) = enroll_rx.recv().await {
+            let Some(control) = weak.upgrade() else { break };
+            control.enroll_finished(enrolled);
+        }
+    });
     Ok((Box::new(AudioBridge { engine, wake: control.clone() }), control))
 }
 
 /// Chạy trên luồng âm thanh: chỉ đẩy sang kênh của lõi hay giao diện, không chặn.
-fn forward(inputs: &UnboundedSender<Input>, ui: &UnboundedSender<UiMsg>, ev: AudioEvent) {
+fn forward(
+    inputs: &UnboundedSender<Input>,
+    ui: &UnboundedSender<UiMsg>,
+    enrolled: &UnboundedSender<Enrolled>,
+    ev: AudioEvent,
+) {
     let evt = match ev {
         AudioEvent::Wake { keyword } => {
             tracing::debug!(keyword, "nghe thấy từ đánh thức");
@@ -228,6 +336,27 @@ fn forward(inputs: &UnboundedSender<Input>, ui: &UnboundedSender<UiMsg>, ev: Aud
                     UiMsg::WakeTestHit { keyword, phrase }
                 }
                 WakeTestEvent::Level(l) => UiMsg::WakeTestLevel(f64::from(l)),
+                WakeTestEvent::Score { score, threshold } => {
+                    tracing::debug!(score, threshold, "nghe thử: điểm khớp mẫu giọng");
+                    UiMsg::WakeTestScore { score: f64::from(score), threshold: f64::from(threshold) }
+                }
+            };
+            let _ = ui.send(msg);
+            return;
+        }
+        AudioEvent::Enroll(e) => {
+            let msg = match e {
+                EnrollEvent::Level(l) => UiMsg::WakeTestLevel(f64::from(l)),
+                EnrollEvent::Step(EnrollStep::Accepted { count }) => {
+                    UiMsg::VoiceEnrollStep { accepted: true, count: count as u32, message: String::new() }
+                }
+                EnrollEvent::Step(EnrollStep::Rejected { count, reason }) => {
+                    UiMsg::VoiceEnrollStep { accepted: false, count: count as u32, message: reason }
+                }
+                EnrollEvent::Done { clips, consistency } => {
+                    let _ = enrolled.send(Enrolled { clips, consistency });
+                    return;
+                }
             };
             let _ = ui.send(msg);
             return;

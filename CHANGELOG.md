@@ -16,6 +16,7 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 - Lớp 2 chọn được agent: Claude Code, omp, Antigravity (`agy`) hoặc agent ACP khai trong `[agent.acp.<id>]`; model, effort và phiên đổi lúc daemon đang chạy, không phải khởi động lại.
 - Agent ACP tự thử gọi model lại (omp gửi `_omp/retry/start`) thì hòn đảo hiện "omp thử lại 2/10: <lỗi>" thay vì đứng mãi ở "đang nghĩ".
 - Nghe thử từ đánh thức trong cửa sổ cài đặt: thấy chữ model đánh thức nghe được, bấm Thêm để ghi thành cách viết; ví dụ `wake_probe` thử trên file wav.
+- Từ đánh thức theo mẫu giọng: ghi từ đánh thức vài lần trong cửa sổ cài đặt (nhóm Giọng của bạn), có mẫu thì dò theo mẫu thay KWS, không phụ thuộc ngôn ngữ của model. D-Bus `StartVoiceEnroll`, `StopVoiceEnroll`, `VoiceEnrollStep`, `VoiceEnrollDone`, `VoiceEnrollStopped`; `GetWake`/`SetWake` có khoá `voice_*`; nghe thử có `WakeTestScore`.
 - Viền sáng chạy quanh viên thuốc thay dải sáng ở mép dưới: màu trôi vòng theo đường viền bo tròn, dày và sáng lên theo mức âm, vệt chạy vòng lúc chờ, tông đỏ khi lỗi.
 - Bộ kiểm: `run-headless.sh --prefs` cho cửa sổ cài đặt, `glow_shots.py` cho viền sáng, test `islet-acp` với agent giả.
 
@@ -30,6 +31,7 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ### Sửa
 
+- Câu lệnh nói liền một hơi sau từ đánh thức ("hey neko bật nhạc") không còn bị mất: VAD được mồi bằng 0,6 s cuối từ khoá, phần nói liền sau mồi ngắn hơn 0,4 s coi là đuôi từ khoá và bỏ.
 - Gọi lại vì chưa thấy hòn đảo ("hây nê cô" lần hai) không còn bị coi là câu lệnh và gửi Claude: câu chỉ gồm lời gọi (intent `Recall`, builtin `recall`) thì hòn đảo nghe tiếp.
 - Từ đánh thức báo trễ bất thường (quá 1,5 s sau cuối từ khoá) thì không đổ lại phần âm thanh cũ vào câu lệnh; log `warn` kèm độ trễ, log debug ghi mốc thời gian của KWS để tìm nguyên nhân.
 - Lâu không dùng (ASR đã bỏ khỏi RAM), lần gọi đầu nạp lại ASR ở luồng riêng: sóng âm và cắt câu không còn đứng khoảng 1,4 s.

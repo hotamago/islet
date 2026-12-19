@@ -50,10 +50,13 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
 
 ## Luồng một lần gọi
 
-1. **Chờ (idle):** audio chạy VAD; khi có tiếng nói thì chạy thêm KWS. Hòn đảo ẩn.
-2. **Đánh thức:** KWS bắt từ khoá, hoặc extension gọi `Activate()` (phím tắt, bấm). Daemon phát `StateChanged("listening")`,
-   hòn đảo thả xuống và hiện sóng âm theo tín hiệu `Level`. Phần nói liền sau từ khoá được đổ lại vào bước 3; KWS báo
-   trễ quá 1,5 s sau cuối từ khoá thì mốc đó không đáng tin, nghe bắt đầu từ lúc báo (log `warn`).
+1. **Chờ (idle):** audio chạy VAD; khi có tiếng nói thì chạy thêm bộ dò từ đánh thức. Bộ dò là mẫu giọng nếu người dùng
+   đã ghi (và không tắt), không thì KWS theo cách viết; không chạy cả hai. Hòn đảo ẩn.
+2. **Đánh thức:** bộ dò bắt từ đánh thức, hoặc extension gọi `Activate()` (phím tắt, bấm). Daemon phát
+   `StateChanged("listening")`, hòn đảo thả xuống và hiện sóng âm theo tín hiệu `Level`. Phần nói liền sau từ khoá được
+   đổ lại vào bước 3, VAD được mồi bằng 0,6 s cuối từ khoá để câu lệnh nói liền một hơi vẫn được cắt ra (phần nói liền
+   sau mồi ngắn hơn 0,4 s là đuôi từ khoá, bỏ). Bộ dò báo trễ quá 1,5 s sau cuối từ khoá thì mốc đó không đáng tin, nghe
+   bắt đầu từ lúc báo (log `warn`).
 3. **Nghe:** VAD cắt câu. Hết câu khi im lặng `endpoint_silence_ms` (mặc định 700 ms), hoặc quá `max_utterance_ms`
    (mặc định 10 s), hoặc không nói gì trong `no_speech_timeout_ms` (mặc định 5 s, khi đó tự thu lại).
 4. **Nhận dạng:** ASR Zipformer tiếng Việt chạy trên đoạn vừa cắt. Model đã bỏ khỏi RAM thì nạp lại ở luồng riêng từ
@@ -169,17 +172,24 @@ chạy, `org.freedesktop.DBus.Error.Failed` cho lỗi khác.
 | `ListSessions() -> a(ssss)` | method | Phiên của agent đang dùng, mới nhất trước, tối đa 50: (`id`, tiêu đề, `cwd`, thời điểm cập nhật ISO 8601). Tiêu đề có thể trống |
 | `SetAgent(a{sv} changes) -> a{sv}` | method | Mọi khoá đều tuỳ chọn: `agent` (s), `model` (s, trống là mặc định), `effort` (s), `session` (s, id có trong `ListSessions`, hoặc `new` để mở phiên mới ở `default_cwd`). Daemon kiểm, lưu, áp ngay rồi trả về như `GetAgent`. Đổi agent thì đóng tiến trình cũ và mở phiên đã ghim của agent mới. Đang có lượt lớp 2 thì báo `Busy` |
 | `AgentChanged(a{sv} agent)` | signal | Như `GetAgent`, phát sau mỗi thay đổi, kể cả khi mở phiên xong hay lỗi |
-| `GetWake() -> a{sv}` | method | `keywords` (as), `threshold` (d), `default_keywords` (as), `default_threshold` (d), `custom` (b, true khi đã chỉnh trong cửa sổ cài đặt) |
+| `GetWake() -> a{sv}` | method | `keywords` (as), `threshold` (d), `default_keywords` (as), `default_threshold` (d), `custom` (b, true khi đã chỉnh trong cửa sổ cài đặt), `voice_samples` (u, số mẫu giọng đã ghi), `voice_enabled` (b, cho dùng mẫu giọng, mặc định true), `voice_active` (b, đang dò bằng mẫu giọng: có mẫu và được dùng), `voice_threshold` (d), `voice_default_threshold` (d) |
 | `CheckKeywords(as keywords) -> a(sbs)` | method | Kiểm từng cách viết: (cách viết, được không, chuỗi token như `▁HE Y ▁NE K O` hoặc câu báo lỗi) |
-| `SetWake(a{sv} changes) -> a{sv}` | method | `keywords` (as), `threshold` (d, 0,05–0,95), `reset` (b, true thì bỏ phần đã chỉnh, về `config.toml` hoặc mặc định). Kiểm hết rồi mới lưu, áp ngay không cần khởi động lại; trả về như `GetWake` |
-| `StartWakeTest(a{sv} options)` | method | Bắt đầu nghe thử. `keywords` (as) và `threshold` (d) tuỳ chọn, để thử cách viết chưa lưu; bỏ trống thì dùng cài đặt hiện tại. Trong lúc thử, bắt được từ đánh thức không mở lượt và hòn đảo không hiện. Đang có lượt thì báo `Busy`. Thử dừng khi gọi `StopWakeTest`, sau 120 s, hoặc khi tiến trình đã gọi rời bus |
+| `SetWake(a{sv} changes) -> a{sv}` | method | `keywords` (as), `threshold` (d, 0,05–0,95), `voice_threshold` (d, 0,6–0,95), `voice_enabled` (b; true khi chưa có mẫu thì `InvalidArgs`), `voice_delete` (b, xoá mọi mẫu giọng và về KWS; đang ghi mẫu thì `Busy`), `reset` (b, true thì bỏ cách viết, ngưỡng và ngưỡng mẫu giọng đã chỉnh, về `config.toml` hoặc mặc định; không xoá mẫu giọng). Kiểm hết rồi mới lưu, áp ngay không cần khởi động lại; trả về như `GetWake` |
+| `StartWakeTest(a{sv} options)` | method | Bắt đầu nghe thử. Mọi khoá tuỳ chọn, để thử giá trị chưa lưu; bỏ trống thì dùng cài đặt hiện tại: `keywords` (as), `threshold` (d), `voice_threshold` (d, 0,6–0,95), `voice` (b: true thử bằng mẫu giọng, lỗi `InvalidArgs` nếu chưa ghi; false thử bằng KWS dù mẫu giọng đang bật). Trong lúc thử, bắt được từ đánh thức không mở lượt và hòn đảo không hiện. Đang có lượt thì báo `Busy`. Đang ghi mẫu giọng thì bỏ lần ghi đó (phát `VoiceEnrollStopped("")`). Thử dừng khi gọi `StopWakeTest`, sau 120 s, hoặc khi tiến trình đã gọi rời bus |
 | `StopWakeTest()` | method | Dừng nghe thử, về chế độ chờ từ đánh thức với cài đặt đã lưu |
 | `WakeTestHeard(s text, s tokens, b final)` | signal | Model đánh thức giải mã như một bộ nhận dạng thường: `text` là chữ (`HEY NECK O`), `tokens` là token (`▁HE Y ▁NE CK ▁O`). Phát nhiều lần với `final = false` trong lúc nói, rồi một lần `final = true` khi VAD thấy hết câu |
 | `WakeTestHit(s keyword, s phrase)` | signal | Bắt được: nhãn KWS (`HEY_NECK`) và cách viết gốc (`HEY NECK`) |
 | `WakeTestLevel(d level)` | signal | Mức micro 0..1, khoảng 25 lần mỗi giây, chỉ trong lúc thử |
 | `WakeTestStopped(s reason)` | signal | Đã dừng thử: trống khi dừng bình thường, `timeout`, hoặc câu báo lỗi |
+| `WakeTestScore(d score, d threshold)` | signal | Chỉ khi thử bằng mẫu giọng: điểm khớp cao nhất (0..1) của câu vừa nói xong và ngưỡng đang thử. Bắt được thì `WakeTestHit("VOICE", "")` phát trước |
+| `StartVoiceEnroll(a{sv} options) -> u` | method | Bắt đầu ghi mẫu giọng: người dùng nói từ đánh thức vài lần, mỗi lần một câu (dừng ngắt hơi giữa các lần). `count` (u, 3–8, mặc định 4) tuỳ chọn. Trả số lần cần nói. Trong lúc ghi không dò từ đánh thức. Đang có lượt thì `Busy`; đang nghe thử thì dừng thử (phát `WakeTestStopped("")`). Dừng khi đủ mẫu, khi gọi `StopVoiceEnroll`, sau 120 s, khi tiến trình đã gọi rời bus, hoặc khi Islet được gọi bằng phím tắt |
+| `StopVoiceEnroll()` | method | Dừng ghi, bỏ các mẫu đã nhận trong lần này; mẫu đã lưu từ trước giữ nguyên |
+| `VoiceEnrollStep(b accepted, u count, s message)` | signal | Một lần nói đã được xét. `accepted` true thì `count` là số mẫu đã nhận, `message` trống. False thì `message` là lý do để hiện thẳng (nhỏ quá, ngắn quá, dài quá, khác các lần trước) và `count` là số mẫu đã có. Mức micro đi qua `WakeTestLevel` |
+| `VoiceEnrollDone(u count, d consistency)` | signal | Đủ mẫu: daemon đã lưu (thay toàn bộ mẫu cũ), bật mẫu giọng và áp ngay. `consistency` (0..1) là điểm thấp nhất khi so mỗi mẫu với các mẫu còn lại; thấp hơn ngưỡng mẫu giọng thì chính người đó nói cũng có lần không bắt, nên gợi ý ghi lại |
+| `VoiceEnrollStopped(s reason)` | signal | Dừng mà không lưu: trống khi dừng bình thường, `timeout`, hoặc câu báo lỗi (cả lỗi lưu file) |
 
-Chữ nghe được trong lúc thử chỉ đi qua tín hiệu, không ghi log ở mức info.
+Chữ nghe được trong lúc thử chỉ đi qua tín hiệu, không ghi log ở mức info. Âm thanh ghi mẫu chỉ nằm trong thư mục mẫu
+giọng, không ghi log.
 
 ### Extension: `io.github.hotamago.Islet.Shell`, object `/io/github/hotamago/Islet/Shell`, interface `io.github.hotamago.Islet.Shell1`
 
@@ -387,6 +397,8 @@ Daemon không viết vào `config.toml`.
 | `agent` | `[agent] default` |
 | `agent.<id>.model`, `agent.<id>.effort` | `[claude.process] model` với Claude; mặc định của CLI với agent khác |
 | `wake.keywords`, `wake.threshold` | `[audio.wake] keywords`, `threshold` |
+| `wake.voice_threshold` | `[audio.wake] voice_threshold` |
+| `wake.voice_enabled` | Không có: mặc định true. Mẫu giọng ghi trong cửa sổ cài đặt thay `[audio.wake] voice_samples` |
 
 Giá trị đã lưu mà không dùng được nữa (agent bị gỡ, cách viết có token lạ sau khi đổi model) thì daemon ghi cảnh báo và
 dùng giá trị từ `config.toml`, không dừng.
@@ -397,6 +409,7 @@ dùng giá trị từ `config.toml`, không dừng.
 |---|---|
 | `~/.config/islet/config.toml` | Cấu hình người dùng; mẫu ở `data/config.example.toml` |
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi (câu nghe được, intent, điểm, lớp, độ trễ) |
+| `~/.local/share/islet/voice/sample-N.wav` | Các lần ghi mẫu giọng (16 kHz mono), thư mục 0700, file 0600. Giữ âm thanh chứ không chỉ đặc trưng, để đổi thuật toán không phải ghi lại |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc; tải bằng `scripts/fetch-models.sh` (đồ nặng để trên /data) |
 | `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng của PipeWire, `scripts/install.sh` chép từ `packaging/pipewire` |
 | `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Người dùng thêm câu bằng `~/.config/islet/intents/*.yaml` và ghi đè hành động bằng `~/.config/islet/actions.yaml` (intent trùng tên thì bản người dùng thắng) |
