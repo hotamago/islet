@@ -383,14 +383,18 @@ fn every_match_renders() {
     }
 }
 
+/// Lệnh ngoài phải là tên chương trình trần (tìm theo PATH), không ghi cứng đường dẫn của một máy.
+/// Có cài trên máy hay không thì `islet doctor` kiểm, vì máy CI không có `wpctl`, `nmcli`…
 #[test]
-fn exec_tools_exist_on_this_machine() {
+fn exec_programs_are_plain_names() {
     let cat = catalog();
-    let path = std::env::var_os("PATH").unwrap_or_default();
     for intent in cat.intents() {
         if let islet_nlu::ActionKind::Exec(argv) = cat.get(intent).unwrap().kind() {
-            let found = std::env::split_paths(&path).any(|d| d.join(&argv[0]).is_file());
-            assert!(found, "{intent}: không có lệnh `{}` trên PATH", argv[0]);
+            let prog = &argv[0];
+            assert!(
+                !prog.is_empty() && !prog.contains(['/', '{', '~', ' ']),
+                "{intent}: chương trình `{prog}` phải là tên trần"
+            );
         }
     }
 }
