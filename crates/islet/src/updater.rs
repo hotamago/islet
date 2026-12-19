@@ -190,13 +190,24 @@ mod tests {
             ];
             for (status, body) in responses {
                 if let Ok((mut stream, _)) = listener.accept() {
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
+                    let mut all = Vec::new();
                     let mut buf = [0u8; 1024];
-                    let _ = stream.read(&mut buf);
+                    while let Ok(n) = stream.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        all.extend_from_slice(&buf[..n]);
+                        if all.windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
                     let resp = format!(
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
                 }
             }
         });

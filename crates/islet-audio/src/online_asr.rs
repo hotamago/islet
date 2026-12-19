@@ -254,10 +254,11 @@ mod tests {
                     let req = read_http_request(&mut stream);
                     let _ = tx.send(String::from_utf8_lossy(&req).into_owned());
                     let resp = format!(
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
                 }
             }
         });

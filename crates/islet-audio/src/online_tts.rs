@@ -391,11 +391,12 @@ mod tests {
     fn fetch_chunk_reports_error_on_http_500_html_and_drop() {
         let cfg = |url| TtsConfig { online_url: Some(url), online_timeout_ms: 1000, ..Default::default() };
 
-        let url500 = mock_server(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\nfail");
+        let url500 =
+            mock_server(b"HTTP/1.1 500 Internal Server Error\r\nConnection: close\r\nContent-Length: 4\r\n\r\nfail");
         assert!(OnlineTts::new(&cfg(url500)).fetch_chunk("xin chào").is_err());
 
         let url_html = mock_server(
-            b"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 10\r\n\r\n<html>hi!>",
+            b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: 10\r\n\r\n<html>hi!>",
         );
         assert!(OnlineTts::new(&cfg(url_html)).fetch_chunk("xin chào").is_err());
 
@@ -421,25 +422,33 @@ mod tests {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut all = Vec::new();
                     let mut buf = [0u8; 4096];
-                    // Đọc cả header lẫn body JSON (ureq gửi thành hai lần write).
-                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                    // Đọc đầy đủ header lẫn body theo Content-Length (ureq gửi thành nhiều lần write).
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(300)));
                     while let Ok(n) = std::io::Read::read(&mut stream, &mut buf) {
                         if n == 0 {
                             break;
                         }
                         all.extend_from_slice(&buf[..n]);
-                        if let Some(pos) = all.windows(4).position(|w| w == b"\r\n\r\n")
-                            && all.len() > pos + 4
-                        {
-                            break;
+                        if let Some(pos) = all.windows(4).position(|w| w == b"\r\n\r\n") {
+                            let head = String::from_utf8_lossy(&all[..pos]).to_ascii_lowercase();
+                            let want = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length:"))
+                                .and_then(|v| v.trim().parse::<usize>().ok());
+                            if let Some(len) = want
+                                && all.len() >= pos + 4 + len
+                            {
+                                break;
+                            }
                         }
                     }
                     let _ = tx.send(String::from_utf8_lossy(&all).into_owned());
                     let resp = format!(
-                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                        "HTTP/1.1 {status}\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                         body.len()
                     );
                     let _ = stream.write_all(resp.as_bytes());
+                    let _ = stream.flush();
                 }
             }
         });
