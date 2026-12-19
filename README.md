@@ -46,7 +46,7 @@ shell làm được. Hai bên nói chuyện qua D-Bus.
 
    Thêm `--no-start` nếu chưa muốn bật daemon.
 
-3. Bật extension.
+3. Bật extension. `install.sh` đã chép extension qua `scripts/install-extension.sh`.
 
    ```sh
    gnome-extensions enable islet@hotamago.github.io
@@ -54,8 +54,7 @@ shell làm được. Hai bên nói chuyện qua D-Bus.
 
    Có thể phải đăng xuất rồi đăng nhập lại thì extension mới hiện.
 
-<!-- CHỜ: scripts/install-extension.sh chưa có trong repo; install.sh chỉ chép extension khi file đó tồn tại. Cần xác nhận cách cài extension. -->
-<!-- CHỜ: data/config.example.toml chưa có trong repo; install.sh cần file này để tạo cấu hình. -->
+4. Kiểm lại: `islet doctor` in từng phần đã sẵn sàng hay còn thiếu gì.
 
 ## Dùng
 
@@ -102,14 +101,14 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 | `~/.config/islet/config.toml` | Cấu hình người dùng. Mẫu ở `data/config.example.toml` |
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR |
-| `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Ghi đè câu bằng `~/.config/islet/intents/*.yaml` |
+| `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu |
+| `~/.config/islet/intents/*.yaml` | Câu mẫu riêng, nạp sau thư viện chính |
+| `~/.config/islet/actions.yaml` | Hành động riêng; intent trùng tên thì bản này thắng |
 
 ## Thêm lệnh mới
 
 Thêm câu mẫu vào `data/intents/vi/*.yaml` và hành động vào `data/actions.yaml`. Không cần sửa Rust, trừ khi cần một
 loại hành động mới. Chi tiết ở `docs/intents.md`.
-
-<!-- CHỜ: docs/intents.md chưa có trong repo; cần xác nhận tài liệu này sẽ được thêm. -->
 
 ## Phiên Claude (lớp 2)
 
@@ -138,6 +137,12 @@ lên Claude.
 
 Daemon chạy dưới systemd --user. Khởi động lại bằng `systemctl --user restart islet`.
 
-## Bố cục repo
+## Tài liệu
 
-Mỗi thư mục một phần, mô tả ở `AGENTS.md`.
+| File | Nội dung |
+|---|---|
+| `docs/design.md` | Thiết kế và hợp đồng giữa các phần: trạng thái, D-Bus, định dạng YAML |
+| `docs/intents.md` | Cú pháp câu mẫu, danh sách lệnh, cách thêm lệnh |
+| `docs/claude.md` | Cầu nối tới Claude Code và phiên ghim |
+| `docs/extension.md` | Extension GNOME Shell: giao diện, hành động, cách thử |
+| `AGENTS.md` | Bố cục repo, lệnh build/test, quy tắc cho người và agent sửa code |

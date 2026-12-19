@@ -37,6 +37,11 @@ impl Nlu {
         self.read().hotwords().to_vec()
     }
 
+    /// Intent không có hành động và ngược lại (rỗng là khớp).
+    pub fn check_against(&self, catalog: &islet_nlu::ActionCatalog) -> Vec<String> {
+        catalog.check_against(&self.read())
+    }
+
     pub fn summary(&self) -> (usize, usize, usize) {
         let n = self.read();
         (n.intents().count(), n.template_count(), n.state_count())

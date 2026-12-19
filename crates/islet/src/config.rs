@@ -203,4 +203,12 @@ mod tests {
     fn unknown_key_is_an_error() {
         assert!(toml::from_str::<Config>("[ui]\nfoo = 1").is_err());
     }
+
+    #[test]
+    fn example_config_parses() {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../data/config.example.toml");
+        let c = Config::load(Some(&path)).unwrap();
+        assert_eq!(c.claude.grace_ms, 1200);
+        crate::glue::claude::proc_config(&c).unwrap();
+    }
 }

@@ -331,7 +331,7 @@ impl Core {
         }
         let m = self.p.nlu.recognize(&text, None).filter(|m| m.score >= self.cfg.min_score && self.actions.has(&m.intent));
         let Some(m) = m else {
-            return self.to_claude(text);
+            return self.send_to_claude(text);
         };
         if let Some(t) = self.turn.as_mut() {
             t.layer = Some(1);
@@ -388,7 +388,7 @@ impl Core {
         });
     }
 
-    fn to_claude(&mut self, text: String) {
+    fn send_to_claude(&mut self, text: String) {
         if let Some(t) = self.turn.as_mut() {
             t.layer = Some(2);
         }
@@ -597,11 +597,10 @@ impl Core {
                 }
             }
             St::Listening | St::Executing | St::Thinking | St::Answering => {
-                if let Some(t) = self.turn.as_ref().and_then(|t| t.transcript.clone()) {
-                    if !data.iter().any(|(k, _)| *k == "transcript") {
+                if let Some(t) = self.turn.as_ref().and_then(|t| t.transcript.clone())
+                    && !data.iter().any(|(k, _)| *k == "transcript") {
                         data.push(("transcript", UiVal::Str(t)));
                     }
-                }
             }
             _ => {}
         }

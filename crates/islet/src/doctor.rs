@@ -1,0 +1,225 @@
+//! `islet doctor`: kiểm cấu hình, thư viện câu, Claude, extension và các lệnh ngoài mà hành động cần.
+//! Mỗi mục in một dòng: `ok`, `!` (chạy được nhưng thiếu một phần) hoặc `LỖI` (daemon không chạy đúng được).
+
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Result, bail};
+
+use crate::bus::{BUS_NAME, SHELL_BUS_NAME};
+use crate::config::{Config, config_home, data_home, default_config_path};
+use crate::store::{Store, default_db_path};
+
+const EXTENSION_UUID: &str = "islet@hotamago.github.io";
+
+#[derive(Default)]
+struct Report {
+    errors: usize,
+    warnings: usize,
+}
+
+impl Report {
+    fn ok(&mut self, what: &str, detail: impl AsRef<str>) {
+        println!("  ok    {what}: {}", detail.as_ref());
+    }
+    fn warn(&mut self, what: &str, detail: impl AsRef<str>) {
+        self.warnings += 1;
+        println!("  !     {what}: {}", detail.as_ref());
+    }
+    fn err(&mut self, what: &str, detail: impl AsRef<str>) {
+        self.errors += 1;
+        println!("  LỖI   {what}: {}", detail.as_ref());
+    }
+}
+
+pub async fn run(cfg: &Config, config_path: Option<&Path>) -> Result<()> {
+    let mut r = Report::default();
+
+    println!("Cấu hình");
+    let path = config_path.map(Path::to_path_buf).unwrap_or_else(default_config_path);
+    if path.exists() {
+        r.ok("file cấu hình", path.display().to_string());
+    } else {
+        r.warn("file cấu hình", format!("chưa có {}, đang dùng mặc định", path.display()));
+    }
+
+    println!("Lớp 1");
+    let actions = check_layer1(cfg, &mut r);
+
+    println!("Lớp 2 (Claude)");
+    check_claude(cfg, &mut r);
+
+    println!("GNOME Shell");
+    check_shell(&mut r).await;
+
+    if let Some(actions) = actions {
+        println!("Lệnh ngoài cho hành động");
+        check_programs(&actions, &mut r);
+    }
+
+    println!();
+    match (r.errors, r.warnings) {
+        (0, 0) => println!("Mọi thứ sẵn sàng."),
+        (0, w) => println!("{w} điểm cần xem, không có lỗi chặn."),
+        (e, w) => bail!("{e} lỗi, {w} điểm cần xem"),
+    }
+    Ok(())
+}
+
+fn check_layer1(cfg: &Config, r: &mut Report) -> Option<crate::actions::Actions> {
+    let data = cfg.data_dir();
+    let installed = data_home().join("data");
+    let where_ = if data.starts_with(&installed) { "bản đã cài" } else { "thư mục cấu hình hoặc repo" };
+    r.ok("thư mục dữ liệu", format!("{} ({where_})", data.display()));
+    let nlu = match crate::glue::load_nlu(cfg) {
+        Ok(n) => {
+            let (intents, templates, states) = n.summary();
+            r.ok("thư viện câu", format!("{intents} intent, {templates} mẫu câu, {states} trạng thái"));
+            Some(n)
+        }
+        Err(e) => {
+            r.err("thư viện câu", format!("{e:#}"));
+            None
+        }
+    };
+    let user_intents = cfg.user_intents_dir();
+    if user_intents.is_dir() {
+        r.ok("câu riêng", user_intents.display().to_string());
+    }
+    let actions = match crate::glue::load_actions(cfg) {
+        Ok(a) => {
+            let user = config_home().join("actions.yaml");
+            let extra = if user.exists() { format!(", có ghi đè {}", user.display()) } else { String::new() };
+            r.ok("hành động", format!("{} mục{extra}", a.catalog().intents().count()));
+            Some(a)
+        }
+        Err(e) => {
+            r.err("hành động", format!("{e:#}"));
+            None
+        }
+    };
+    if let (Some(n), Some(a)) = (&nlu, &actions) {
+        let problems = n.check_against(a.catalog());
+        if problems.is_empty() {
+            r.ok("câu và hành động", "khớp nhau");
+        } else {
+            for p in problems {
+                r.warn("câu và hành động", p);
+            }
+        }
+    }
+    actions
+}
+
+fn check_claude(cfg: &Config, r: &mut Report) {
+    if !cfg.claude.enabled {
+        r.warn("Claude", "đã tắt trong cấu hình ([claude] enabled = false)");
+        return;
+    }
+    let pc = match crate::glue::claude::proc_config(cfg) {
+        Ok(pc) => pc,
+        Err(e) => return r.err("[claude.process]", format!("{e:#}")),
+    };
+    match pc.resolve_program() {
+        Some(p) => {
+            let version = std::process::Command::new(&p)
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+            match version {
+                Some(v) => r.ok("chương trình claude", format!("{} ({v})", p.display())),
+                None => r.err("chương trình claude", format!("{} không chạy được --version", p.display())),
+            }
+        }
+        None => r.err("chương trình claude", "không thấy; đặt [claude.process] bin = \"~/.local/bin/claude\""),
+    }
+    for arg in pc.expanded_extra_args() {
+        let p = PathBuf::from(&arg);
+        if p.is_absolute() && !p.exists() {
+            r.warn("extra_args", format!("không thấy file {}", p.display()));
+        }
+    }
+    match Store::open(&default_db_path()).and_then(|s| s.pinned_session()) {
+        Ok(Some(p)) => {
+            if crate::glue::claude::exists(cfg, &p.id, &p.cwd) {
+                r.ok("phiên ghim", format!("{} ({})", p.id, p.cwd.display()));
+            } else {
+                r.warn("phiên ghim", format!("{} không còn; lần gọi lớp 2 tới sẽ tạo phiên mới và ghim", p.id));
+            }
+        }
+        Ok(None) => match &cfg.claude.initial_session {
+            Some(s) => r.ok("phiên ghim", format!("chưa ghim; lần đầu sẽ ghim {} từ cấu hình", s.id)),
+            None => r.ok("phiên ghim", "chưa ghim; lần đầu sẽ tạo phiên mới"),
+        },
+        Err(e) => r.err("cơ sở dữ liệu", format!("{}: {e:#}", default_db_path().display())),
+    }
+}
+
+async fn check_shell(r: &mut Report) {
+    let ext_dir = crate::config::home().join(".local/share/gnome-shell/extensions").join(EXTENSION_UUID);
+    if ext_dir.is_dir() {
+        r.ok("extension", format!("đã cài ở {}", ext_dir.display()));
+    } else {
+        r.err("extension", "chưa cài; chạy scripts/install-extension.sh");
+    }
+    let conn = match tokio::time::timeout(Duration::from_secs(3), zbus::Connection::session()).await {
+        Ok(Ok(c)) => c,
+        _ => return r.err("bus phiên", "không nối được (chạy ngoài phiên đồ hoạ?)"),
+    };
+    let Ok(dbus) = zbus::fdo::DBusProxy::new(&conn).await else {
+        return r.err("bus phiên", "không hỏi được org.freedesktop.DBus");
+    };
+    let has = |name: &'static str| {
+        let dbus = dbus.clone();
+        async move {
+            match zbus::names::BusName::try_from(name) {
+                Ok(n) => dbus.name_has_owner(n).await.unwrap_or(false),
+                Err(_) => false,
+            }
+        }
+    };
+    if has(SHELL_BUS_NAME).await {
+        r.ok("extension đang chạy", SHELL_BUS_NAME);
+    } else {
+        r.warn("extension đang chạy", "chưa; bật bằng gnome-extensions enable, lần cài đầu cần đăng nhập lại");
+    }
+    if has(BUS_NAME).await {
+        r.ok("daemon", "đang chạy");
+    } else {
+        r.warn("daemon", "chưa chạy; systemctl --user start islet");
+    }
+}
+
+/// Lệnh mà các hành động `exec` cần phải có trong PATH.
+fn check_programs(actions: &crate::actions::Actions, r: &mut Report) {
+    let mut progs: Vec<&str> = actions
+        .catalog()
+        .intents()
+        .filter_map(|i| actions.catalog().get(i)?.exec.as_ref()?.first().map(String::as_str))
+        .collect();
+    progs.sort_unstable();
+    progs.dedup();
+    let (found, missing): (Vec<&str>, Vec<&str>) = progs.into_iter().partition(|p| which(p).is_some());
+    if !found.is_empty() {
+        r.ok("có", found.join(", "));
+    }
+    for p in missing {
+        let users: Vec<&str> = actions
+            .catalog()
+            .intents()
+            .filter(|i| actions.catalog().get(i).and_then(|s| s.exec.as_ref()).and_then(|e| e.first()).is_some_and(|f| f == p))
+            .collect();
+        r.warn("thiếu", format!("{p} (lệnh {} sẽ báo lỗi)", users.join(", ")));
+    }
+}
+
+fn which(prog: &str) -> Option<PathBuf> {
+    if prog.contains('/') {
+        let p = crate::config::expand_tilde(Path::new(prog));
+        return p.exists().then_some(p);
+    }
+    std::env::var_os("PATH")?.to_str()?.split(':').map(|d| Path::new(d).join(prog)).find(|p| p.is_file())
+}

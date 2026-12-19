@@ -144,11 +144,10 @@ impl Worker {
                 }
             }
             Cmd::Interrupt => {
-                if let Some(c) = &self.client {
-                    if let Err(e) = c.interrupt().await {
+                if let Some(c) = &self.client
+                    && let Err(e) = c.interrupt().await {
                         tracing::warn!("ngắt Claude lỗi: {e}");
                     }
-                }
             }
         }
     }

@@ -53,7 +53,3 @@ pub fn no_claude() -> Box<dyn ClaudePort> {
 pub fn start_claude(cfg: &Config, store: &Arc<Store>, inputs: UnboundedSender<Input>) -> Box<dyn ClaudePort> {
     claude::start(cfg, store, inputs)
 }
-
-pub async fn doctor(_cfg: &Config) -> Result<()> {
-    Ok(())
-}

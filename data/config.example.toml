@@ -1,0 +1,50 @@
+# Cấu hình Islet. Chép thành ~/.config/islet/config.toml (scripts/install.sh tự chép nếu chưa có).
+# Mọi khoá đều có giá trị mặc định: bỏ trống mục nào thì dùng mặc định của mục đó. Khoá gõ sai tên thì daemon báo lỗi
+# lúc khởi động. `~` ở đầu đường dẫn là thư mục nhà. Sửa xong: systemctl --user restart islet
+
+[nlu]
+# Thư mục chứa intents/<ngôn ngữ>/*.yaml và actions.yaml. Bỏ trống: bản đã cài ở ~/.local/share/islet/data.
+# data_dir = "~/work/personal/project/islet/data"
+language = "vi"
+# Điểm khớp tối thiểu để chạy lệnh lớp 1 (0..1). Thấp hơn thì câu chuyển sang Claude.
+min_score = 0.75
+
+[claude]
+# false: tắt lớp 2, câu không khớp lớp 1 chỉ báo "Chưa có lệnh này".
+enabled = true
+# Hiện câu sắp gửi Claude bao lâu (ms) để còn kịp huỷ.
+grace_ms = 1200
+# Claude xin dùng tool mà không ai trả lời trong khoảng này (ms) thì từ chối và dừng lượt.
+confirm_timeout_ms = 20000
+# Thư mục làm việc khi phải tạo phiên mới.
+default_cwd = "~/work/personal"
+# Phiên ghim lần đầu, khi cơ sở dữ liệu chưa ghim phiên nào. Sau đó đổi bằng `islet session pin <id>`.
+# Phiên này không còn thì Islet tạo phiên mới trong default_cwd và ghim phiên mới.
+# initial_session = { id = "00000000-0000-0000-0000-000000000000", cwd = "~/work/personal" }
+
+[claude.process]
+# Chương trình claude. Daemon chạy dưới systemd --user nên PATH thường không có ~/.local/bin: đặt rõ thì chắc hơn.
+bin = "~/.local/bin/claude"
+# Model: sonnet, opus, haiku… Bỏ trống: theo cài đặt của Claude Code.
+# model = "sonnet"
+# default: mọi tool cần quyền đều hỏi qua hòn đảo. acceptEdits: tự cho sửa file trong thư mục làm việc.
+permission_mode = "default"
+# Đối số thêm cho claude, ví dụ chạy cùng system prompt như trong terminal:
+# extra_args = ["--system-prompt-file", "~/.claude/system-prompt.md"]
+extra_args = []
+# Chờ claude khởi động tối đa (ms).
+startup_timeout_ms = 30000
+# Ngắt lượt mà claude không dừng trong khoảng này (ms) thì giết tiến trình; lần gửi sau tự mở lại phiên.
+interrupt_timeout_ms = 2000
+# Rảnh quá lâu (ms) thì đóng tiến trình claude để nhả RAM, lần gửi sau mở lại. 0: giữ mãi.
+idle_timeout_ms = 600000
+
+[ui]
+# Hiện kết quả lớp 1 bao lâu (ms) rồi thu lại.
+done_hide_ms = 2500
+# Câu trả lời của Claude hiện trong khoảng này (ms), dài thêm theo số ký tự.
+reply_hide_min_ms = 6000
+reply_hide_max_ms = 30000
+reply_ms_per_char = 60
+# Chờ "đồng ý" / "huỷ" cho lệnh cần xác nhận (tắt máy, đăng xuất…) bao lâu (ms).
+confirm_timeout_ms = 10000

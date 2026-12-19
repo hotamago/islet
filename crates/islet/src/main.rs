@@ -4,6 +4,7 @@ mod actions;
 mod bus;
 mod config;
 mod core;
+mod doctor;
 mod glue;
 mod store;
 
@@ -124,7 +125,7 @@ async fn main() -> Result<()> {
             }
             Ok(())
         }
-        Cmd::Doctor => glue::doctor(&cfg).await,
+        Cmd::Doctor => doctor::run(&cfg, cli.config.as_deref()).await,
     }
 }
 
