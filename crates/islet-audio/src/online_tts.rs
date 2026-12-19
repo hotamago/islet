@@ -15,11 +15,96 @@ use crate::AudioError;
 use crate::config::TtsConfig;
 
 pub const DEFAULT_ONLINE_TTS_URL: &str = "https://translate.googleapis.com/translate_tts";
+pub const DEFAULT_ELEVENLABS_URL: &str = "https://api.elevenlabs.io";
 /// Ngưỡng an toàn dưới giới hạn ~200 ký tự mỗi request của Google Translate TTS.
 pub const MAX_CHUNK_CHARS: usize = 180;
 /// Giới hạn dung lượng body MP3 cho một đoạn.
-const MAX_BODY_BYTES: usize = 2 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 4 * 1024 * 1024;
 const USER_AGENT: &str = "Mozilla/5.0";
+
+/// Bộ tổng hợp giọng nói trực tuyến dùng ElevenLabs REST API.
+pub struct ElevenLabsTts {
+    agent: ureq::Agent,
+    base_url: String,
+    api_key: String,
+    voice_id: String,
+    model_id: String,
+}
+
+impl ElevenLabsTts {
+    pub fn new(cfg: &TtsConfig) -> Result<Self, AudioError> {
+        let api_key = cfg
+            .elevenlabs_api_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| AudioError::Output("chưa nhập API key ElevenLabs".into()))?
+            .to_owned();
+        let voice_id = cfg.elevenlabs_voice.trim();
+        let voice_id = if voice_id.is_empty() { "21m00Tcm4TlvDq8ikWAM" } else { voice_id }.to_owned();
+        let model_id = cfg.elevenlabs_model.trim();
+        let model_id = if model_id.is_empty() { "eleven_flash_v2_5" } else { model_id }.to_owned();
+        let base_url = cfg
+            .elevenlabs_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(DEFAULT_ELEVENLABS_URL)
+            .trim_end_matches('/')
+            .to_owned();
+        let read_timeout = Duration::from_millis(cfg.online_timeout_ms.max(4000));
+        let agent =
+            ureq::AgentBuilder::new().timeout_connect(Duration::from_millis(2000)).timeout_read(read_timeout).build();
+        Ok(Self { agent, base_url, api_key, voice_id, model_id })
+    }
+
+    pub fn synth(&self, text: &str) -> Result<(Vec<f32>, u32), AudioError> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Err(AudioError::Output("câu đọc rỗng".into()));
+        }
+        let url = format!(
+            "{}/v1/text-to-speech/{}?output_format=mp3_24000_48",
+            self.base_url,
+            percent_encode(&self.voice_id)
+        );
+        let body = serde_json::json!({
+            "text": text,
+            "model_id": self.model_id,
+        });
+        let payload =
+            serde_json::to_string(&body).map_err(|e| AudioError::Output(format!("tạo JSON ElevenLabs lỗi: {e}")))?;
+        let result = self
+            .agent
+            .post(&url)
+            .set("xi-api-key", &self.api_key)
+            .set("Accept", "audio/mpeg")
+            .set("Content-Type", "application/json")
+            .send_string(&payload);
+        let resp = match result {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code @ (401 | 402 | 429), _)) => {
+                return Err(AudioError::Output(format!("ElevenLabs hết quota hoặc sai API key (HTTP {code})")));
+            }
+            Err(ureq::Error::Status(code, _)) => {
+                return Err(AudioError::Output(format!("ElevenLabs trả HTTP {code}")));
+            }
+            Err(e) => return Err(AudioError::Output(format!("ElevenLabs lỗi kết nối: {e}"))),
+        };
+        let mut bytes = Vec::new();
+        resp.into_reader()
+            .take((MAX_BODY_BYTES + 1) as u64)
+            .read_to_end(&mut bytes)
+            .map_err(|e| AudioError::Output(format!("đọc dữ liệu ElevenLabs lỗi: {e}")))?;
+        if bytes.is_empty() {
+            return Err(AudioError::Output("ElevenLabs trả về dữ liệu rỗng".into()));
+        }
+        if bytes.len() > MAX_BODY_BYTES {
+            return Err(AudioError::Output("dữ liệu ElevenLabs vượt quá giới hạn".into()));
+        }
+        decode_mp3(&bytes)
+    }
+}
 
 /// Bộ tổng hợp giọng nói trực tuyến dùng Google Translate TTS.
 pub struct OnlineTts {
@@ -176,7 +261,7 @@ fn find_last_whitespace(window: &str) -> Option<usize> {
 }
 
 /// Giải mã bytes MP3 thành mẫu mono `f32` và tần số mẫu.
-fn decode_mp3(bytes: &[u8]) -> Result<(Vec<f32>, u32), AudioError> {
+pub(crate) fn decode_mp3(bytes: &[u8]) -> Result<(Vec<f32>, u32), AudioError> {
     let mss = MediaSourceStream::new(Box::new(Cursor::new(bytes.to_vec())), Default::default());
     let mut hint = Hint::new();
     hint.with_extension("mp3");
@@ -301,5 +386,56 @@ mod tests {
 
         let url_drop = mock_server(b"");
         assert!(OnlineTts::new(&cfg(url_drop)).fetch_chunk("xin chào").is_err());
+    }
+
+    #[test]
+    fn elevenlabs_sends_key_and_model_and_reports_quota_errors() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for status in ["401 Unauthorized", "402 Payment Required", "429 Too Many Requests"] {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    let mut all = Vec::new();
+                    let mut buf = [0u8; 4096];
+                    // Đọc cả header lẫn body JSON (ureq gửi thành hai lần write).
+                    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+                    while let Ok(n) = std::io::Read::read(&mut stream, &mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        all.extend_from_slice(&buf[..n]);
+                        if let Some(pos) = all.windows(4).position(|w| w == b"\r\n\r\n")
+                            && all.len() > pos + 4
+                        {
+                            break;
+                        }
+                    }
+                    let _ = tx.send(String::from_utf8_lossy(&all).into_owned());
+                    let resp = format!("HTTP/1.1 {status}\r\nContent-Length: 2\r\n\r\nno");
+                    let _ = stream.write_all(resp.as_bytes());
+                }
+            }
+        });
+        let cfg = TtsConfig {
+            elevenlabs_url: Some(format!("http://{addr}")),
+            elevenlabs_api_key: Some("secret-key-123".into()),
+            elevenlabs_voice: "voice-abc".into(),
+            elevenlabs_model: "eleven_flash_v2_5".into(),
+            online_timeout_ms: 1000,
+            ..Default::default()
+        };
+        let client = ElevenLabsTts::new(&cfg).unwrap();
+        for code in ["401", "402", "429"] {
+            let err = client.synth("xin chào").unwrap_err().to_string();
+            assert!(err.contains(code) && err.contains("quota"), "{err}");
+            let req = rx.recv().unwrap();
+            assert!(req.starts_with("POST /v1/text-to-speech/voice-abc?output_format=mp3_24000_48"), "{req}");
+            assert!(req.to_ascii_lowercase().contains("xi-api-key: secret-key-123"), "{req}");
+            assert!(req.contains("eleven_flash_v2_5"), "{req}");
+        }
+        // Thiếu API key thì báo lỗi ngay.
+        let empty = TtsConfig::default();
+        assert!(ElevenLabsTts::new(&empty).is_err());
     }
 }

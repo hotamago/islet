@@ -5,6 +5,7 @@ import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/ex
 
 import {SettingsClient} from './prefs/client.js';
 import {AgentPage} from './prefs/agentPage.js';
+import {SpeechPage} from './prefs/speechPage.js';
 import {WakePage} from './prefs/wakePage.js';
 import {AppearancePage} from './prefs/appearancePage.js';
 
@@ -13,10 +14,12 @@ export default class IsletPreferences extends ExtensionPreferences {
         const settings = this.getSettings();
         const client = new SettingsClient();
         const agentPage = new AgentPage(client);
+        const speechPage = new SpeechPage(client);
         const wakePage = new WakePage(client);
         const appearancePage = new AppearancePage(settings);
 
         window.add(agentPage);
+        window.add(speechPage);
         window.add(wakePage);
         window.add(appearancePage);
         wakePage.attachWindow(window);

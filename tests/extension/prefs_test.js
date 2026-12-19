@@ -9,6 +9,7 @@ import Gtk from 'gi://Gtk';
 
 import {SettingsClient, DAEMON_NAME} from '../../extension/prefs/client.js';
 import {AgentPage} from '../../extension/prefs/agentPage.js';
+import {SpeechPage} from '../../extension/prefs/speechPage.js';
 import {WakePage} from '../../extension/prefs/wakePage.js';
 import {AppearancePage} from '../../extension/prefs/appearancePage.js';
 
@@ -170,6 +171,7 @@ async function main() {
         const settings = new Gio.Settings({schema_id: SCHEMA_ID});
         client = new SettingsClient();
         const agentPage = new AgentPage(client);
+        const speechPage = new SpeechPage(client);
         const wakePage = new WakePage(client);
         const appearancePage = new AppearancePage(settings);
         const toasts = [];
@@ -181,6 +183,7 @@ async function main() {
 
         window = new Adw.PreferencesWindow();
         window.add(agentPage);
+        window.add(speechPage);
         window.add(wakePage);
         window.add(appearancePage);
         wakePage.attachWindow(window);
@@ -267,8 +270,59 @@ async function main() {
             agentPage.agentRow.get_selected() ===
                 agentPage._agents.findIndex(agent => agent.id === agentPage._agent?.agent));
 
-        // --- trang Từ đánh thức ---
+        // --- trang Giọng đọc ---
+        await waitFor(() => !!speechPage._speech, 5000);
+        check('mặc định giọng đọc là auto / edge / Hoài My / vieneu / Trúc Ly',
+            speechPage._speech.mode === 'auto' &&
+            speechPage._speech.online_provider === 'edge' &&
+            speechPage._speech.edge_voice === 'vi-VN-HoaiMyNeural' &&
+            speechPage._speech.offline_provider === 'vieneu' &&
+            speechPage._speech.vieneu_voice === 'Trúc Ly',
+            JSON.stringify(speechPage._speech));
         await sleep(2200);  // chờ toast của bước chọn agent không dùng được tan
+        await savePagePng(window, speechPage, 'prefs-speech');
+
+        count = readCalls().length;
+        speechPage.onlineProviderRow.set_selected(1);
+        await waitFor(() => callsSince(count, 'SetSpeech').length > 0, 5000);
+        await waitFor(() => speechPage.elevenKeyRow.visible && speechPage.elevenModelRow.visible, 5000);
+        check('chọn ElevenLabs hiện ô API key, Model và Voice ID',
+            speechPage.elevenKeyRow.visible && speechPage.elevenModelRow.visible && speechPage.elevenVoiceRow.visible);
+
+        count = readCalls().length;
+        speechPage.elevenKeyRow.set_text('test-el-key');
+        speechPage.elevenKeyRow.emit('apply');
+        await waitFor(() => speechPage._speech?.elevenlabs_has_key === true, 5000);
+        check('lưu API key ElevenLabs thành công',
+            callsSince(count, 'SetSpeech')[0]?.args?.[0]?.elevenlabs_api_key === 'test-el-key');
+
+        count = readCalls().length;
+        speechPage.elevenModelRow.set_text('eleven_multilingual_v2');
+        speechPage.elevenModelRow.emit('apply');
+        await waitFor(() => speechPage._speech?.elevenlabs_model === 'eleven_multilingual_v2', 5000);
+        check('đổi model ElevenLabs gọi SetSpeech', true);
+
+        count = readCalls().length;
+        speechPage.vieneuVoiceRow.set_selected(1);
+        await waitFor(() => speechPage._speech?.vieneu_voice === 'Ngọc Huyền', 5000);
+        check('đổi giọng VieNeu sang Ngọc Huyền', true);
+
+        count = readCalls().length;
+        speechPage.offlineProviderRow.set_selected(1);
+        await waitFor(() => speechPage.piperModelRow.visible, 5000);
+        check('chọn Piper hiện danh sách model Piper', speechPage.piperModelRow.visible);
+
+        count = readCalls().length;
+        speechPage.modeRow.set_selected(1);
+        await waitFor(() => speechPage._speech?.mode === 'offline', 5000);
+        check('chọn Chỉ Offline khoá nhóm Online', !speechPage.onlineGroup.sensitive);
+
+        count = readCalls().length;
+        speechPage.testButton.emit('clicked');
+        await waitFor(() => callsSince(count, 'TestSpeech').length > 0, 5000);
+        check('bấm Nghe thử gọi TestSpeech', true);
+
+        // --- trang Từ đánh thức ---
         await savePagePng(window, wakePage, 'prefs-wake');
 
         count = readCalls().length;
@@ -312,7 +366,7 @@ async function main() {
         check('câu nghe được hiện ra', heard?.text === 'HEY NECK O', heard?.text);
         check('câu nghe được có nhãn bắt được',
             heard?.hitLabels?.[0]?.get_text() === 'Bắt được: HEY NECK', heard?.hitLabels?.[0]?.get_text());
-        await sleep(1500);  // chờ toast "Đã lưu" tan trước khi chụp
+        await sleep(3200);  // chờ toast "Đã lưu" tan trước khi chụp
         await savePagePng(window, wakePage, 'prefs-wake-test', heard.row);
 
         count = readCalls().length;
@@ -444,6 +498,7 @@ async function main() {
             `${wakePage.consistencyRow.visible} / ${wakePage.consistencyRow.title}`);
 
         // --- trang Giao diện ---
+        await sleep(3500);
         await savePagePng(window, appearancePage, 'prefs-appearance');
         appearancePage.themeRow.set_selected(1);
         await sleep(200);

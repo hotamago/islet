@@ -35,6 +35,12 @@ XML = """
     </method>
     <signal name="AgentChanged"><arg type="a{sv}" name="agent"/></signal>
     <method name="GetWake"><arg type="a{sv}" name="wake" direction="out"/></method>
+    <method name="GetSpeech"><arg type="a{sv}" name="speech" direction="out"/></method>
+    <method name="SetSpeech">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="speech" direction="out"/>
+    </method>
+    <method name="TestSpeech"><arg type="s" name="text" direction="in"/></method>
     <method name="CheckKeywords">
       <arg type="as" name="keywords" direction="in"/>
       <arg type="a(sbs)" name="results" direction="out"/>
@@ -130,6 +136,20 @@ class Daemon:
         self.effort = ""
         self.session = SESSIONS[0][0]
         self.yolo = False
+        self.speech = {
+            "mode": "auto",
+            "online_provider": "edge",
+            "edge_voice": "vi-VN-HoaiMyNeural",
+            "elevenlabs_model": "eleven_flash_v2_5",
+            "elevenlabs_voice": "21m00Tcm4TlvDq8ikWAM",
+            "elevenlabs_has_key": False,
+            "offline_provider": "vieneu",
+            "vieneu_voice": "Trúc Ly",
+            "piper_model": "tts-vi-vais1000",
+            "piper_models": ["tts-vi-25hours", "tts-vi-vais1000", "tts-vi-vivos"],
+            "edge_ready": True,
+            "vieneu_ready": True,
+        }
         self.keywords = list(DEFAULT_KEYWORDS)
         self.threshold = DEFAULT_THRESHOLD
         self.custom = False
@@ -185,6 +205,12 @@ class Daemon:
             return "(a{sv})", [self._set_agent(args[0])]
         if method == "GetWake":
             return "(a{sv})", [self._wake_dict()]
+        if method == "GetSpeech":
+            return "(a{sv})", [self._speech_dict()]
+        if method == "SetSpeech":
+            return "(a{sv})", [self._set_speech(args[0])]
+        if method == "TestSpeech":
+            return None
         if method == "CheckKeywords":
             return "(a(sbs))", [self._check_keywords(args[0])]
         if method == "SetWake":
@@ -225,6 +251,34 @@ class Daemon:
             "effort": GLib.Variant("s", self.effort),
             "custom_model": GLib.Variant("b", self.agent == "claude"),
         }
+
+    def _speech_dict(self) -> dict:
+        s = self.speech
+        return {
+            "mode": GLib.Variant("s", s["mode"]),
+            "online_provider": GLib.Variant("s", s["online_provider"]),
+            "edge_voice": GLib.Variant("s", s["edge_voice"]),
+            "elevenlabs_model": GLib.Variant("s", s["elevenlabs_model"]),
+            "elevenlabs_voice": GLib.Variant("s", s["elevenlabs_voice"]),
+            "elevenlabs_has_key": GLib.Variant("b", s["elevenlabs_has_key"]),
+            "offline_provider": GLib.Variant("s", s["offline_provider"]),
+            "vieneu_voice": GLib.Variant("s", s["vieneu_voice"]),
+            "piper_model": GLib.Variant("s", s["piper_model"]),
+            "piper_models": GLib.Variant("as", s["piper_models"]),
+            "edge_ready": GLib.Variant("b", s["edge_ready"]),
+            "vieneu_ready": GLib.Variant("b", s["vieneu_ready"]),
+        }
+
+    def _set_speech(self, changes: dict) -> dict:
+        if changes.get("elevenlabs_clear_key"):
+            self.speech["elevenlabs_has_key"] = False
+        elif changes.get("elevenlabs_api_key"):
+            self.speech["elevenlabs_has_key"] = True
+        for key in ("mode", "online_provider", "edge_voice", "elevenlabs_model",
+                    "elevenlabs_voice", "offline_provider", "vieneu_voice", "piper_model"):
+            if key in changes:
+                self.speech[key] = changes[key]
+        return self._speech_dict()
 
     def _wake_dict(self) -> dict:
         return {

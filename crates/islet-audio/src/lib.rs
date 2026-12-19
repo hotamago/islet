@@ -21,13 +21,17 @@ mod tts;
 mod vad;
 mod voice;
 mod wake;
+mod worker_tts;
 
 pub use asr::{Transcriber, Transcript};
-pub use config::{AsrConfig, AudioConfig, HostChoice, InputConfig, Keyword, TtsConfig, TtsMode, VadConfig, WakeConfig};
+pub use config::{
+    AsrConfig, AudioConfig, HostChoice, InputConfig, Keyword, OfflineTtsProvider, OnlineTtsProvider, TtsConfig,
+    TtsMode, VadConfig, WakeConfig,
+};
 pub use engine::{AudioEvent, Engine, EnrollEvent, Mode, Utterance, WakeTestEvent};
 pub use error::AudioError;
 pub use keywords::{KeywordCheck, check_keywords, label as keyword_label};
-pub use online_tts::OnlineTts;
+pub use online_tts::{ElevenLabsTts, OnlineTts};
 pub use source::{AEC_SOURCE, Input, list_input_devices, read_wav};
 pub use spm::SpmModel;
 pub use tts::{Earcon, SpeakEvent, Speaker, Voice, list_output_devices, synthesize_earcon, write_wav};
@@ -35,6 +39,9 @@ pub use voice::{
     DEFAULT_VOICE_THRESHOLD, EnrollStep, Enrollment, VOICE_KEYWORD, VoiceSpotter, frame_scores, trim_speech,
 };
 pub use wake::{WakeDetector, WakeHit};
+pub use worker_tts::{
+    PyTtsWorker, check_edge, check_vieneu, list_piper_models, resolve_tts_python, resolve_tts_worker,
+};
 
 /// Tần số mẫu mọi khối bên trong dùng.
 pub const SAMPLE_RATE: u32 = 16_000;

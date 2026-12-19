@@ -8,13 +8,16 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
-use islet_audio::{AudioConfig, Keyword, KeywordCheck, WakeConfig};
+use islet_audio::{
+    AudioConfig, Keyword, KeywordCheck, OfflineTtsProvider, OnlineTtsProvider, TtsConfig, TtsMode, WakeConfig,
+};
 use zbus::fdo;
 use zbus::{OwnedVariant, Variant};
 
 use crate::bus::UiMsg;
-use crate::config::Config;
+use crate::config::{Config, home};
 use crate::glue::audio::{Enrolled, WakeControl};
+use crate::glue::speech::SpeechControl;
 use crate::store::Store;
 
 /// Khoá trong bảng `setting`.
@@ -29,6 +32,183 @@ pub const AGENT: &str = "agent";
 pub const AGENT_YOLO: &str = "agent.yolo";
 /// Agent Claude Code.
 pub const AGENT_CLAUDE: &str = "claude";
+
+/// Khoá giọng đọc trong bảng `setting`.
+pub const SPEECH_MODE: &str = "speech.mode";
+pub const SPEECH_ONLINE_PROVIDER: &str = "speech.online_provider";
+pub const SPEECH_EDGE_VOICE: &str = "speech.edge_voice";
+pub const SPEECH_ELEVENLABS_MODEL: &str = "speech.elevenlabs_model";
+pub const SPEECH_ELEVENLABS_VOICE: &str = "speech.elevenlabs_voice";
+pub const SPEECH_OFFLINE_PROVIDER: &str = "speech.offline_provider";
+pub const SPEECH_VIENEU_VOICE: &str = "speech.vieneu_voice";
+pub const SPEECH_PIPER_MODEL: &str = "speech.piper_model";
+
+pub const DEFAULT_TEST_SPEECH: &str = "Xin chào anh, tôi là trợ lý giọng nói Islet.";
+pub const EDGE_VOICES: &[(&str, &str)] =
+    &[("vi-VN-HoaiMyNeural", "Hoài My (Nữ)"), ("vi-VN-NamMinhNeural", "Nam Minh (Nam)")];
+pub const VIENEU_VOICES: &[(&str, &str)] = &[("Trúc Ly", "Trúc Ly (Nữ Bắc)"), ("Ngọc Huyền", "Ngọc Huyền (Nữ Bắc)")];
+
+/// Đường dẫn file chứa API key ElevenLabs (quyền thư mục 700, file 600).
+pub fn elevenlabs_key_path() -> PathBuf {
+    home().join(".config/agent-secrets/elevenlabs.apikey")
+}
+
+pub fn read_secret_at(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let trimmed = text.trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_owned())
+}
+
+pub fn write_secret_at(path: &std::path::Path, key: &str) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    std::fs::write(path, key.trim())?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+pub fn delete_secret_at(path: &std::path::Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Thông tin trả về từ `GetSpeech`/`SetSpeech`. Không bao giờ trả giá trị API key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeechInfo {
+    pub mode: String,
+    pub online_provider: String,
+    pub edge_voice: String,
+    pub elevenlabs_model: String,
+    pub elevenlabs_voice: String,
+    pub elevenlabs_has_key: bool,
+    pub offline_provider: String,
+    pub vieneu_voice: String,
+    pub piper_model: String,
+    pub piper_models: Vec<String>,
+    pub edge_ready: bool,
+    pub vieneu_ready: bool,
+}
+
+fn tts_mode_str(m: TtsMode) -> &'static str {
+    match m {
+        TtsMode::Auto => "auto",
+        TtsMode::Online => "online",
+        TtsMode::Offline => "offline",
+    }
+}
+
+fn parse_tts_mode(s: &str) -> Option<TtsMode> {
+    match s {
+        "auto" => Some(TtsMode::Auto),
+        "online" => Some(TtsMode::Online),
+        "offline" => Some(TtsMode::Offline),
+        _ => None,
+    }
+}
+
+fn online_provider_str(p: OnlineTtsProvider) -> &'static str {
+    match p {
+        OnlineTtsProvider::Edge => "edge",
+        OnlineTtsProvider::Elevenlabs => "elevenlabs",
+        OnlineTtsProvider::Google => "google",
+    }
+}
+
+fn parse_online_provider(s: &str) -> Option<OnlineTtsProvider> {
+    match s {
+        "edge" => Some(OnlineTtsProvider::Edge),
+        "elevenlabs" => Some(OnlineTtsProvider::Elevenlabs),
+        "google" => Some(OnlineTtsProvider::Google),
+        _ => None,
+    }
+}
+
+fn offline_provider_str(p: OfflineTtsProvider) -> &'static str {
+    match p {
+        OfflineTtsProvider::Vieneu => "vieneu",
+        OfflineTtsProvider::Piper => "piper",
+    }
+}
+
+fn parse_offline_provider(s: &str) -> Option<OfflineTtsProvider> {
+    match s {
+        "vieneu" => Some(OfflineTtsProvider::Vieneu),
+        "piper" => Some(OfflineTtsProvider::Piper),
+        _ => None,
+    }
+}
+
+/// Tính `(TtsConfig hiệu lực, models_dir)` từ `config.toml`, bảng `setting` và file secret ElevenLabs.
+pub fn speech_settings(cfg: &Config, store: Option<&Store>) -> (TtsConfig, PathBuf) {
+    speech_settings_with_key_path(cfg, store, &elevenlabs_key_path())
+}
+
+pub fn speech_settings_with_key_path(
+    cfg: &Config,
+    store: Option<&Store>,
+    key_path: &std::path::Path,
+) -> (TtsConfig, PathBuf) {
+    let acfg = match crate::glue::audio::audio_config(cfg) {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::warn!("mục [audio] sai, dùng mặc định cho giọng đọc: {e:#}");
+            AudioConfig::default()
+        }
+    };
+    let mut tts = acfg.tts;
+    let models_dir = acfg.models_dir;
+    if let Some(store) = store {
+        let get = |k: &str| store.setting(k).ok().flatten().and_then(|v| v.as_str().map(str::to_owned));
+        if let Some(m) = get(SPEECH_MODE).and_then(|s| parse_tts_mode(&s)) {
+            tts.mode = m;
+        }
+        if let Some(p) = get(SPEECH_ONLINE_PROVIDER).and_then(|s| parse_online_provider(&s)) {
+            tts.online_provider = p;
+        }
+        if let Some(v) = get(SPEECH_EDGE_VOICE).filter(|s| EDGE_VOICES.iter().any(|(id, _)| id == s)) {
+            tts.edge_voice = v;
+        }
+        if let Some(v) = get(SPEECH_ELEVENLABS_MODEL).filter(|s| !s.trim().is_empty()) {
+            tts.elevenlabs_model = v;
+        }
+        if let Some(v) = get(SPEECH_ELEVENLABS_VOICE).filter(|s| !s.trim().is_empty()) {
+            tts.elevenlabs_voice = v;
+        }
+        if let Some(p) = get(SPEECH_OFFLINE_PROVIDER).and_then(|s| parse_offline_provider(&s)) {
+            tts.offline_provider = p;
+        }
+        if let Some(v) = get(SPEECH_VIENEU_VOICE).filter(|s| VIENEU_VOICES.iter().any(|(id, _)| id == s)) {
+            tts.vieneu_voice = v;
+        }
+        if let Some(v) = get(SPEECH_PIPER_MODEL).filter(|s| !s.trim().is_empty()) {
+            tts.model = v;
+        }
+    }
+    tts.elevenlabs_api_key = read_secret_at(key_path);
+    (tts, models_dir)
+}
+
+pub fn speech_map(info: &SpeechInfo) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+    let mut map = HashMap::new();
+    map.insert("mode".to_owned(), owned(info.mode.clone())?);
+    map.insert("online_provider".to_owned(), owned(info.online_provider.clone())?);
+    map.insert("edge_voice".to_owned(), owned(info.edge_voice.clone())?);
+    map.insert("elevenlabs_model".to_owned(), owned(info.elevenlabs_model.clone())?);
+    map.insert("elevenlabs_voice".to_owned(), owned(info.elevenlabs_voice.clone())?);
+    map.insert("elevenlabs_has_key".to_owned(), OwnedVariant::from(info.elevenlabs_has_key));
+    map.insert("offline_provider".to_owned(), owned(info.offline_provider.clone())?);
+    map.insert("vieneu_voice".to_owned(), owned(info.vieneu_voice.clone())?);
+    map.insert("piper_model".to_owned(), owned(info.piper_model.clone())?);
+    map.insert("piper_models".to_owned(), owned(info.piper_models.clone())?);
+    map.insert("edge_ready".to_owned(), OwnedVariant::from(info.edge_ready));
+    map.insert("vieneu_ready".to_owned(), OwnedVariant::from(info.vieneu_ready));
+    Ok(map)
+}
 
 /// Khoá model của một agent.
 pub fn agent_model(id: &str) -> String {
@@ -244,13 +424,152 @@ pub struct SettingsService {
     cfg: Config,
     store: Arc<Store>,
     wake: Arc<WakeControl>,
-    /// Trạng thái lõi, để `StartWakeTest` báo `Busy` khi không phải `idle`.
+    speech: Arc<SpeechControl>,
+    key_path: PathBuf,
+    /// Trạng thái lõi, để `StartWakeTest` và `TestSpeech` báo `Busy` khi không phải `idle`.
     state: Arc<Mutex<String>>,
 }
 
 impl SettingsService {
-    pub fn new(cfg: Config, store: Arc<Store>, wake: Arc<WakeControl>, state: Arc<Mutex<String>>) -> Self {
-        Self { cfg, store, wake, state }
+    pub fn new(
+        cfg: Config,
+        store: Arc<Store>,
+        wake: Arc<WakeControl>,
+        speech: Arc<SpeechControl>,
+        state: Arc<Mutex<String>>,
+    ) -> Self {
+        Self { cfg, store, wake, speech, key_path: elevenlabs_key_path(), state }
+    }
+
+    pub fn get_speech(&self) -> SpeechInfo {
+        let (tts, models_dir) = speech_settings_with_key_path(&self.cfg, Some(&self.store), &self.key_path);
+        SpeechInfo {
+            mode: tts_mode_str(tts.mode).to_owned(),
+            online_provider: online_provider_str(tts.online_provider).to_owned(),
+            edge_voice: tts.edge_voice.clone(),
+            elevenlabs_model: tts.elevenlabs_model.clone(),
+            elevenlabs_voice: tts.elevenlabs_voice.clone(),
+            elevenlabs_has_key: tts.elevenlabs_api_key.is_some(),
+            offline_provider: offline_provider_str(tts.offline_provider).to_owned(),
+            vieneu_voice: tts.vieneu_voice.clone(),
+            piper_model: tts.model.clone(),
+            piper_models: islet_audio::list_piper_models(&models_dir),
+            edge_ready: islet_audio::check_edge(&tts),
+            vieneu_ready: islet_audio::check_vieneu(&tts),
+        }
+    }
+
+    pub fn set_speech(&self, changes: &HashMap<String, OwnedVariant>) -> Result<SpeechInfo, SettingsError> {
+        let str_of = |v: &OwnedVariant, k: &str| {
+            String::try_from(v.clone()).map_err(|_| SettingsError::invalid(format!("{k} phải là chuỗi")))
+        };
+        let mut mode = None;
+        let mut online_provider = None;
+        let mut edge_voice = None;
+        let mut elevenlabs_model = None;
+        let mut elevenlabs_voice = None;
+        let mut elevenlabs_api_key = None;
+        let mut elevenlabs_clear_key = false;
+        let mut offline_provider = None;
+        let mut vieneu_voice = None;
+        let mut piper_model = None;
+
+        for (key, value) in changes {
+            match key.as_str() {
+                "mode" => {
+                    let s = str_of(value, key)?;
+                    if parse_tts_mode(&s).is_none() {
+                        return Err(SettingsError::invalid(format!("mode không hợp lệ: {s}")));
+                    }
+                    mode = Some(s);
+                }
+                "online_provider" => {
+                    let s = str_of(value, key)?;
+                    if parse_online_provider(&s).is_none() {
+                        return Err(SettingsError::invalid(format!("online_provider không hợp lệ: {s}")));
+                    }
+                    online_provider = Some(s);
+                }
+                "edge_voice" => {
+                    let s = str_of(value, key)?;
+                    if !EDGE_VOICES.iter().any(|(id, _)| *id == s) {
+                        return Err(SettingsError::invalid(format!("edge_voice không hợp lệ: {s}")));
+                    }
+                    edge_voice = Some(s);
+                }
+                "elevenlabs_model" => elevenlabs_model = Some(str_of(value, key)?.trim().to_owned()),
+                "elevenlabs_voice" => elevenlabs_voice = Some(str_of(value, key)?.trim().to_owned()),
+                "elevenlabs_api_key" => elevenlabs_api_key = Some(str_of(value, key)?.trim().to_owned()),
+                "elevenlabs_clear_key" => {
+                    elevenlabs_clear_key = bool::try_from(value.clone())
+                        .map_err(|_| SettingsError::invalid("elevenlabs_clear_key phải là true hoặc false"))?;
+                }
+                "offline_provider" => {
+                    let s = str_of(value, key)?;
+                    if parse_offline_provider(&s).is_none() {
+                        return Err(SettingsError::invalid(format!("offline_provider không hợp lệ: {s}")));
+                    }
+                    offline_provider = Some(s);
+                }
+                "vieneu_voice" => {
+                    let s = str_of(value, key)?;
+                    if !VIENEU_VOICES.iter().any(|(id, _)| *id == s) {
+                        return Err(SettingsError::invalid(format!("vieneu_voice không hợp lệ: {s}")));
+                    }
+                    vieneu_voice = Some(s);
+                }
+                "piper_model" => {
+                    let s = str_of(value, key)?.trim().to_owned();
+                    let (_, models_dir) = speech_settings_with_key_path(&self.cfg, Some(&self.store), &self.key_path);
+                    let valid = islet_audio::list_piper_models(&models_dir);
+                    if s.is_empty() || (!valid.is_empty() && !valid.contains(&s)) {
+                        return Err(SettingsError::invalid(format!("piper_model không hợp lệ: {s}")));
+                    }
+                    piper_model = Some(s);
+                }
+                other => return Err(SettingsError::invalid(format!("khoá lạ trong changes: {other}"))),
+            }
+        }
+
+        // Ghi secret ra file riêng quyền 0600 (không lưu vào SQLite).
+        if elevenlabs_clear_key {
+            delete_secret_at(&self.key_path).map_err(|e| SettingsError::failed(format!("xoá API key: {e}")))?;
+        } else if let Some(key) = elevenlabs_api_key.filter(|k| !k.is_empty()) {
+            write_secret_at(&self.key_path, &key).map_err(|e| SettingsError::failed(format!("lưu API key: {e}")))?;
+        }
+
+        let save_opt = |k: &str, v: Option<String>| -> Result<(), SettingsError> {
+            if let Some(val) = v {
+                if val.is_empty() {
+                    self.store.delete_setting(k).map_err(db_error)?;
+                } else {
+                    self.store.set_setting(k, &serde_json::json!(val)).map_err(db_error)?;
+                }
+            }
+            Ok(())
+        };
+        save_opt(SPEECH_MODE, mode)?;
+        save_opt(SPEECH_ONLINE_PROVIDER, online_provider)?;
+        save_opt(SPEECH_EDGE_VOICE, edge_voice)?;
+        save_opt(SPEECH_ELEVENLABS_MODEL, elevenlabs_model)?;
+        save_opt(SPEECH_ELEVENLABS_VOICE, elevenlabs_voice)?;
+        save_opt(SPEECH_OFFLINE_PROVIDER, offline_provider)?;
+        save_opt(SPEECH_VIENEU_VOICE, vieneu_voice)?;
+        save_opt(SPEECH_PIPER_MODEL, piper_model)?;
+
+        let (tts, _) = speech_settings_with_key_path(&self.cfg, Some(&self.store), &self.key_path);
+        self.speech.reconfigure(tts);
+        Ok(self.get_speech())
+    }
+
+    pub fn test_speech(&self, text: &str) -> Result<(), SettingsError> {
+        let state = self.state.lock().map(|s| s.clone()).unwrap_or_default();
+        if state != "idle" {
+            return Err(SettingsError::Busy(format!("Đang có lượt chạy ({state}), thử giọng đọc sau khi xong")));
+        }
+        let text = text.trim();
+        let sentence = if text.is_empty() { DEFAULT_TEST_SPEECH } else { text };
+        self.speech.test_say(sentence).map_err(SettingsError::failed)
     }
 
     pub fn wake_control(&self) -> Arc<WakeControl> {
@@ -574,7 +893,8 @@ mod tests {
     fn service(cfg: &Config, store: &Arc<Store>) -> SettingsService {
         let ws = wake_settings(cfg, Some(store));
         let wake = Arc::new(WakeControl::disabled(ws.base, ws.models_dir));
-        SettingsService::new(cfg.clone(), store.clone(), wake, Arc::new(Mutex::new("idle".into())))
+        let speech = Arc::new(SpeechControl::disabled());
+        SettingsService::new(cfg.clone(), store.clone(), wake, speech, Arc::new(Mutex::new("idle".into())))
     }
 
     fn changes(pairs: &[(&str, OwnedVariant)]) -> HashMap<String, OwnedVariant> {
@@ -806,6 +1126,55 @@ mod tests {
         // Thử bằng mẫu giọng khi chưa ghi: InvalidArgs.
         let err = svc.start_wake_test(&changes(&[("voice", OwnedVariant::from(true))])).unwrap_err();
         assert_eq!(err_name(&err), "org.freedesktop.DBus.Error.InvalidArgs");
+    }
+
+    #[test]
+    fn speech_settings_validate_and_store_secret_safely() {
+        let model = ModelDir::new();
+        let cfg = model.config();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut svc = service(&cfg, &store);
+        svc.key_path = model.0.join("secrets/elevenlabs.apikey");
+
+        let info = svc.get_speech();
+        assert_eq!(info.mode, "auto");
+        assert_eq!(info.online_provider, "edge");
+        assert_eq!(info.edge_voice, "vi-VN-HoaiMyNeural");
+        assert_eq!(info.offline_provider, "vieneu");
+        assert_eq!(info.vieneu_voice, "Trúc Ly");
+        assert!(!info.elevenlabs_has_key);
+
+        let info = svc
+            .set_speech(&changes(&[
+                ("online_provider", owned("elevenlabs".to_owned()).unwrap()),
+                ("elevenlabs_api_key", owned("el-secret-xyz".to_owned()).unwrap()),
+                ("elevenlabs_model", owned("eleven_multilingual_v2".to_owned()).unwrap()),
+                ("vieneu_voice", owned("Ngọc Huyền".to_owned()).unwrap()),
+                ("mode", owned("offline".to_owned()).unwrap()),
+            ]))
+            .unwrap();
+        assert_eq!(info.mode, "offline");
+        assert_eq!(info.online_provider, "elevenlabs");
+        assert_eq!(info.elevenlabs_model, "eleven_multilingual_v2");
+        assert_eq!(info.vieneu_voice, "Ngọc Huyền");
+        assert!(info.elevenlabs_has_key);
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&svc.key_path).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        // Không lưu API key trong SQLite.
+        assert!(store.setting("speech.elevenlabs_api_key").unwrap().is_none());
+
+        // Từ chối giá trị sai.
+        let err = svc.set_speech(&changes(&[("vieneu_voice", owned("Giọng Lạ".to_owned()).unwrap())])).unwrap_err();
+        assert_eq!(err_name(&err), "org.freedesktop.DBus.Error.InvalidArgs");
+        let err = svc.set_speech(&changes(&[("online_provider", owned("foo".to_owned()).unwrap())])).unwrap_err();
+        assert_eq!(err_name(&err), "org.freedesktop.DBus.Error.InvalidArgs");
+
+        // Xoá API key.
+        let info = svc.set_speech(&changes(&[("elevenlabs_clear_key", OwnedVariant::from(true))])).unwrap();
+        assert!(!info.elevenlabs_has_key);
+        assert!(!svc.key_path.exists());
     }
 
     #[test]

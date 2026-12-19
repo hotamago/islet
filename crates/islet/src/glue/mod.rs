@@ -78,18 +78,23 @@ pub fn start_agent(
     agent::start(cfg, store, inputs, ui, enabled, yolo)
 }
 
-pub use speech::no_speech;
+pub use speech::{SpeechControl, no_speech};
 
 /// Bộ đọc thành tiếng; thiếu giọng hay espeak-ng thì daemon vẫn chạy, chỉ không đọc.
-pub fn start_speech(cfg: &Config, inputs: UnboundedSender<Input>) -> Box<dyn SpeechPort> {
+pub fn start_speech(
+    cfg: &Config,
+    tts: islet_audio::TtsConfig,
+    models_dir: std::path::PathBuf,
+    inputs: UnboundedSender<Input>,
+) -> (Box<dyn SpeechPort>, Arc<SpeechControl>) {
     if !cfg.speech.enabled {
-        return no_speech();
+        return (no_speech(), Arc::new(SpeechControl::disabled()));
     }
-    match speech::start(cfg, inputs) {
-        Ok(s) => s,
+    match speech::start(tts, models_dir, inputs) {
+        Ok(pair) => pair,
         Err(e) => {
             tracing::warn!("không đọc thành tiếng được: {e:#}");
-            no_speech()
+            (no_speech(), Arc::new(SpeechControl::disabled()))
         }
     }
 }

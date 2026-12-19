@@ -244,33 +244,56 @@ fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
     Ok(())
 }
 
-/// `islet speak`: đọc thử một câu (ra loa hoặc ra file).
+/// `islet speak`: đọc thử một câu (ra loa hoặc ra file) theo cấu hình giọng đọc hiệu lực.
 fn speak(cfg: &Config, text: &str, out: Option<&std::path::Path>) -> Result<()> {
     anyhow::ensure!(!text.trim().is_empty(), "cần câu để đọc");
-    let acfg = glue::audio::audio_config(cfg)?;
+    let store = open_store().ok();
+    let (tts, models_dir) = settings::speech_settings(cfg, store.as_ref());
     let text = speech::spoken(text);
     if let Some(path) = out {
-        let (samples, rate) = match acfg.tts.mode {
-            islet_audio::TtsMode::Online => islet_audio::OnlineTts::new(&acfg.tts).synth(&text)?,
-            islet_audio::TtsMode::Auto => match islet_audio::OnlineTts::new(&acfg.tts).synth(&text) {
+        let offline = |tts: &islet_audio::TtsConfig| -> Result<(Vec<f32>, u32)> {
+            if tts.offline_provider == islet_audio::OfflineTtsProvider::Vieneu {
+                match islet_audio::PyTtsWorker::spawn(tts, "vieneu").and_then(|mut w| {
+                    let res = w.synth(&text, &tts.vieneu_voice);
+                    w.shutdown();
+                    res
+                }) {
+                    Ok(r) => return Ok(r),
+                    Err(e) => tracing::warn!("VieNeu-TTS lỗi ({e}), dự phòng Piper"),
+                }
+            }
+            let voice = islet_audio::Voice::new(tts, &models_dir)?;
+            Ok((voice.synth(&text)?, voice.sample_rate()))
+        };
+        let online = |tts: &islet_audio::TtsConfig| -> Result<(Vec<f32>, u32)> {
+            match tts.online_provider {
+                islet_audio::OnlineTtsProvider::Edge => {
+                    let mut w = islet_audio::PyTtsWorker::spawn(tts, "edge")?;
+                    let res = w.synth(&text, &tts.edge_voice);
+                    w.shutdown();
+                    Ok(res?)
+                }
+                islet_audio::OnlineTtsProvider::Elevenlabs => Ok(islet_audio::ElevenLabsTts::new(tts)?.synth(&text)?),
+                islet_audio::OnlineTtsProvider::Google => Ok(islet_audio::OnlineTts::new(tts).synth(&text)?),
+            }
+        };
+        let (samples, rate) = match tts.mode {
+            islet_audio::TtsMode::Online => online(&tts)?,
+            islet_audio::TtsMode::Auto => match online(&tts) {
                 Ok(res) => res,
                 Err(e) => {
                     tracing::warn!("TTS online lỗi ({e}), dùng offline");
-                    let voice = islet_audio::Voice::new(&acfg.tts, &acfg.models_dir)?;
-                    (voice.synth(&text)?, voice.sample_rate())
+                    offline(&tts)?
                 }
             },
-            islet_audio::TtsMode::Offline => {
-                let voice = islet_audio::Voice::new(&acfg.tts, &acfg.models_dir)?;
-                (voice.synth(&text)?, voice.sample_rate())
-            }
+            islet_audio::TtsMode::Offline => offline(&tts)?,
         };
         islet_audio::write_wav(path, &samples, rate)?;
         println!("đã ghi {} ({rate} Hz)", path.display());
         return Ok(());
     }
     let (tx, rx) = std::sync::mpsc::channel();
-    let speaker = islet_audio::Speaker::start(acfg.tts, acfg.models_dir, move |e| {
+    let speaker = islet_audio::Speaker::start(tts, models_dir, move |e| {
         let _ = tx.send(e);
     })?;
     speaker.say(1, &text);
@@ -302,7 +325,13 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
         glue::start_audio(&cfg, wav, &nlu, in_tx.clone(), ui_tx.clone(), &wake_cfg.effective)
     };
 
-    let service = Arc::new(SettingsService::new(cfg.clone(), store.clone(), wake, state_name.clone()));
+    let (tts_cfg, tts_models_dir) = settings::speech_settings(&cfg, Some(&store));
+    let (speech, speech_control) = if no_speech {
+        (glue::no_speech(), Arc::new(glue::SpeechControl::disabled()))
+    } else {
+        glue::start_speech(&cfg, tts_cfg, tts_models_dir, in_tx.clone())
+    };
+    let service = Arc::new(SettingsService::new(cfg.clone(), store.clone(), wake, speech_control, state_name.clone()));
     let yolo = Arc::new(std::sync::atomic::AtomicBool::new(glue::initial_yolo(&cfg, &store)));
     let (agent, agent_control) =
         glue::start_agent(&cfg, &store, in_tx.clone(), ui_tx.clone(), !no_claude && cfg.claude.enabled, yolo.clone());
@@ -320,8 +349,6 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     // Proxy tới extension; extension chưa chạy thì lời gọi báo lỗi lúc chạy hành động, không chặn khởi động.
     let shell = ShellProxy::builder(&conn).cache_properties(zbus::proxy::CacheProperties::No).build().await.ok();
     glue::watch_shell_apps(conn.clone(), nlu.clone());
-
-    let speech = if no_speech { glue::no_speech() } else { glue::start_speech(&cfg, in_tx.clone()) };
 
     let ports = Ports {
         audio,

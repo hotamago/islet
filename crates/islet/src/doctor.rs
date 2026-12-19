@@ -182,22 +182,51 @@ fn check_speech(cfg: &Config, acfg: &islet_audio::AudioConfig, dir: &std::path::
         r.warn("giọng đọc", "đã tắt trong cấu hình ([speech] enabled = false)");
         return;
     }
-    let mode = match acfg.tts.mode {
-        islet_audio::TtsMode::Auto => "auto (online Google TTS + dự phòng offline)",
-        islet_audio::TtsMode::Online => "online (Google TTS)",
-        islet_audio::TtsMode::Offline => "offline (Piper)",
+    let store = Store::open(&default_db_path()).ok();
+    let (tts, _) = crate::settings::speech_settings(cfg, store.as_ref());
+    let mode = match tts.mode {
+        islet_audio::TtsMode::Auto => "auto (online, dự phòng offline)",
+        islet_audio::TtsMode::Online => "online",
+        islet_audio::TtsMode::Offline => "offline",
     };
     r.ok("chế độ giọng đọc", mode);
-    match acfg.tts.mode {
-        islet_audio::TtsMode::Online => {}
-        islet_audio::TtsMode::Auto => match islet_audio::Voice::check(&acfg.tts, dir) {
-            Ok(()) => r.ok("giọng đọc offline", format!("{} (âm vị qua libespeak-ng)", acfg.tts.model)),
-            Err(e) => r.warn("giọng đọc offline", format!("không sẵn sàng ({e}), chỉ dùng được khi có mạng")),
-        },
-        islet_audio::TtsMode::Offline => match islet_audio::Voice::check(&acfg.tts, dir) {
-            Ok(()) => r.ok("giọng đọc offline", format!("{} (âm vị qua libespeak-ng)", acfg.tts.model)),
-            Err(e) => r.err("giọng đọc offline", e.to_string()),
-        },
+    match tts.online_provider {
+        islet_audio::OnlineTtsProvider::Edge => {
+            if islet_audio::check_edge(&tts) {
+                r.ok("giọng đọc online", format!("Edge Neural ({})", tts.edge_voice));
+            } else {
+                r.warn("giọng đọc online", "Edge Neural chưa cài venv (chạy scripts/setup-tts.sh)");
+            }
+        }
+        islet_audio::OnlineTtsProvider::Elevenlabs => {
+            if tts.elevenlabs_api_key.is_some() {
+                r.ok("giọng đọc online", format!("ElevenLabs ({}, đã lưu API key)", tts.elevenlabs_model));
+            } else {
+                r.warn("giọng đọc online", "ElevenLabs chưa nhập API key trong Cài đặt → Giọng đọc");
+            }
+        }
+        islet_audio::OnlineTtsProvider::Google => {
+            r.ok("giọng đọc online", format!("Google Translate ({})", tts.online_lang));
+        }
+    }
+    if tts.offline_provider == islet_audio::OfflineTtsProvider::Vieneu {
+        if islet_audio::check_vieneu(&tts) {
+            r.ok("giọng đọc offline", format!("VieNeu-TTS v3 Turbo ({})", tts.vieneu_voice));
+        } else {
+            r.warn("giọng đọc offline", "VieNeu-TTS chưa cài venv (chạy scripts/setup-tts.sh), sẽ dự phòng Piper");
+        }
+    }
+    match islet_audio::Voice::check(&tts, dir) {
+        Ok(()) => r.ok("giọng Piper", format!("{} (âm vị qua libespeak-ng)", tts.model)),
+        Err(e) => {
+            if tts.mode == islet_audio::TtsMode::Offline
+                && tts.offline_provider == islet_audio::OfflineTtsProvider::Piper
+            {
+                r.err("giọng Piper", e.to_string());
+            } else {
+                r.warn("giọng Piper", format!("chưa sẵn sàng ({e})"));
+            }
+        }
     }
     match islet_audio::list_output_devices(acfg.tts.host) {
         Ok(devices) if devices.is_empty() => r.err("loa", "không thấy thiết bị phát nào"),

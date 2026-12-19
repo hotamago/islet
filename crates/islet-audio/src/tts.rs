@@ -18,10 +18,11 @@ use sherpa_onnx::{
 };
 
 use crate::AudioError;
-use crate::config::{TtsConfig, TtsMode};
+use crate::config::{OfflineTtsProvider, OnlineTtsProvider, TtsConfig, TtsMode};
 use crate::models::{model_dir, path_str, pick_onnx, require, sherpa_debug};
-use crate::online_tts::{MAX_CHUNK_CHARS, OnlineTts, split_chunks};
+use crate::online_tts::{ElevenLabsTts, MAX_CHUNK_CHARS, OnlineTts, split_chunks};
 use crate::source::pick_host;
+use crate::worker_tts::PyTtsWorker;
 
 /// Các file của một giọng, tìm sẵn để kiểm lúc khởi động mà chưa nạp.
 struct VoiceFiles {
@@ -220,6 +221,7 @@ struct Ctl {
 enum SynthMsg {
     Speak(Job),
     Earcon(Earcon),
+    Reconfigure(Box<TtsConfig>),
 }
 
 struct Job {
@@ -235,19 +237,17 @@ pub struct Speaker {
 }
 
 impl Speaker {
-    /// Kiểm giọng có đủ file rồi chạy luồng nền. Giọng offline chỉ nạp ở lần đọc đầu khi cần.
+    /// Kiểm giọng có đủ file rồi chạy luồng nền. Các engine online/offline nạp theo nhu cầu.
     pub fn start<F>(cfg: TtsConfig, models_dir: PathBuf, on_event: F) -> Result<Self, AudioError>
     where
         F: FnMut(SpeakEvent) + Send + 'static,
     {
-        match cfg.mode {
-            TtsMode::Offline => Voice::check(&cfg, &models_dir)?,
-            TtsMode::Auto => {
-                if let Err(e) = Voice::check(&cfg, &models_dir) {
-                    tracing::warn!("thiếu giọng đọc offline ({e}), sẽ chỉ dùng TTS online");
-                }
-            }
-            TtsMode::Online => {}
+        if cfg.mode == TtsMode::Offline && cfg.offline_provider == OfflineTtsProvider::Piper {
+            Voice::check(&cfg, &models_dir)?;
+        } else if cfg.mode != TtsMode::Online
+            && let Err(e) = Voice::check(&cfg, &models_dir)
+        {
+            tracing::warn!("thiếu giọng đọc Piper dự phòng ({e})");
         }
         let shared = Arc::new(Shared {
             ctl: Mutex::new(Ctl {
@@ -277,7 +277,10 @@ impl Speaker {
                         }
                     };
                     SynthLoop {
-                        online: (cfg.mode != TtsMode::Offline).then(|| OnlineTts::new(&cfg)),
+                        google: None,
+                        elevenlabs: None,
+                        edge_worker: None,
+                        vieneu_worker: None,
                         online_failed_at: None,
                         cfg,
                         models_dir,
@@ -331,6 +334,13 @@ impl Speaker {
     pub fn play_earcon(&self, earcon: Earcon) {
         if let Some(tx) = lock(&self.tx).as_ref() {
             let _ = tx.send(SynthMsg::Earcon(earcon));
+        }
+    }
+
+    /// Đổi cấu hình giọng đọc ngay lúc chạy (reset cooldown, đóng worker/model cũ nếu cần).
+    pub fn reconfigure(&self, cfg: TtsConfig) {
+        if let Some(tx) = lock(&self.tx).as_ref() {
+            let _ = tx.send(SynthMsg::Reconfigure(Box::new(cfg)));
         }
     }
 
@@ -420,7 +430,10 @@ struct SynthLoop {
     models_dir: PathBuf,
     shared: Arc<Shared>,
     voice: Option<Voice>,
-    online: Option<OnlineTts>,
+    google: Option<OnlineTts>,
+    elevenlabs: Option<ElevenLabsTts>,
+    edge_worker: Option<PyTtsWorker>,
+    vieneu_worker: Option<PyTtsWorker>,
     online_failed_at: Option<Instant>,
     out: Option<Output>,
 }
@@ -441,10 +454,49 @@ impl SynthLoop {
                         tracing::debug!("phát âm báo lỗi: {e}");
                     }
                 }
+                Ok(SynthMsg::Reconfigure(cfg)) => self.apply_config(*cfg),
                 Err(RecvTimeoutError::Timeout) => self.release_idle(),
                 Err(RecvTimeoutError::Disconnected) => break,
             }
         }
+    }
+
+    fn apply_config(&mut self, cfg: TtsConfig) {
+        let model_changed =
+            cfg.model != self.cfg.model || cfg.speed != self.cfg.speed || cfg.speaker != self.cfg.speaker;
+        if model_changed {
+            self.voice = None;
+        }
+        if cfg.online_provider != self.cfg.online_provider
+            || cfg.elevenlabs_api_key != self.cfg.elevenlabs_api_key
+            || cfg.elevenlabs_model != self.cfg.elevenlabs_model
+            || cfg.elevenlabs_voice != self.cfg.elevenlabs_voice
+            || cfg.elevenlabs_url != self.cfg.elevenlabs_url
+        {
+            self.elevenlabs = None;
+        }
+        if cfg.online_url != self.cfg.online_url || cfg.online_lang != self.cfg.online_lang {
+            self.google = None;
+        }
+        if (cfg.offline_provider != self.cfg.offline_provider
+            || cfg.tts_python != self.cfg.tts_python
+            || cfg.tts_worker != self.cfg.tts_worker)
+            && let Some(w) = self.vieneu_worker.take()
+        {
+            w.shutdown();
+        }
+        if (cfg.online_provider != self.cfg.online_provider
+            || cfg.tts_python != self.cfg.tts_python
+            || cfg.tts_worker != self.cfg.tts_worker)
+            && let Some(w) = self.edge_worker.take()
+        {
+            w.shutdown();
+        }
+        if cfg.device != self.cfg.device || cfg.host != self.cfg.host {
+            self.out = None;
+        }
+        self.cfg = cfg;
+        self.online_failed_at = None;
     }
 
     fn play_earcon(&mut self, kind: Earcon) -> Result<(), AudioError> {
@@ -465,8 +517,8 @@ impl SynthLoop {
 
     fn use_online(&self) -> bool {
         match self.cfg.mode {
-            TtsMode::Online => self.online.is_some(),
-            TtsMode::Auto => self.online.is_some() && !self.online_in_cooldown(),
+            TtsMode::Online => true,
+            TtsMode::Auto => !self.online_in_cooldown(),
             TtsMode::Offline => false,
         }
     }
@@ -475,7 +527,7 @@ impl SynthLoop {
         if self.voice.is_none() {
             let t0 = Instant::now();
             self.voice = Some(Voice::new(&self.cfg, &self.models_dir)?);
-            tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp giọng đọc offline");
+            tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp giọng đọc Piper");
         }
         Ok(())
     }
@@ -507,13 +559,44 @@ impl SynthLoop {
         Ok(true)
     }
 
+    fn fetch_online_chunk(&mut self, chunk: &str) -> Result<(Vec<f32>, u32), AudioError> {
+        match self.cfg.online_provider {
+            OnlineTtsProvider::Edge => {
+                if self.edge_worker.is_none() {
+                    self.edge_worker = Some(PyTtsWorker::spawn(&self.cfg, "edge")?);
+                }
+                let voice = self.cfg.edge_voice.clone();
+                let res = self.edge_worker.as_mut().expect("vừa mở").synth(chunk, &voice);
+                if res.is_err()
+                    && let Some(w) = self.edge_worker.take()
+                {
+                    // Worker có thể lỗi kết nối/pipe; đóng để lần sau dựng lại sạch.
+                    w.shutdown();
+                }
+                res
+            }
+            OnlineTtsProvider::Elevenlabs => {
+                if self.elevenlabs.is_none() {
+                    self.elevenlabs = Some(ElevenLabsTts::new(&self.cfg)?);
+                }
+                self.elevenlabs.as_ref().expect("vừa tạo").synth(chunk)
+            }
+            OnlineTtsProvider::Google => {
+                if self.google.is_none() {
+                    self.google = Some(OnlineTts::new(&self.cfg));
+                }
+                self.google.as_ref().expect("vừa tạo").fetch_chunk(chunk)
+            }
+        }
+    }
+
     fn speak(&mut self, job: &Job) -> Result<(), AudioError> {
         if job.epoch != self.shared.epoch.load(Ordering::SeqCst) {
             return Ok(());
         }
         if job.text.is_empty() {
-            // Chỉ nạp trước (`warm`): không nạp giọng offline khi TTS online đang khoẻ ở chế độ `auto`/`online`.
-            if self.cfg.mode == TtsMode::Offline || (self.cfg.mode == TtsMode::Auto && self.online_in_cooldown()) {
+            // Chỉ nạp trước Piper khi dùng thẳng Piper offline; không nạp VieNeu sớm để giữ RAM nhẹ.
+            if self.cfg.mode == TtsMode::Offline && self.cfg.offline_provider == OfflineTtsProvider::Piper {
                 self.ensure_voice()?;
             }
             lock(&self.shared.ctl).last_active = Instant::now();
@@ -527,8 +610,7 @@ impl SynthLoop {
                 if job.epoch != self.shared.epoch.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                let fetched = self.online.as_ref().expect("đã kiểm online").fetch_chunk(chunk);
-                match fetched {
+                match self.fetch_online_chunk(chunk) {
                     Ok((samples, rate)) => {
                         self.online_failed_at = None;
                         if !self.push_pcm(&samples, rate, job.epoch)? {
@@ -537,7 +619,7 @@ impl SynthLoop {
                     }
                     Err(e) if self.cfg.mode == TtsMode::Auto => {
                         self.online_failed_at = Some(Instant::now());
-                        tracing::info!("TTS online lỗi ({e}), chuyển sang offline");
+                        tracing::info!("TTS online ({:?}) lỗi ({e}), chuyển sang offline", self.cfg.online_provider);
                         fallback_rest = Some(chunks[idx..].join(" "));
                         break;
                     }
@@ -561,6 +643,27 @@ impl SynthLoop {
     fn speak_offline(&mut self, text: &str, epoch: u64) -> Result<(), AudioError> {
         if epoch != self.shared.epoch.load(Ordering::SeqCst) {
             return Ok(());
+        }
+        if self.cfg.offline_provider == OfflineTtsProvider::Vieneu {
+            let voice = self.cfg.vieneu_voice.clone();
+            let res = (|| -> Result<(Vec<f32>, u32), AudioError> {
+                if self.vieneu_worker.is_none() {
+                    self.vieneu_worker = Some(PyTtsWorker::spawn(&self.cfg, "vieneu")?);
+                }
+                self.vieneu_worker.as_mut().expect("vừa mở").synth(text, &voice)
+            })();
+            match res {
+                Ok((samples, rate)) => {
+                    let _ = self.push_pcm(&samples, rate, epoch)?;
+                    return Ok(());
+                }
+                Err(e) => {
+                    if let Some(w) = self.vieneu_worker.take() {
+                        w.shutdown();
+                    }
+                    tracing::warn!("VieNeu-TTS lỗi ({e}), dự phòng Piper");
+                }
+            }
         }
         self.ensure_voice()?;
         let voice_rate = self.voice.as_ref().expect("vừa nạp").sample_rate();
@@ -611,9 +714,18 @@ impl SynthLoop {
             tracing::debug!("đóng luồng phát");
         }
         let unload = self.cfg.unload_after_s;
-        if self.voice.is_some() && unload > 0 && idle >= Duration::from_secs(u64::from(unload)) {
-            self.voice = None;
-            tracing::info!("bỏ giọng đọc khỏi RAM sau {unload} s rảnh");
+        if unload > 0 && idle >= Duration::from_secs(u64::from(unload)) {
+            if self.voice.take().is_some() {
+                tracing::info!("bỏ giọng đọc Piper khỏi RAM sau {unload} s rảnh");
+            }
+            if let Some(w) = self.vieneu_worker.take() {
+                w.shutdown();
+                tracing::info!("đóng worker VieNeu-TTS khỏi RAM sau {unload} s rảnh");
+            }
+            if let Some(w) = self.edge_worker.take() {
+                w.shutdown();
+                tracing::debug!("đóng worker Edge TTS sau {unload} s rảnh");
+            }
         }
     }
 }

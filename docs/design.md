@@ -76,11 +76,13 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
 ## Đọc thành tiếng
 
 Daemon tự đọc, không qua extension hay Claude: mặc định chế độ `auto` (`[audio.tts] mode = "auto"`), ưu tiên giọng
-online (Google Translate TTS miễn phí, MP3) và tự động rơi về giọng VITS (Piper) cục bộ khi mất mạng hoặc lỗi (trong
-30 s tiếp theo tạm dùng offline để không chờ timeout mỗi câu). Có thể chọn `mode = "online"` hoặc `mode = "offline"`.
-Phát ra loa mặc định qua `islet-audio`. Chỉ lượt gọi bằng giọng nói (từ đánh thức hoặc phím tắt rồi nói) được đọc. Lượt
-gõ chữ (`SubmitText`, `islet say`) không đọc, kể cả khi gõ vào một lượt đang mở bằng giọng; bật `[speech] speak_typed` để
-đọc cả lượt gõ.
+online (mặc định **Microsoft Edge Neural `vi-VN-HoaiMyNeural`**, chọn được thêm **ElevenLabs** với API key lưu tại
+`~/.config/agent-secrets/elevenlabs.apikey` quyền `0600` hoặc **Google Translate**) và tự động rơi về giọng offline
+khi mất mạng, lỗi kết nối hoặc hết quota (trong 30 s tiếp theo tạm dùng offline để không chờ timeout mỗi câu).
+Giọng offline mặc định là **VieNeu-TTS v3 Turbo int8** (hai giọng lưu sẵn: **`Trúc Ly`** và **`Ngọc Huyền`**), có thể
+chuyển sang **Piper VITS** (nhẹ hơn cho laptop) hoặc bật chế độ `offline` (**Chỉ Offline**). Chỉ lượt gọi bằng giọng
+nói (từ đánh thức hoặc phím tắt rồi nói) được đọc. Lượt gõ chữ (`SubmitText`, `islet say`) không đọc, kể cả khi gõ vào
+một lượt đang mở bằng giọng; bật `[speech] speak_typed` để đọc cả lượt gõ.
 
 | Lúc | Đọc gì |
 |---|---|
@@ -180,6 +182,9 @@ chạy, `org.freedesktop.DBus.Error.Failed` cho lỗi khác.
 | `SetAgent(a{sv} changes) -> a{sv}` | method | Mọi khoá đều tuỳ chọn: `agent` (s), `model` (s, trống là mặc định), `effort` (s), `session` (s, id có trong `ListSessions`, hoặc `new` để mở phiên mới ở `default_cwd`), `yolo` (b, lưu và áp ngay kể cả khi đang có lượt chạy). Daemon kiểm, lưu, áp ngay rồi trả về như `GetAgent`. Đổi agent thì đóng tiến trình cũ và mở phiên đã ghim của agent mới. Đang có lượt lớp 2 thì báo `Busy` (trừ khi chỉ đổi `yolo`) |
 | `AgentChanged(a{sv} agent)` | signal | Như `GetAgent`, phát sau mỗi thay đổi, kể cả khi mở phiên xong hay lỗi |
 | `GetWake() -> a{sv}` | method | `keywords` (as), `threshold` (d), `default_keywords` (as), `default_threshold` (d), `custom` (b, true khi đã chỉnh trong cửa sổ cài đặt), `voice_samples` (u, số mẫu giọng đã ghi), `voice_enabled` (b, cho dùng mẫu giọng, mặc định true), `voice_active` (b, đang dò bằng mẫu giọng: có mẫu và được dùng), `voice_threshold` (d), `voice_default_threshold` (d) |
+| `GetSpeech() -> a{sv}` | method | Cấu hình giọng đọc hiệu lực: `mode` (`auto`/`online`/`offline`), `online_provider` (`edge`/`elevenlabs`/`google`), `edge_voice`, `elevenlabs_model`, `elevenlabs_voice`, `elevenlabs_has_key` (b, không bao giờ trả API key), `offline_provider` (`vieneu`/`piper`), `vieneu_voice`, `piper_model`, `piper_models` (as), `edge_ready` (b), `vieneu_ready` (b) |
+| `SetSpeech(a{sv} changes) -> a{sv}` | method | Lưu và áp ngay cấu hình giọng đọc (`mode`, `online_provider`, `edge_voice`, `elevenlabs_model`, `elevenlabs_voice`, `elevenlabs_api_key` chỉ ghi ra file secret quyền `0600`, `elevenlabs_clear_key` (b), `offline_provider`, `vieneu_voice`, `piper_model`); trả về như `GetSpeech` |
+| `TestSpeech(s text)` | method | Đọc thử câu `text` (rỗng thì đọc câu mặc định) bằng cấu hình hiện tại; đang có lượt chạy thì báo `Busy` |
 | `CheckKeywords(as keywords) -> a(sbs)` | method | Kiểm từng cách viết: (cách viết, được không, chuỗi token như `▁HE Y ▁NE K O` hoặc câu báo lỗi) |
 | `SetWake(a{sv} changes) -> a{sv}` | method | `keywords` (as), `threshold` (d, 0,05–0,95), `voice_threshold` (d, 0,6–0,95), `voice_enabled` (b; true khi chưa có mẫu thì `InvalidArgs`), `voice_delete` (b, xoá mọi mẫu giọng và về KWS; đang ghi mẫu thì `Busy`), `reset` (b, true thì bỏ cách viết, ngưỡng và ngưỡng mẫu giọng đã chỉnh, về `config.toml` hoặc mặc định; không xoá mẫu giọng). Kiểm hết rồi mới lưu, áp ngay không cần khởi động lại; trả về như `GetWake` |
 | `StartWakeTest(a{sv} options)` | method | Bắt đầu nghe thử. Mọi khoá tuỳ chọn, để thử giá trị chưa lưu; bỏ trống thì dùng cài đặt hiện tại: `keywords` (as), `threshold` (d), `voice_threshold` (d, 0,6–0,95), `voice` (b: true thử bằng mẫu giọng, lỗi `InvalidArgs` nếu chưa ghi; false thử bằng KWS dù mẫu giọng đang bật). Trong lúc thử, bắt được từ đánh thức không mở lượt và hòn đảo không hiện. Đang có lượt thì báo `Busy`. Đang ghi mẫu giọng thì bỏ lần ghi đó (phát `VoiceEnrollStopped("")`). Thử dừng khi gọi `StopWakeTest`, sau 120 s, hoặc khi tiến trình đã gọi rời bus |

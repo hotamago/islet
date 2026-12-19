@@ -1,14 +1,41 @@
-//! Nối bộ đọc thành tiếng của `islet-audio` vào lõi.
+//! Nối bộ đọc thành tiếng của `islet-audio` vào lõi và cung cấp tay cầm đổi cấu hình lúc chạy cho cửa sổ cài đặt.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
-use islet_audio::{SpeakEvent, Speaker};
+use islet_audio::{SpeakEvent, Speaker, TtsConfig};
 use tokio::sync::mpsc::UnboundedSender;
 
-use super::audio::audio_config;
-use crate::config::Config;
 use crate::core::{Input, SpeechEvt, SpeechPort};
+
+/// Tay cầm cho dịch vụ cài đặt đổi giọng đọc ngay lúc chạy hoặc đọc thử.
+pub struct SpeechControl {
+    speaker: Option<Arc<Speaker>>,
+}
+
+impl SpeechControl {
+    pub fn disabled() -> Self {
+        Self { speaker: None }
+    }
+
+    pub fn new(speaker: Arc<Speaker>) -> Self {
+        Self { speaker: Some(speaker) }
+    }
+
+    pub fn reconfigure(&self, cfg: TtsConfig) {
+        if let Some(s) = &self.speaker {
+            s.reconfigure(cfg);
+        }
+    }
+
+    pub fn test_say(&self, text: &str) -> Result<(), String> {
+        let s = self.speaker.as_ref().ok_or_else(|| "bộ đọc thành tiếng đang tắt".to_owned())?;
+        // Dùng mã lớn để không đụng số thứ tự `speech_seq` của lõi.
+        s.say(u64::MAX / 2, text);
+        Ok(())
+    }
+}
 
 pub struct SpeechBridge {
     speaker: Arc<Speaker>,
@@ -39,19 +66,24 @@ impl Drop for SpeechBridge {
     }
 }
 
-/// Chạy bộ đọc. Giọng chỉ nạp ở lần đọc đầu; ở đây chỉ kiểm có đủ file và espeak-ng.
-pub fn start(cfg: &Config, inputs: UnboundedSender<Input>) -> Result<Box<dyn SpeechPort>> {
-    let acfg = audio_config(cfg)?;
-    let speaker = Speaker::start(acfg.tts, acfg.models_dir, move |e| {
-        let evt = match e {
-            SpeakEvent::Level(l) => SpeechEvt::Level(l),
-            SpeakEvent::Finished(id) => SpeechEvt::Finished(id),
-            SpeakEvent::Error(e) => SpeechEvt::Error(e),
-        };
-        let _ = inputs.send(Input::Speech(evt));
-    })
-    .context("không chạy được bộ đọc thành tiếng")?;
-    Ok(Box::new(SpeechBridge { speaker: Arc::new(speaker) }))
+/// Chạy bộ đọc với `TtsConfig` hiệu lực (đã đè cài đặt lưu trong SQLite và nạp API key nếu có).
+pub fn start(
+    tts: TtsConfig,
+    models_dir: PathBuf,
+    inputs: UnboundedSender<Input>,
+) -> Result<(Box<dyn SpeechPort>, Arc<SpeechControl>)> {
+    let speaker = Arc::new(
+        Speaker::start(tts, models_dir, move |e| {
+            let evt = match e {
+                SpeakEvent::Level(l) => SpeechEvt::Level(l),
+                SpeakEvent::Finished(id) => SpeechEvt::Finished(id),
+                SpeakEvent::Error(e) => SpeechEvt::Error(e),
+            };
+            let _ = inputs.send(Input::Speech(evt));
+        })
+        .context("không chạy được bộ đọc thành tiếng")?,
+    );
+    Ok((Box::new(SpeechBridge { speaker: speaker.clone() }), Arc::new(SpeechControl::new(speaker))))
 }
 
 struct NoSpeech;

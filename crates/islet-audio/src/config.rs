@@ -192,7 +192,7 @@ impl Default for AsrConfig {
     }
 }
 
-/// Chế độ giọng đọc: `auto` ưu tiên online (Google Translate TTS) và tự rơi về offline (Piper) khi lỗi/mất mạng.
+/// Chế độ giọng đọc: `auto` ưu tiên online và tự rơi về offline khi lỗi/hết quota/mất mạng.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum TtsMode {
@@ -202,23 +202,63 @@ pub enum TtsMode {
     Offline,
 }
 
-/// Đọc thành tiếng (online Google Translate TTS miễn phí và/hoặc giọng Piper VITS offline qua sherpa-onnx).
+/// Nhà cung cấp TTS trực tuyến.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineTtsProvider {
+    #[default]
+    Edge,
+    Elevenlabs,
+    Google,
+}
+
+/// Nhà cung cấp TTS cục bộ (offline).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OfflineTtsProvider {
+    #[default]
+    Vieneu,
+    Piper,
+}
+
+/// Đọc thành tiếng (online: Edge Neural / ElevenLabs / Google; offline: VieNeu-TTS v3 Turbo / Piper VITS).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TtsConfig {
-    /// `auto` (thử online trước, lỗi thì fallback offline), `online` (chỉ online), `offline` (chỉ offline).
+    /// `auto` (ưu tiên online, lỗi/hết quota rơi về offline), `online` (chỉ online), `offline` (chỉ offline).
     pub mode: TtsMode,
-    /// Ngôn ngữ cho TTS online (ví dụ `"vi"`, `"en"`).
+    /// Nhà cung cấp online: `edge` (mặc định), `elevenlabs`, `google`.
+    pub online_provider: OnlineTtsProvider,
+    /// Giọng Microsoft Edge Neural (mặc định nữ Hoài My).
+    pub edge_voice: String,
+    /// Model ElevenLabs (ví dụ `eleven_flash_v2_5`, `eleven_multilingual_v2`).
+    pub elevenlabs_model: String,
+    /// Voice ID ElevenLabs.
+    pub elevenlabs_voice: String,
+    /// Đường dẫn gốc ElevenLabs (mặc định `https://api.elevenlabs.io`; hữu ích khi thử bằng mock server).
+    pub elevenlabs_url: Option<String>,
+    /// API key ElevenLabs: nạp từ `~/.config/agent-secrets/elevenlabs.apikey`, không đọc/ghi trong TOML.
+    #[serde(skip)]
+    pub elevenlabs_api_key: Option<String>,
+    /// Ngôn ngữ cho TTS online Google Translate (ví dụ `"vi"`, `"en"`).
     pub online_lang: String,
     /// Thời gian chờ mỗi yêu cầu TTS online (ms).
     pub online_timeout_ms: u64,
-    /// Đường dẫn gốc của TTS online (mặc định Google Translate TTS; hữu ích khi thử bằng server cục bộ).
+    /// Đường dẫn gốc Google Translate TTS (mặc định Google; hữu ích khi thử bằng server cục bộ).
     pub online_url: Option<String>,
-    /// Thư mục giọng trong `models_dir` (hoặc đường dẫn tuyệt đối): file `.onnx`, `tokens.txt`, `espeak-ng-data/`.
+    /// Nhà cung cấp offline: `vieneu` (mặc định) hoặc `piper` (nhẹ cho laptop).
+    pub offline_provider: OfflineTtsProvider,
+    /// Giọng VieNeu-TTS v3 Turbo (`"Trúc Ly"` hoặc `"Ngọc Huyền"`).
+    pub vieneu_voice: String,
+    /// Đường dẫn python của venv TTS (bỏ trống: tự tìm `/data/ai/islet/venv-tts/bin/python`).
+    pub tts_python: Option<PathBuf>,
+    /// Đường dẫn script `tts_worker.py` (bỏ trống: tự tìm bản đã cài hoặc trong repo).
+    pub tts_worker: Option<PathBuf>,
+    /// Thư mục giọng Piper trong `models_dir` (hoặc đường dẫn tuyệt đối): file `.onnx`, `tokens.txt`, `.onnx.json`.
     pub model: String,
-    /// Tốc độ đọc: 1.0 bình thường, lớn hơn là nhanh hơn (0.5..2).
+    /// Tốc độ đọc Piper: 1.0 bình thường, lớn hơn là nhanh hơn (0.5..2).
     pub speed: f32,
-    /// Số người nói, chỉ có nghĩa với giọng nhiều người.
+    /// Số người nói Piper, chỉ có nghĩa với giọng nhiều người.
     pub speaker: i32,
     /// Nhân biên độ trước khi phát (0..2).
     pub volume: f32,
@@ -226,7 +266,7 @@ pub struct TtsConfig {
     /// Một phần tên thiết bị phát (không phân biệt hoa thường). Bỏ trống: loa mặc định.
     pub device: Option<String>,
     pub host: HostChoice,
-    /// Bỏ giọng khỏi RAM sau chừng này giây không đọc (khoảng 60 MB). 0 thì giữ luôn.
+    /// Bỏ giọng/worker khỏi RAM sau chừng này giây không đọc. 0 thì giữ luôn.
     pub unload_after_s: u32,
 }
 
@@ -234,9 +274,19 @@ impl Default for TtsConfig {
     fn default() -> Self {
         Self {
             mode: TtsMode::Auto,
+            online_provider: OnlineTtsProvider::Edge,
+            edge_voice: "vi-VN-HoaiMyNeural".into(),
+            elevenlabs_model: "eleven_flash_v2_5".into(),
+            elevenlabs_voice: "21m00Tcm4TlvDq8ikWAM".into(),
+            elevenlabs_url: None,
+            elevenlabs_api_key: None,
             online_lang: "vi".into(),
-            online_timeout_ms: 3000,
+            online_timeout_ms: 5000,
             online_url: None,
+            offline_provider: OfflineTtsProvider::Vieneu,
+            vieneu_voice: "Trúc Ly".into(),
+            tts_python: None,
+            tts_worker: None,
             model: "tts-vi-vais1000".into(),
             speed: 1.0,
             speaker: 0,

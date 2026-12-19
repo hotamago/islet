@@ -34,6 +34,16 @@ const SettingsIface = `
     <method name="GetWake">
       <arg type="a{sv}" name="wake" direction="out"/>
     </method>
+    <method name="GetSpeech">
+      <arg type="a{sv}" name="speech" direction="out"/>
+    </method>
+    <method name="SetSpeech">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="speech" direction="out"/>
+    </method>
+    <method name="TestSpeech">
+      <arg type="s" name="text" direction="in"/>
+    </method>
     <method name="CheckKeywords">
       <arg type="as" name="keywords" direction="in"/>
       <arg type="a(sbs)" name="results" direction="out"/>
@@ -274,6 +284,18 @@ export class SettingsClient {
 
     async getWake() {
         return this._call('GetWake', null);
+    }
+
+    async getSpeech() {
+        return this._call('GetSpeech', null);
+    }
+
+    async setSpeech(changes) {
+        return this._call('SetSpeech', GLib.Variant.new_tuple([new GLib.Variant('a{sv}', variantDict(changes))]));
+    }
+
+    async testSpeech(text = '') {
+        return this._call('TestSpeech', GLib.Variant.new_tuple([GLib.Variant.new_string(text)]));
     }
 
     async checkKeywords(keywords) {
