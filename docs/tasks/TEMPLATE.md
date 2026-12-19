@@ -2,6 +2,8 @@
 
 Trạng thái: mới | đang làm | chờ review | xong
 
+Repo: `/home/hotamago/work/personal/project/islet`. Mọi đường dẫn dưới đây tính từ thư mục này; `cd` vào đó trước khi chạy lệnh.
+
 ## Mục tiêu
 
 <Một đoạn: làm gì, để được gì.>

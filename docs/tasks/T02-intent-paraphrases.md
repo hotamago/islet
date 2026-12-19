@@ -2,6 +2,8 @@
 
 Trạng thái: mới
 
+Repo: `/home/hotamago/work/personal/project/islet`. Mọi đường dẫn dưới đây tính từ thư mục này; `cd` vào đó trước khi chạy lệnh.
+
 ## Mục tiêu
 
 Người dùng nói lệnh theo nhiều cách. Thêm cách nói tiếng Việt tự nhiên còn thiếu vào thư viện câu để lớp 1 bắt được
