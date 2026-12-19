@@ -2,6 +2,7 @@
 # Cài Islet cho user hiện tại: binary, dữ liệu, cấu hình mẫu, unit systemd --user và extension GNOME Shell.
 #   scripts/install.sh            build release, cài, khởi động lại daemon
 #   scripts/install.sh --no-start cài nhưng không bật daemon
+# Gói phát hành có sẵn bin/islet thì dùng luôn, không build lại.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -19,10 +20,16 @@ CONF_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/islet
 UNIT_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user
 
 echo "== build"
-cargo build --release -p islet --manifest-path "$ROOT/Cargo.toml"
+if [ -x "$ROOT/bin/islet" ]; then
+    echo "dùng binary dựng sẵn trong $ROOT/bin/islet"
+    BIN=$ROOT/bin/islet
+else
+    cargo build --release -p islet --manifest-path "$ROOT/Cargo.toml"
+    BIN=$ROOT/target/release/islet
+fi
 
 echo "== cài binary vào $BIN_DIR"
-install -Dm755 "$ROOT/target/release/islet" "$BIN_DIR/islet"
+install -Dm755 "$BIN" "$BIN_DIR/islet"
 
 echo "== chép thư viện câu và hành động vào $DATA_DIR/data"
 mkdir -p "$DATA_DIR"

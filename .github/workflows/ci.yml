@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cài gói hệ thống
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config libglib2.0-bin shellcheck
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Kiểm
+        run: CI=true scripts/check.sh
+
+  audio-models:
+    needs: check
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cài gói hệ thống
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/cache@v4
+        with:
+          path: ~/islet-models
+          key: islet-models-${{ hashFiles('scripts/fetch-models.sh') }}
+      - name: Tải model
+        run: ISLET_MODELS=$HOME/islet-models scripts/fetch-models.sh
+      - name: Test âm thanh với model thật
+        # `shell: bash` bật pipefail, để test lỗi không bị `tee` che mất.
+        shell: bash
+        run: |
+          ISLET_MODELS=$HOME/islet-models cargo test -p islet-audio --test fixtures -- --nocapture 2>&1 | tee audio-test.log
+          if grep -q 'bỏ qua' audio-test.log; then
+            echo "::error::Test âm thanh bị bỏ qua vì thiếu model"
+            exit 1
+          fi

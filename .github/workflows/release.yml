@@ -1,0 +1,37 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    # Chạy tay (workflow_dispatch) thì phải chọn một tag `v*`, không chọn nhánh.
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cài gói hệ thống
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libpulse-dev pkg-config libglib2.0-bin shellcheck
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Kiểm nhanh
+        run: scripts/check.sh --quick
+      # package-release.sh lỗi nếu VERSION khác version trong Cargo.toml, nên tag lệch là job dừng ở đây.
+      - name: Đóng gói
+        run: scripts/package-release.sh "${GITHUB_REF_NAME#v}"
+      - name: Tạo GitHub Release
+        run: gh release create "$GITHUB_REF_NAME" dist/* --generate-notes --verify-tag
+        env:
+          GH_TOKEN: ${{ github.token }}
