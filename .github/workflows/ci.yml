@@ -28,6 +28,15 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - name: Giữ thư viện sherpa-onnx khớp với cache
+        # Build script của sherpa-onnx-sys tải thư viện vào target/sherpa-onnx-prebuilt, mà rust-cache không giữ thư
+        # mục đó. Crate phải build lại (Cargo.lock đổi) thì không thấy thư viện: xoá kết quả build script cũ để nó
+        # chạy lại và tải về.
+        shell: bash
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
       - name: Kiểm
         run: CI=true scripts/check.sh
 
@@ -46,6 +55,15 @@ jobs:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+      - name: Giữ thư viện sherpa-onnx khớp với cache
+        # Build script của sherpa-onnx-sys tải thư viện vào target/sherpa-onnx-prebuilt, mà rust-cache không giữ thư
+        # mục đó. Crate phải build lại (Cargo.lock đổi) thì không thấy thư viện: xoá kết quả build script cũ để nó
+        # chạy lại và tải về.
+        shell: bash
+        run: |
+          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+            rm -rf target/*/build/sherpa-onnx-sys-* target/*/.fingerprint/sherpa-onnx-sys-*
+          fi
       - uses: actions/cache@v6
         with:
           path: ~/islet-models
