@@ -17,9 +17,11 @@ use zbus::{OwnedVariant, Variant};
 
 use crate::bus::UiMsg;
 use crate::config::{Config, home};
+use crate::core::Input;
 use crate::glue::audio::{Enrolled, WakeControl};
 use crate::glue::speech::SpeechControl;
 use crate::store::Store;
+use crate::updater::UpdateControl;
 
 /// Khoá trong bảng `setting`.
 pub const WAKE_KEYWORDS: &str = "wake.keywords";
@@ -34,6 +36,13 @@ pub const AGENT_YOLO: &str = "agent.yolo";
 /// Agent Claude Code.
 pub const AGENT_CLAUDE: &str = "claude";
 
+/// Bật/tắt từ đánh thức (mặc định bật).
+pub const WAKE_ENABLED: &str = "wake.enabled";
+/// Bật/tắt đọc thành tiếng (TTS).
+pub const SPEECH_ENABLED: &str = "speech.enabled";
+/// Cài đặt chung.
+pub const GENERAL_CHECK_UPDATES: &str = "general.check_updates";
+pub const GENERAL_LANGUAGE: &str = "general.language";
 /// Khoá giọng đọc trong bảng `setting`.
 pub const SPEECH_MODE: &str = "speech.mode";
 pub const SPEECH_ONLINE_PROVIDER: &str = "speech.online_provider";
@@ -202,6 +211,7 @@ pub fn asr_map(info: &AsrInfo) -> Result<HashMap<String, OwnedVariant>, Settings
 /// Thông tin trả về từ `GetSpeech`/`SetSpeech`. Không bao giờ trả giá trị API key.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpeechInfo {
+    pub enabled: bool,
     pub mode: String,
     pub online_provider: String,
     pub edge_voice: String,
@@ -316,8 +326,57 @@ pub fn speech_settings_with_key_path(
     (tts, models_dir)
 }
 
+/// Trạng thái bật/tắt TTS hiệu lực (SQLite đè `config.toml`).
+pub fn speech_enabled(cfg: &Config, store: Option<&Store>) -> bool {
+    store.and_then(|s| s.setting(SPEECH_ENABLED).ok().flatten()).and_then(|v| v.as_bool()).unwrap_or(cfg.speech.enabled)
+}
+
+/// Trạng thái bật/tắt từ đánh thức hiệu lực (mặc định bật).
+pub fn wake_enabled(store: Option<&Store>) -> bool {
+    store.and_then(|s| s.setting(WAKE_ENABLED).ok().flatten()).and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+/// Có tự động kiểm tra bản cập nhật mới trên GitHub Releases hay không (mặc định bật).
+pub fn general_check_updates(store: Option<&Store>) -> bool {
+    store.and_then(|s| s.setting(GENERAL_CHECK_UPDATES).ok().flatten()).and_then(|v| v.as_bool()).unwrap_or(true)
+}
+
+/// Ngôn ngữ giao diện chung (`"vi"`, `"en"`, `"auto"`).
+pub fn general_language(store: Option<&Store>) -> String {
+    store
+        .and_then(|s| s.setting(GENERAL_LANGUAGE).ok().flatten())
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .filter(|s| matches!(s.as_str(), "vi" | "en" | "auto"))
+        .unwrap_or_else(|| "vi".to_owned())
+}
+
+/// Thông tin trả về từ `GetGeneral`/`SetGeneral`/`CheckUpdate`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GeneralInfo {
+    pub language: String,
+    pub check_updates: bool,
+    pub current_version: String,
+    pub latest_version: String,
+    pub update_available: bool,
+    pub release_url: String,
+    pub update_error: String,
+}
+
+pub fn general_map(info: &GeneralInfo) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+    let mut map = HashMap::new();
+    map.insert("language".to_owned(), owned(info.language.clone())?);
+    map.insert("check_updates".to_owned(), OwnedVariant::from(info.check_updates));
+    map.insert("current_version".to_owned(), owned(info.current_version.clone())?);
+    map.insert("latest_version".to_owned(), owned(info.latest_version.clone())?);
+    map.insert("update_available".to_owned(), OwnedVariant::from(info.update_available));
+    map.insert("release_url".to_owned(), owned(info.release_url.clone())?);
+    map.insert("update_error".to_owned(), owned(info.update_error.clone())?);
+    Ok(map)
+}
+
 pub fn speech_map(info: &SpeechInfo) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
     let mut map = HashMap::new();
+    map.insert("enabled".to_owned(), OwnedVariant::from(info.enabled));
     map.insert("mode".to_owned(), owned(info.mode.clone())?);
     map.insert("online_provider".to_owned(), owned(info.online_provider.clone())?);
     map.insert("edge_voice".to_owned(), owned(info.edge_voice.clone())?);
@@ -499,6 +558,7 @@ fn keyword_list(value: &serde_json::Value) -> Option<Vec<Keyword>> {
 /// Những gì `GetWake` trả về.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WakeInfo {
+    pub enabled: bool,
     pub keywords: Vec<String>,
     pub threshold: f64,
     pub default_keywords: Vec<String>,
@@ -549,6 +609,8 @@ pub struct SettingsService {
     store: Arc<Store>,
     wake: Arc<WakeControl>,
     speech: Arc<SpeechControl>,
+    updater: Arc<UpdateControl>,
+    inputs: Option<tokio::sync::mpsc::UnboundedSender<Input>>,
     key_path: PathBuf,
     groq_key_path: PathBuf,
     /// Trạng thái lõi, để `StartWakeTest` và `TestSpeech` báo `Busy` khi không phải `idle`.
@@ -561,9 +623,73 @@ impl SettingsService {
         store: Arc<Store>,
         wake: Arc<WakeControl>,
         speech: Arc<SpeechControl>,
+        updater: Arc<UpdateControl>,
+        inputs: Option<tokio::sync::mpsc::UnboundedSender<Input>>,
         state: Arc<Mutex<String>>,
     ) -> Self {
-        Self { cfg, store, wake, speech, key_path: elevenlabs_key_path(), groq_key_path: groq_key_path(), state }
+        Self {
+            cfg,
+            store,
+            wake,
+            speech,
+            updater,
+            inputs,
+            key_path: elevenlabs_key_path(),
+            groq_key_path: groq_key_path(),
+            state,
+        }
+    }
+
+    pub fn get_general(&self) -> GeneralInfo {
+        let up = self.updater.snapshot();
+        GeneralInfo {
+            language: general_language(Some(&self.store)),
+            check_updates: general_check_updates(Some(&self.store)),
+            current_version: up.current_version,
+            latest_version: up.latest_version,
+            update_available: up.update_available,
+            release_url: up.release_url,
+            update_error: up.error,
+        }
+    }
+
+    pub fn set_general(&self, changes: &HashMap<String, OwnedVariant>) -> Result<GeneralInfo, SettingsError> {
+        let mut language = None;
+        let mut check_updates = None;
+        for (key, value) in changes {
+            match key.as_str() {
+                "language" => {
+                    let s = String::try_from(value.clone())
+                        .map_err(|_| SettingsError::invalid("language phải là chuỗi"))?;
+                    if !matches!(s.as_str(), "vi" | "en" | "auto") {
+                        return Err(SettingsError::invalid(format!("language không hợp lệ: {s}")));
+                    }
+                    language = Some(s);
+                }
+                "check_updates" => {
+                    check_updates = Some(
+                        bool::try_from(value.clone())
+                            .map_err(|_| SettingsError::invalid("check_updates phải là true hoặc false"))?,
+                    );
+                }
+                other => return Err(SettingsError::invalid(format!("khoá lạ trong changes: {other}"))),
+            }
+        }
+        if let Some(lang) = language {
+            self.store.set_setting(GENERAL_LANGUAGE, &serde_json::json!(lang)).map_err(db_error)?;
+            if let Some(tx) = &self.inputs {
+                let _ = tx.send(Input::SetLanguage(crate::i18n::resolve_lang(&lang)));
+            }
+        }
+        if let Some(enabled) = check_updates {
+            self.store.set_setting(GENERAL_CHECK_UPDATES, &serde_json::json!(enabled)).map_err(db_error)?;
+        }
+        Ok(self.get_general())
+    }
+
+    pub async fn check_update(&self) -> GeneralInfo {
+        let _ = self.updater.check_now().await;
+        self.get_general()
     }
 
     pub fn get_asr(&self) -> AsrInfo {
@@ -674,6 +800,7 @@ impl SettingsService {
     pub fn get_speech(&self) -> SpeechInfo {
         let (tts, models_dir) = speech_settings_with_key_path(&self.cfg, Some(&self.store), &self.key_path);
         SpeechInfo {
+            enabled: speech_enabled(&self.cfg, Some(&self.store)),
             mode: tts_mode_str(tts.mode).to_owned(),
             online_provider: online_provider_str(tts.online_provider).to_owned(),
             edge_voice: tts.edge_voice.clone(),
@@ -694,6 +821,7 @@ impl SettingsService {
         let str_of = |v: &OwnedVariant, k: &str| {
             String::try_from(v.clone()).map_err(|_| SettingsError::invalid(format!("{k} phải là chuỗi")))
         };
+        let mut enabled = None;
         let mut mode = None;
         let mut online_provider = None;
         let mut edge_voice = None;
@@ -707,6 +835,12 @@ impl SettingsService {
 
         for (key, value) in changes {
             match key.as_str() {
+                "enabled" => {
+                    enabled = Some(
+                        bool::try_from(value.clone())
+                            .map_err(|_| SettingsError::invalid("enabled phải là true hoặc false"))?,
+                    );
+                }
                 "mode" => {
                     let s = str_of(value, key)?;
                     if parse_tts_mode(&s).is_none() {
@@ -787,6 +921,12 @@ impl SettingsService {
         save_opt(SPEECH_OFFLINE_PROVIDER, offline_provider)?;
         save_opt(SPEECH_VIENEU_VOICE, vieneu_voice)?;
         save_opt(SPEECH_PIPER_MODEL, piper_model)?;
+        if let Some(v) = enabled {
+            self.store.set_setting(SPEECH_ENABLED, &serde_json::json!(v)).map_err(db_error)?;
+            if let Some(tx) = &self.inputs {
+                let _ = tx.send(Input::SetSpeechEnabled(v));
+            }
+        }
 
         let (tts, _) = speech_settings_with_key_path(&self.cfg, Some(&self.store), &self.key_path);
         self.speech.reconfigure(tts);
@@ -810,6 +950,7 @@ impl SettingsService {
     pub fn get_wake(&self) -> Result<WakeInfo, SettingsError> {
         let ws = wake_settings(&self.cfg, Some(&self.store));
         Ok(WakeInfo {
+            enabled: wake_enabled(Some(&self.store)),
             keywords: ws.effective.keywords.iter().map(|k| k.phrase().to_owned()).collect(),
             threshold: f64::from(ws.effective.threshold),
             default_keywords: ws.base.keywords.iter().map(|k| k.phrase().to_owned()).collect(),
@@ -829,6 +970,7 @@ impl SettingsService {
 
     /// Kiểm hết rồi mới lưu và áp. `reset` xoá phần đã chỉnh, về `config.toml`.
     pub fn set_wake(&self, changes: &HashMap<String, OwnedVariant>) -> Result<WakeInfo, SettingsError> {
+        let mut enabled: Option<bool> = None;
         let mut keywords: Option<Vec<String>> = None;
         let mut threshold: Option<f64> = None;
         let mut reset = false;
@@ -840,6 +982,7 @@ impl SettingsService {
         };
         for (key, value) in changes {
             match key.as_str() {
+                "enabled" => enabled = Some(flag(value, "enabled")?),
                 "keywords" => {
                     keywords = Some(
                         Vec::<String>::try_from(value.clone())
@@ -910,6 +1053,12 @@ impl SettingsService {
 
         let ws = wake_settings(&self.cfg, Some(&self.store));
         self.wake.apply(&ws.effective).map_err(SettingsError::failed)?;
+        if let Some(v) = enabled {
+            self.store.set_setting(WAKE_ENABLED, &serde_json::json!(v)).map_err(db_error)?;
+            if let Some(tx) = &self.inputs {
+                let _ = tx.send(Input::SetWakeEnabled(v));
+            }
+        }
         self.get_wake()
     }
 
@@ -1058,6 +1207,7 @@ fn db_error(e: anyhow::Error) -> SettingsError {
 /// `a{sv}` của `GetWake`/`SetWake`.
 pub fn wake_map(info: &WakeInfo) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
     let mut map = HashMap::new();
+    map.insert("enabled".to_owned(), OwnedVariant::from(info.enabled));
     map.insert("keywords".to_owned(), owned(info.keywords.clone())?);
     map.insert("threshold".to_owned(), OwnedVariant::from(info.threshold));
     map.insert("default_keywords".to_owned(), owned(info.default_keywords.clone())?);
@@ -1125,7 +1275,16 @@ mod tests {
         let ws = wake_settings(cfg, Some(store));
         let wake = Arc::new(WakeControl::disabled(ws.base, ws.models_dir));
         let speech = Arc::new(SpeechControl::disabled());
-        SettingsService::new(cfg.clone(), store.clone(), wake, speech, Arc::new(Mutex::new("idle".into())))
+        let updater = Arc::new(UpdateControl::new());
+        SettingsService::new(
+            cfg.clone(),
+            store.clone(),
+            wake,
+            speech,
+            updater,
+            None,
+            Arc::new(Mutex::new("idle".into())),
+        )
     }
 
     fn changes(pairs: &[(&str, OwnedVariant)]) -> HashMap<String, OwnedVariant> {
@@ -1445,6 +1604,31 @@ mod tests {
         let info = svc.set_asr(&changes(&[("groq_clear_key", OwnedVariant::from(true))])).unwrap();
         assert!(!info.groq_has_key);
         assert!(!svc.groq_key_path.exists());
+    }
+
+    #[test]
+    fn general_and_toggle_settings_persist() {
+        let model = ModelDir::new();
+        let cfg = model.config();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let svc = service(&cfg, &store);
+
+        let g = svc.get_general();
+        assert_eq!(g.language, "vi");
+        assert!(g.check_updates);
+        let g = svc
+            .set_general(&changes(&[
+                ("language", owned("en".to_owned()).unwrap()),
+                ("check_updates", OwnedVariant::from(false)),
+            ]))
+            .unwrap();
+        assert_eq!(g.language, "en");
+        assert!(!g.check_updates);
+
+        let s = svc.set_speech(&changes(&[("enabled", OwnedVariant::from(false))])).unwrap();
+        assert!(!s.enabled);
+        let w = svc.set_wake(&changes(&[("enabled", OwnedVariant::from(false))])).unwrap();
+        assert!(!w.enabled);
     }
 
     #[test]

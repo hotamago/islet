@@ -24,14 +24,71 @@
 
 - 🐱 **Biểu tượng mèo Neko & viền sáng theo giọng:** mặc định là mèo Neko vẽ bằng Cairo (có thể chuyển sang quả cầu Orb trong cài đặt), kết hợp viền sáng chạy quanh viên thuốc sáng và dày lên theo mức âm.
 - ⚡ **Lệnh nhanh cục bộ:** nhận dạng tiếng Việt, khớp câu mẫu và đọc dự phòng offline chạy ngay trên máy.
-- 🔊 **Giọng đọc đa nguồn (Online + Offline):** mặc định **Online + Offline** dùng **Microsoft Edge Neural** (`Hoài My` / `Nam Minh`), hỗ trợ **ElevenLabs** (nhập API key, model và voice ID riêng) và **Google Translate**; tự động rơi về **Offline** (**VieNeu-TTS v3 Turbo** `Trúc Ly` / `Ngọc Huyền` mặc định, hoặc **Piper** nhẹ cho laptop) khi mất mạng, lỗi hoặc hết quota. Có tuỳ chọn **Chỉ Offline** để giữ 100% dữ liệu trên máy.
-- ⚙️ **Cửa sổ cài đặt 4 trang:** **Trợ lý** (agent lớp 2, model, effort, phiên, chế độ **YOLO**), **Giọng đọc**, **Từ đánh thức** và **Giao diện** (chủ đề, mèo Neko / Orb, biểu tượng thanh trên cùng, vị trí, phím tắt).
+- 🎙️ **Nhận dạng giọng nói (ASR) đa nguồn:** mặc định **Chỉ Offline** bằng Zipformer tiếng Việt; tuỳ chọn Whisper ONNX cho câu mix Việt–Anh hoặc **Online + Offline** với **Groq Whisper** miễn phí / **ElevenLabs Scribe**.
+- 🔊 **Giọng đọc (TTS) đa nguồn (Online + Offline) & bật/tắt nhanh:** mặc định **Microsoft Edge Neural** (`Hoài My` / `Nam Minh`), hỗ trợ **ElevenLabs** và **Google Translate**, tự rơi về **Offline** (**VieNeu-TTS v3 Turbo** `Trúc Ly` / `Ngọc Huyền` hoặc **Piper** nhẹ); có thể tắt hẳn TTS ngay trên trang **Giọng nói** nếu chỉ muốn đọc chữ.
+- 🌐 **Đa ngôn ngữ Việt / Anh & tự kiểm tra cập nhật:** đổi ngôn ngữ **Tiếng Việt / English / Theo hệ thống** áp dụng ngay cho hòn đảo, menu, thông báo và cửa sổ cài đặt. Tự thông báo khi có bản mới trên GitHub Releases (có thể tắt).
+- ⚙️ **Cửa sổ cài đặt 5 trang:** **Chung** (ngôn ngữ, cập nhật, giao diện hòn đảo), **Trợ lý** (agent lớp 2, model, effort, phiên, chế độ **YOLO**), **Giọng nói** (ASR + TTS, công tắc bật/tắt TTS), **Từ đánh thức** (công tắc bật/tắt Hey Neko, mẫu giọng, nghe thử, cách viết) và **Giới thiệu** (phiên bản, kiểm tra cập nhật, tác giả, Ko-fi, GitHub).
 - 🤖 **Lớp 2 chọn được agent & chế độ YOLO:** câu không khớp lớp 1 được chuyển cho phiên cố định của Claude Code, omp, Antigravity (`agy`) hoặc agent ACP khai trong cấu hình; câu xin quyền gọn gàng, bật **YOLO** để agent tự chạy tool không hỏi lại.
-- 🧩 **Trải nghiệm dùng mượt mà:** thẻ bám sát hòn đảo (`10px`), thanh nút nhanh trên thẻ (chép, ghim, thu gọn, hỏi tiếp, tắt tiếng giữ thẻ), gõ chữ trực tiếp hoặc sửa nhanh câu vừa nghe, hội thoại nối tiếp tự mở micro sau câu hỏi, trạng thái công cụ đang chạy kèm đồng hồ, âm báo ngắn (earcon), Markdown phong phú và phím tắt nhanh (`Return` xác nhận, `Ctrl+C` chép khi rê chuột).
-- 🧭 **Biểu tượng thanh trên cùng:** menu nhanh để tạm dừng micro, bật/tắt YOLO, gọi hòn đảo, gõ lệnh hoặc mở Cài đặt.
-- 🎙️ **Nghe thử & mẫu giọng từ đánh thức:** thấy chữ model đánh thức nghe được để chỉnh cách viết, hoặc ghi vài lần giọng chính mình như voice match của trợ lý điện thoại.
+- 🧩 **Trải nghiệm dùng mượt mà:** thẻ bám sát hòn đảo (`10px`), thanh nút nhanh (chép, ghim, thu gọn, hỏi tiếp, tắt tiếng giữ thẻ), gõ chữ trực tiếp hoặc sửa nhanh câu vừa nghe, hội thoại nối tiếp tự mở micro sau câu hỏi, đồng hồ hoạt động, âm báo ngắn (earcon), Markdown phong phú và phím tắt nhanh (`Return` xác nhận, `Ctrl+C` chép khi rê chuột).
+- 🧭 **Biểu tượng thanh trên cùng:** menu nhanh để tạm dừng micro, bật/tắt YOLO, gọi hòn đảo, gõ lệnh, mở Cài đặt và xem thông báo bản cập nhật mới.
 - 🛑 **Huỷ và cắt lời mọi lúc:** nói "huỷ", bấm Esc, nút đóng, hoặc bấm nút tắt tiếng; đang đọc thì nói "hey neko" để cắt lời.
-- 🔒 **Riêng tư:** thu âm, dò từ đánh thức, cắt câu và nhận dạng tiếng Việt luôn xử lý cục bộ. Khi dùng giọng đọc **Online + Offline**, chỉ phần chữ cần đọc gửi tới nhà cung cấp giọng online đã chọn; chọn **Chỉ Offline** để không gửi đi đâu.
+- 🔒 **Riêng tư:** thu âm, dò từ đánh thức, cắt câu và nhận dạng mặc định luôn xử lý cục bộ. Chọn **Chỉ Offline** cho cả ASR và TTS để không gửi dữ liệu đi đâu.
+
+## Cài đặt nhanh
+
+> **Khuyên dùng cho người dùng mới:** một lệnh tự cài gói hệ thống, tải bản phát hành mới nhất, tải model, cài giọng
+> Edge Neural & VieNeu-TTS v3 Turbo, bật extension GNOME Shell và khởi động daemon (tự dùng `/data/ai/islet` nếu có
+> `/data`, ngược lại `~/.local/share/islet`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/hotamago/islet/main/scripts/install-all.sh | bash
+```
+
+Hoặc tải gói dựng sẵn tại [GitHub Releases](https://github.com/hotamago/islet/releases) (tự động build mỗi khi cập nhật nhánh `release`):
+
+- **Gói `.deb` (Ubuntu/Debian):** `sudo apt install ./islet_*_amd64.deb` rồi chạy `islet-setup` bằng user thường.
+- **Gói `.AppImage`:** `chmod +x Islet-*-x86_64.AppImage && ./Islet-*-x86_64.AppImage`
+
+> **Lưu ý:** nếu máy chưa cài CLI agent lớp 2 nào (`claude`, `omp`, `agy`), các lệnh nhanh cục bộ (lớp 1) vẫn chạy bình
+> thường; khi nói câu ngoài từ điển, hòn đảo sẽ hiện thông báo nhắc cài ít nhất một CLI agent hỗ trợ.
+
+<details>
+<summary><b>Yêu cầu hệ thống &amp; cài thủ công từ mã nguồn</b></summary>
+
+**Cần có:**
+- GNOME Shell 50 trên Wayland (chỉ hỗ trợ cấu hình này).
+- Micro và loa (PipeWire).
+- Rust 1.90+ để build.
+- Python 3.12 (`uv` hoặc `venv`) cho **Edge Neural** và **VieNeu-TTS v3 Turbo** (bỏ qua nếu chỉ dùng Piper).
+- `libespeak-ng1` cho Piper (Ubuntu 25.10+ / espeak-ng 1.53+).
+- Claude Code CLI, omp hoặc agy cho lớp 2 (tuỳ chọn; không có thì lớp 1 vẫn chạy).
+
+**Các bước cài từ mã nguồn:**
+
+1. Tải model cục bộ (KWS, VAD, ASR tiếng Việt, Piper):
+   ```sh
+   scripts/fetch-models.sh
+   ```
+   Thêm `--whisper-base` hoặc `--whisper-turbo` nếu muốn model ASR offline mix Việt–Anh.
+
+2. Cài môi trường giọng đọc mặc định (**Edge Neural** & **VieNeu-TTS v3 Turbo** với `Trúc Ly` và `Ngọc Huyền`):
+   ```sh
+   scripts/setup-tts.sh
+   ```
+
+3. Build và cài daemon, cấu hình mẫu, module khử vọng PipeWire và extension:
+   ```sh
+   scripts/install.sh
+   ```
+   Thêm `--no-start` nếu chưa muốn bật daemon, `--no-aec` nếu không muốn cài module khử vọng.
+
+4. Bật extension rồi kiểm tra lại (có thể cần đăng xuất và đăng nhập lại lần đầu):
+   ```sh
+   gnome-extensions enable islet@hotamago.github.io
+   islet doctor
+   ```
+
+</details>
 
 ## Ảnh chụp
 
@@ -55,12 +112,15 @@
 
 <table>
   <tr>
+    <td align="center"><img src="docs/assets/prefs-general.png" width="420" alt="Cài đặt Chung"><br><b>Chung:</b> ngôn ngữ, tự kiểm tra cập nhật, màu, mèo Neko / Orb.</td>
     <td align="center"><img src="docs/assets/prefs-agent.png" width="420" alt="Cài đặt Trợ lý"><br><b>Trợ lý:</b> agent, chế độ YOLO, model, effort và phiên.</td>
-    <td align="center"><img src="docs/assets/prefs-speech.png" width="420" alt="Cài đặt Giọng đọc"><br><b>Giọng đọc:</b> Online + Offline, Edge, ElevenLabs, VieNeu, Piper.</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/prefs-wake.png" width="420" alt="Cài đặt Từ đánh thức"><br><b>Từ đánh thức:</b> mẫu giọng, nghe thử và cách viết.</td>
-    <td align="center"><img src="docs/assets/prefs-appearance.png" width="420" alt="Cài đặt Giao diện"><br><b>Giao diện:</b> màu, mèo Neko / Orb, biểu tượng thanh trên cùng.</td>
+    <td align="center"><img src="docs/assets/prefs-speech.png" width="420" alt="Cài đặt Giọng nói"><br><b>Giọng nói:</b> ASR (Zipformer/Whisper/Groq/ElevenLabs) và TTS (bật/tắt, Online + Offline).</td>
+    <td align="center"><img src="docs/assets/prefs-wake.png" width="420" alt="Cài đặt Từ đánh thức"><br><b>Từ đánh thức:</b> bật/tắt Hey Neko, mẫu giọng, nghe thử và cách viết.</td>
+  </tr>
+  <tr>
+    <td align="center" colspan="2"><img src="docs/assets/prefs-about.png" width="420" alt="Cài đặt Giới thiệu"><br><b>Giới thiệu:</b> phiên bản, kiểm tra cập nhật, tác giả và Ko-fi.</td>
   </tr>
 </table>
 
@@ -109,77 +169,16 @@ flowchart LR
     core --> acpcli["omp acp, agy acp (ACP)"]
 ```
 
-## Cần gì
-
-- GNOME Shell 50 trên Wayland. Chỉ hỗ trợ cấu hình này.
-- Micro và loa (PipeWire).
-- Rust để build.
-- Python 3.12 (cùng `uv` hoặc `venv`) để dùng **Edge Neural** và **VieNeu-TTS v3 Turbo** qua `scripts/setup-tts.sh` (bỏ qua nếu chỉ dùng Piper).
-- `libespeak-ng1` cho giọng dự phòng Piper, cần espeak-ng 1.53 trở lên hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5 (Ubuntu 25.10 trở lên có bản vá; 24.04 có 1.51 nên không đọc được Piper).
-- Claude Code CLI, omp hoặc agy cho lớp 2 (chọn trong cửa sổ cài đặt). Không có thì lớp 1 vẫn chạy.
-
-## Cài đặt
-
-### Cài nhanh một lệnh (khuyên dùng cho người dùng mới)
-
-Tự động cài gói hệ thống, tải bản phát hành mới nhất, tải model, cài giọng đọc Edge Neural & VieNeu-TTS v3 Turbo,
-bật extension GNOME Shell và khởi động daemon (tự dùng `/data/ai/islet` nếu có `/data`, ngược lại `~/.local/share/islet`):
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/hotamago/islet/main/scripts/install-all.sh | bash
-```
-
-Ngoài ra, mỗi lần cập nhật nhánh `release` GitHub Actions sẽ tự xuất sẵn gói **`.deb`**, **`.AppImage`**, tarball và
-extension zip tại [Releases](https://github.com/hotamago/islet/releases):
-
-- **Gói `.deb` (Ubuntu/Debian):** `sudo apt install ./islet_*_amd64.deb` rồi chạy `islet-setup` bằng user thường.
-- **Gói `.AppImage`:** `chmod +x Islet-*-x86_64.AppImage && ./Islet-*-x86_64.AppImage` (chạy cài đặt cho user hiện tại).
-
-> **Lưu ý:** nếu máy chưa cài CLI agent lớp 2 nào (`claude`, `omp`, `agy`), các lệnh nhanh cục bộ (lớp 1) vẫn chạy bình
-> thường; khi nói câu ngoài từ điển, hòn đảo sẽ hiện thông báo nhắc cài ít nhất một CLI agent hỗ trợ.
-
-### Cài thủ công từ mã nguồn
-
-1. Tải model cục bộ. Script tải KWS, VAD, ASR tiếng Việt và giọng đọc Piper về `/data/ai/islet/models`.
-
-   ```sh
-   scripts/fetch-models.sh
-   ```
-
-2. Cài môi trường giọng đọc mặc định (**Edge Neural** & **VieNeu-TTS v3 Turbo** với `Trúc Ly` và `Ngọc Huyền`) vào `/data/ai/islet/venv-tts`. Bỏ qua bước này nếu chỉ muốn dùng Piper nhẹ cho laptop.
-
-   ```sh
-   scripts/setup-tts.sh
-   ```
-
-3. Cài Islet. Script build bản release, cài binary vào `~/.local/bin`, dữ liệu (gồm `tts_worker.py`) vào `~/.local/share/islet`, cấu hình mẫu vào `~/.config/islet/config.toml`, module khử vọng PipeWire vào `~/.config/pipewire/pipewire.conf.d`, unit systemd --user, rồi bật daemon.
-
-   ```sh
-   scripts/install.sh
-   ```
-
-   Thêm `--no-start` nếu chưa muốn bật daemon, `--no-aec` nếu không muốn cài module khử vọng. Module khử vọng giúp
-   "hey neko" vẫn bắt được khi loa đang đọc; nó có hiệu lực sau khi đăng nhập lại.
-
-4. Bật extension. `install.sh` đã chép extension qua `scripts/install-extension.sh`.
-
-   ```sh
-   gnome-extensions enable islet@hotamago.github.io
-   ```
-
-   Có thể phải đăng xuất rồi đăng nhập lại thì extension mới hiện.
-
-5. Kiểm lại: `islet doctor` in từng phần đã sẵn sàng hay còn thiếu gì.
-
 ## Dùng
 
 Mở cửa sổ cài đặt bằng `gnome-extensions prefs islet@hotamago.github.io`, từ biểu tượng trên thanh trên cùng hoặc app
 Extensions:
 
+- **Chung:** ngôn ngữ giao diện (**Tiếng Việt / English / Theo hệ thống**), tự động kiểm tra cập nhật, màu hòn đảo, biểu tượng (mèo Neko / quả cầu Orb), biểu tượng thanh trên cùng, vị trí và phím tắt.
 - **Trợ lý:** chọn agent lớp 2, chế độ YOLO, model, effort và phiên.
-- **Giọng nói:** gồm cả **Nhận dạng giọng nói (ASR)** (`Chỉ Offline` mặc định với Zipformer VI, có thể thêm Whisper Base/Turbo bằng `scripts/fetch-models.sh --whisper-base` / `--whisper-turbo`, hoặc bật `Online + Offline` với **Groq Whisper** miễn phí / **ElevenLabs Scribe**) và **Giọng đọc (TTS)** (`Online + Offline` hoặc `Chỉ Offline`, Edge Neural, ElevenLabs kèm API key/model/voice ID, Google Translate, VieNeu-TTS v3 Turbo `Trúc Ly`/`Ngọc Huyền` hoặc Piper, và nút **Nghe thử**).
-- **Từ đánh thức:** ghi mẫu giọng, sửa cách viết, chỉnh ngưỡng và nghe thử.
-- **Giao diện:** chọn màu (tự động / tối / sáng), biểu tượng (mèo Neko / quả cầu Orb), bật/tắt biểu tượng thanh trên cùng, vị trí và phím tắt.
+- **Giọng nói:** gồm cả **Nhận dạng giọng nói (ASR)** (`Chỉ Offline` mặc định với Zipformer VI, có thể thêm Whisper Base/Turbo bằng `scripts/fetch-models.sh --whisper-base` / `--whisper-turbo`, hoặc bật `Online + Offline` với **Groq Whisper** miễn phí / **ElevenLabs Scribe**) và **Giọng đọc (TTS)** (công tắc **bật/tắt đọc thành tiếng**, `Online + Offline` hoặc `Chỉ Offline`, Edge Neural, ElevenLabs, Google Translate, VieNeu-TTS v3 Turbo `Trúc Ly`/`Ngọc Huyền` hoặc Piper, nút **Nghe thử**).
+- **Từ đánh thức:** công tắc **bật/tắt từ đánh thức (Hey Neko)**, ghi mẫu giọng, sửa cách viết, chỉnh ngưỡng và nghe thử.
+- **Giới thiệu:** logo mèo Neko, phiên bản hiện tại, kiểm tra cập nhật ngay từ GitHub Releases, tác giả, giấy phép MIT, Ko-fi, GitHub và báo lỗi.
 
 Gọi bằng "hey neko" (hay "hi neko", "ok neko") hoặc phím tắt (mặc định Super+Alt+Space). Có thể bấm biểu tượng bàn
 phím trên viên thuốc hoặc chọn từ menu thanh trên cùng để gõ trực tiếp; bấm vào câu đang chờ để sửa lại trước khi gửi.
@@ -270,9 +269,9 @@ Islet cảnh báo khi thấy tiến trình khác đang giữ phiên.
 - Mẫu giọng chỉ lưu trên máy, ở `~/.local/share/islet/voice/`; xoá được trong cửa sổ cài đặt.
 - Câu rơi xuống lớp 2 được gửi lên agent lớp 2 bạn chọn.
 - Ở chế độ giọng đọc **Online + Offline** (mặc định), phần chữ cần đọc được gửi tới nhà cung cấp online đang chọn
-  (Microsoft Edge Neural, ElevenLabs hoặc Google Translate). Chọn **Chỉ Offline** trong trang **Giọng đọc** để mọi thứ
-  (cả giọng đọc) chạy 100% cục bộ bằng VieNeu-TTS v3 Turbo hoặc Piper.
-- API key ElevenLabs chỉ lưu trong `~/.config/agent-secrets/elevenlabs.apikey` (quyền `600`).
+  (Microsoft Edge Neural, ElevenLabs hoặc Google Translate). Chọn **Chỉ Offline** trong trang **Giọng nói** (hoặc tắt hẳn TTS) để mọi thứ chạy 100% cục bộ bằng VieNeu-TTS v3 Turbo hoặc Piper.
+- API key ElevenLabs và Groq chỉ lưu trong `~/.config/agent-secrets/` (thư mục `700`, file `600`).
+- Tự động kiểm tra cập nhật chỉ gửi một yêu cầu GET ẩn danh tới GitHub Releases API để so phiên bản; có thể tắt trong **Chung → Tự động kiểm tra cập nhật**.
 
 ## Gỡ lỗi
 

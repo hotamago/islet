@@ -144,6 +144,10 @@ fn check_audio(cfg: &Config, r: &mut Report) {
     } else {
         r.err("cắt câu (VAD)", format!("không có {}", vad.display()));
     }
+    let wake_on = crate::settings::wake_enabled(store.as_ref());
+    if !wake_on {
+        r.warn("từ đánh thức", "đã tắt trong Cài đặt → Từ đánh thức (vẫn gọi được bằng phím tắt)");
+    }
     let (asr, _) = crate::settings::asr_settings(cfg, store.as_ref());
     let asr_mode = match asr.mode {
         islet_audio::AsrMode::Auto => "auto (online, dự phòng offline)",
@@ -203,11 +207,11 @@ fn check_audio(cfg: &Config, r: &mut Report) {
 }
 
 fn check_speech(cfg: &Config, acfg: &islet_audio::AudioConfig, dir: &std::path::Path, r: &mut Report) {
-    if !cfg.speech.enabled {
-        r.warn("giọng đọc", "đã tắt trong cấu hình ([speech] enabled = false)");
+    let store = Store::open(&default_db_path()).ok();
+    if !crate::settings::speech_enabled(cfg, store.as_ref()) {
+        r.warn("giọng đọc", "đã tắt (trong Cài đặt → Giọng nói hoặc config.toml)");
         return;
     }
-    let store = Store::open(&default_db_path()).ok();
     let (tts, _) = crate::settings::speech_settings(cfg, store.as_ref());
     let mode = match tts.mode {
         islet_audio::TtsMode::Auto => "auto (online, dự phòng offline)",

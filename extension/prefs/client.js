@@ -44,6 +44,16 @@ const SettingsIface = `
     <signal name="AgentChanged">
       <arg type="a{sv}" name="agent"/>
     </signal>
+    <method name="GetGeneral">
+      <arg type="a{sv}" name="general" direction="out"/>
+    </method>
+    <method name="SetGeneral">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="general" direction="out"/>
+    </method>
+    <method name="CheckUpdate">
+      <arg type="a{sv}" name="general" direction="out"/>
+    </method>
     <method name="GetWake">
       <arg type="a{sv}" name="wake" direction="out"/>
     </method>
@@ -300,6 +310,18 @@ export class SettingsClient {
 
     async setAgent(changes) {
         return this._call('SetAgent', GLib.Variant.new_tuple([new GLib.Variant('a{sv}', variantDict(changes))]));
+    }
+
+    async getGeneral() {
+        return this._call('GetGeneral', null);
+    }
+
+    async setGeneral(changes) {
+        return this._call('SetGeneral', GLib.Variant.new_tuple([new GLib.Variant('a{sv}', variantDict(changes))]));
+    }
+
+    async checkUpdate() {
+        return this._call('CheckUpdate', null);
     }
 
     async getWake() {

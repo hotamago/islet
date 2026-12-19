@@ -71,7 +71,7 @@ rm -rf "$STAGE"
 echo "== zip extension"
 # Đóng gói đủ extension kể cả trang cài đặt prefs.js và prefs/.
 (cd extension && zip -r -X "$DIST/islet@hotamago.github.io.shell-extension.zip" \
-    metadata.json extension.js prefs.js stylesheet.css lib prefs schemas -x 'schemas/gschemas.compiled')
+    metadata.json extension.js prefs.js icon.svg stylesheet.css lib prefs schemas -x 'schemas/gschemas.compiled')
 
 echo "== gói .deb"
 "$ROOT/scripts/package-deb.sh" "$VERSION"

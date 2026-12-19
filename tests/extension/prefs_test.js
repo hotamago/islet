@@ -7,7 +7,9 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
+import {resolveLang, tr} from '../../extension/lib/i18n.js';
 import {SettingsClient, DAEMON_NAME} from '../../extension/prefs/client.js';
+import {AboutPage} from '../../extension/prefs/aboutPage.js';
 import {AgentPage} from '../../extension/prefs/agentPage.js';
 import {SpeechPage} from '../../extension/prefs/speechPage.js';
 import {WakePage} from '../../extension/prefs/wakePage.js';
@@ -170,10 +172,21 @@ async function main() {
 
         const settings = new Gio.Settings({schema_id: SCHEMA_ID});
         client = new SettingsClient();
+        const initLang = resolveLang(settings.get_string('language'));
+        let pages = [];
+        const applyLanguage = lang => {
+            window.set_title(tr(lang, 'prefs_window_title'));
+            for (const page of pages) {
+                if (typeof page.setLanguage === 'function')
+                    page.setLanguage(lang);
+            }
+        };
+        const appearancePage = new AppearancePage(settings, client, applyLanguage);
         const agentPage = new AgentPage(client);
         const speechPage = new SpeechPage(client);
         const wakePage = new WakePage(client);
-        const appearancePage = new AppearancePage(settings);
+        const aboutPage = new AboutPage(client, initLang);
+        pages = [appearancePage, agentPage, speechPage, wakePage, aboutPage];
         const toasts = [];
         const wakeToast = wakePage._toast.bind(wakePage);
         wakePage._toast = message => {
@@ -182,12 +195,11 @@ async function main() {
         };
 
         window = new Adw.PreferencesWindow();
-        window.add(agentPage);
-        window.add(speechPage);
-        window.add(wakePage);
-        window.add(appearancePage);
+        for (const page of pages)
+            window.add(page);
+        applyLanguage(initLang);
         wakePage.attachWindow(window);
-        window.set_default_size(760, 680);
+        window.set_default_size(860, 740);
         window.present();
         await waitFor(() => window.get_mapped(), 5000);
 
@@ -360,12 +372,46 @@ async function main() {
         check('chọn Chỉ Offline khoá nhóm Online', !speechPage.onlineGroup.sensitive);
 
         count = readCalls().length;
+        speechPage.ttsEnabledRow.set_active(false);
+        await waitFor(() => callsSince(count, 'SetSpeech').length > 0, 5000);
+        await waitFor(() => speechPage._speech?.enabled === false, 5000);
+        check('tắt TTS gọi SetSpeech({enabled: false}) và khoá nhóm TTS nhưng giữ ASR mở',
+            callsSince(count, 'SetSpeech')[0]?.args?.[0]?.enabled === false &&
+            !speechPage.modeRow.sensitive &&
+            !speechPage.onlineGroup.sensitive &&
+            !speechPage.offlineGroup.sensitive &&
+            speechPage.asrGroup.sensitive,
+            JSON.stringify(speechPage._speech));
+        count = readCalls().length;
+        speechPage.ttsEnabledRow.set_active(true);
+        await waitFor(() => speechPage._speech?.enabled === true, 5000);
+        check('bật lại TTS mở lại nhóm TTS', speechPage.modeRow.sensitive && speechPage.offlineGroup.sensitive);
+
+        count = readCalls().length;
         speechPage.testButton.emit('clicked');
         await waitFor(() => callsSince(count, 'TestSpeech').length > 0, 5000);
         check('bấm Nghe thử gọi TestSpeech', true);
 
         // --- trang Từ đánh thức ---
+        await sleep(2800);  // chờ toast của bước lưu key tan trước khi chụp
         await savePagePng(window, wakePage, 'prefs-wake');
+
+        count = readCalls().length;
+        wakePage.wakeEnabledRow.set_active(false);
+        await waitFor(() => callsSince(count, 'SetWake').length > 0, 5000);
+        await waitFor(() => wakePage._enabled === false, 5000);
+        check('tắt từ đánh thức gọi SetWake({enabled: false}) và khoá các nhóm bên dưới',
+            callsSince(count, 'SetWake')[0]?.args?.[0]?.enabled === false &&
+            !wakePage.voiceGroup.sensitive &&
+            !wakePage.testGroup.sensitive &&
+            !wakePage.keywordGroup.sensitive);
+        count = readCalls().length;
+        wakePage.wakeEnabledRow.set_active(true);
+        await waitFor(() => callsSince(count, 'SetWake').length > 0, 5000);
+        await waitFor(() => wakePage._enabled === true, 5000);
+        await sleep(100);
+        check('bật lại từ đánh thức mở khoá các nhóm',
+            wakePage.voiceGroup.sensitive && wakePage.testGroup.sensitive && wakePage.keywordGroup.sensitive);
 
         count = readCalls().length;
         wakePage.addEntry.set_text('HEY TEST');
@@ -539,9 +585,48 @@ async function main() {
             wakePage.consistencyRow.visible && wakePage.consistencyRow.title.includes('0,70'),
             `${wakePage.consistencyRow.visible} / ${wakePage.consistencyRow.title}`);
 
-        // --- trang Giao diện ---
+        // --- trang Chung / Giao diện ---
         await sleep(3500);
-        await savePagePng(window, appearancePage, 'prefs-appearance');
+        await savePagePng(window, appearancePage, 'prefs-general');
+        count = readCalls().length;
+        appearancePage.checkUpdatesRow.set_active(false);
+        await waitFor(() => callsSince(count, 'SetGeneral').length > 0, 5000);
+        check('tắt tự kiểm tra cập nhật gọi SetGeneral({check_updates: false})',
+            callsSince(count, 'SetGeneral')[0]?.args?.[0]?.check_updates === false);
+        count = readCalls().length;
+        appearancePage.checkUpdatesRow.set_active(true);
+        await waitFor(() => callsSince(count, 'SetGeneral').length > 0, 5000);
+
+        appearancePage.languageRow.set_selected(1);
+        await sleep(200);
+        check('đổi ngôn ngữ sang English cập nhật tiêu đề cửa sổ và các trang ngay',
+            settings.get_string('language') === 'en' &&
+            window.get_title() === 'Islet Settings' &&
+            appearancePage.get_title() === 'General' &&
+            agentPage.get_title() === 'Assistant' &&
+            speechPage.get_title() === 'Speech' &&
+            wakePage.get_title() === 'Wake Word' &&
+            aboutPage.get_title() === 'About',
+            `${window.get_title()} / ${appearancePage.get_title()} / ${agentPage.get_title()} / ${speechPage.get_title()} / ${wakePage.get_title()} / ${aboutPage.get_title()}`);
+        appearancePage.languageRow.set_selected(0);
+        await sleep(200);
+        check('đổi ngôn ngữ về Tiếng Việt cập nhật lại các trang',
+            settings.get_string('language') === 'vi' &&
+            window.get_title() === 'Cài đặt Islet' &&
+            aboutPage.get_title() === 'Giới thiệu');
+
+        // --- trang Giới thiệu ---
+        count = readCalls().length;
+        aboutPage.checkButton.emit('clicked');
+        await waitFor(() => callsSince(count, 'CheckUpdate').length > 0, 5000);
+        await waitFor(() => aboutPage.openReleaseButton.visible, 5000);
+        check('kiểm tra cập nhật gọi CheckUpdate và hiện bản 0.2.0',
+            aboutPage.statusRow.subtitle.includes('0.2.0') && aboutPage.openReleaseButton.visible,
+            `${aboutPage.statusRow.subtitle} / ${aboutPage.openReleaseButton.visible}`);
+        await sleep(1000);
+        await savePagePng(window, aboutPage, 'prefs-about');
+
+        window.set_visible_page(appearancePage);
         appearancePage.themeRow.set_selected(1);
         await sleep(200);
         check('trang giao diện ghi theme', settings.get_string('theme') === 'dark',

@@ -69,6 +69,9 @@ export class DaemonClient extends Signals.EventEmitter {
                     this._micPaused = !!paused;
                     this.emit('mic-paused', this._micPaused);
                 }),
+                proxy.connectSignal('UpdateAvailable', (_p, _s, [version, url]) => {
+                    this.emit('update-available', version, url);
+                }),
             ];
             this._micPaused = !!proxy.MicPaused;
             this.emit('appeared', proxy.State ?? 'idle');

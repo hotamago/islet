@@ -10,21 +10,22 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
+import {tr} from '../lib/i18n.js';
 import {setEntryText} from './client.js';
 
 const ASR_MODES = [
-    ['offline', 'Chỉ Offline'],
-    ['auto', 'Online + Offline'],
+    ['offline', 'asr_mode_offline'],
+    ['auto', 'asr_mode_auto'],
 ];
 
 const ASR_ONLINE_PROVIDERS = [
-    ['groq', 'Groq Whisper (miễn phí)'],
-    ['elevenlabs', 'ElevenLabs Scribe'],
+    ['groq', 'asr_prov_groq'],
+    ['elevenlabs', 'asr_prov_el'],
 ];
 
 const ASR_LANGUAGES = [
-    ['vi', 'Tiếng Việt (vi)'],
-    ['', 'Tự động (mix Việt–Anh)'],
+    ['vi', 'asr_lang_vi'],
+    ['', 'asr_lang_auto'],
 ];
 
 const GROQ_MODELS = [
@@ -38,8 +39,8 @@ const ELEVEN_STT_MODELS = [
 ];
 
 const MODES = [
-    ['auto', 'Online + Offline'],
-    ['offline', 'Chỉ Offline'],
+    ['auto', 'tts_mode_auto'],
+    ['offline', 'tts_mode_offline'],
 ];
 
 const ONLINE_PROVIDERS = [
@@ -54,8 +55,8 @@ const EDGE_VOICES = [
 ];
 
 const OFFLINE_PROVIDERS = [
-    ['vieneu', 'VieNeu-TTS v3 Turbo'],
-    ['piper', 'Piper (nhẹ cho laptop)'],
+    ['vieneu', 'tts_off_vieneu'],
+    ['piper', 'tts_off_piper'],
 ];
 
 const VIENEU_VOICES = [
@@ -67,11 +68,12 @@ export const SpeechPage = GObject.registerClass(
 class SpeechPage extends Adw.PreferencesPage {
     _init(client) {
         super._init({
-            title: 'Giọng nói',
+            title: tr('vi', 'tab_speech'),
             icon_name: 'audio-speakers-symbolic',
         });
 
         this._client = client;
+        this._lang = 'vi';
         this._asr = null;
         this._asrModels = [];
         this._speech = null;
@@ -82,36 +84,36 @@ class SpeechPage extends Adw.PreferencesPage {
 
         // ==================== NHẬN DẠNG GIỌNG NÓI (ASR) ====================
         this.asrGroup = new Adw.PreferencesGroup({
-            title: 'Nhận dạng giọng nói (ASR)',
-            description: 'Mặc định chạy cục bộ (Zipformer tiếng Việt). Nếu nói mix Việt–Anh hãy chọn Whisper hoặc ASR Online.',
+            title: tr(this._lang, 'grp_asr'),
+            description: tr(this._lang, 'asr_desc'),
         });
         this.add(this.asrGroup);
 
-        this.asrModeRow = new Adw.ComboRow({title: 'Chế độ nhận dạng'});
-        this.asrModeRow.set_model(Gtk.StringList.new(ASR_MODES.map(([, label]) => label)));
+        this.asrModeRow = new Adw.ComboRow({title: tr(this._lang, 'asr_mode_title')});
+        this.asrModeRow.set_model(Gtk.StringList.new(ASR_MODES.map(([, k]) => tr(this._lang, k))));
         this.asrModeRow.connect('notify::selected', () => this._onAsrModeSelected());
         this.asrGroup.add(this.asrModeRow);
 
         this.asrOfflineModelRow = new Adw.ComboRow({
-            title: 'Model nhận dạng Offline',
-            subtitle: 'Thêm model mix Việt–Anh bằng: scripts/fetch-models.sh --whisper-base (hoặc --whisper-turbo)',
+            title: tr(this._lang, 'asr_offline_model_title'),
+            subtitle: tr(this._lang, 'asr_offline_model_sub'),
         });
         this.asrOfflineModelRow.connect('notify::selected', () => this._onAsrOfflineModelSelected());
         this.asrGroup.add(this.asrOfflineModelRow);
 
-        this.asrLangRow = new Adw.ComboRow({title: 'Ngôn ngữ gợi ý'});
-        this.asrLangRow.set_model(Gtk.StringList.new(ASR_LANGUAGES.map(([, label]) => label)));
+        this.asrLangRow = new Adw.ComboRow({title: tr(this._lang, 'asr_lang_title')});
+        this.asrLangRow.set_model(Gtk.StringList.new(ASR_LANGUAGES.map(([, k]) => tr(this._lang, k))));
         this.asrLangRow.connect('notify::selected', () => this._onAsrLangSelected());
         this.asrGroup.add(this.asrLangRow);
 
         this.asrOnlineGroup = new Adw.PreferencesGroup({
-            title: 'Nhận dạng Online',
-            description: 'Tự rơi về model Offline khi mất mạng, lỗi hoặc hết quota.',
+            title: tr(this._lang, 'grp_asr_online'),
+            description: tr(this._lang, 'asr_online_desc'),
         });
         this.add(this.asrOnlineGroup);
 
-        this.asrOnlineProviderRow = new Adw.ComboRow({title: 'Nhà cung cấp Online'});
-        this.asrOnlineProviderRow.set_model(Gtk.StringList.new(ASR_ONLINE_PROVIDERS.map(([, label]) => label)));
+        this.asrOnlineProviderRow = new Adw.ComboRow({title: tr(this._lang, 'asr_provider_title')});
+        this.asrOnlineProviderRow.set_model(Gtk.StringList.new(ASR_ONLINE_PROVIDERS.map(([, k]) => tr(this._lang, k))));
         this.asrOnlineProviderRow.connect('notify::selected', () => this._onAsrProviderSelected());
         this.asrOnlineGroup.add(this.asrOnlineProviderRow);
 
@@ -160,82 +162,90 @@ class SpeechPage extends Adw.PreferencesPage {
 
         // ==================== GIỌNG ĐỌC (TTS) ====================
         this.modeGroup = new Adw.PreferencesGroup({
-            title: 'Giọng đọc (TTS)',
-            description: 'Tự động rơi về giọng Offline khi mất mạng, lỗi kết nối hoặc hết quota.',
+            title: tr(this._lang, 'grp_tts'),
+            description: tr(this._lang, 'tts_desc'),
         });
         this.add(this.modeGroup);
 
-        this.modeRow = new Adw.ComboRow({title: 'Nguồn giọng đọc'});
-        this.modeRow.set_model(Gtk.StringList.new(MODES.map(([, label]) => label)));
+        this.ttsEnabledRow = new Adw.SwitchRow({
+            title: tr(this._lang, 'tts_enabled_title'),
+            subtitle: tr(this._lang, 'tts_enabled_sub'),
+            active: true,
+        });
+        this.ttsEnabledRow.connect('notify::active', () => this._onTtsEnabledToggled());
+        this.modeGroup.add(this.ttsEnabledRow);
+
+        this.modeRow = new Adw.ComboRow({title: tr(this._lang, 'tts_mode_title')});
+        this.modeRow.set_model(Gtk.StringList.new(MODES.map(([, k]) => tr(this._lang, k))));
         this.modeRow.connect('notify::selected', () => this._onModeSelected());
         this.modeGroup.add(this.modeRow);
 
         this.testRow = new Adw.ActionRow({
-            title: 'Nghe thử giọng hiện tại',
-            subtitle: 'Đọc một câu ngắn bằng cấu hình đang chọn',
+            title: tr(this._lang, 'tts_test_title'),
+            subtitle: tr(this._lang, 'tts_test_sub'),
         });
-        this.testButton = new Gtk.Button({label: 'Nghe thử', valign: Gtk.Align.CENTER});
+        this.testButton = new Gtk.Button({label: tr(this._lang, 'btn_test'), valign: Gtk.Align.CENTER});
         this.testButton.add_css_class('suggested-action');
         this.testButton.connect('clicked', () => this._onTest());
         this.testRow.add_suffix(this.testButton);
         this.modeGroup.add(this.testRow);
 
         // --- Nhóm Online ---
-        this.onlineGroup = new Adw.PreferencesGroup({title: 'Giọng đọc Online'});
+        this.onlineGroup = new Adw.PreferencesGroup({title: tr(this._lang, 'grp_tts_online')});
         this.add(this.onlineGroup);
 
-        this.onlineProviderRow = new Adw.ComboRow({title: 'Nhà cung cấp Online'});
+        this.onlineProviderRow = new Adw.ComboRow({title: tr(this._lang, 'tts_online_prov_title')});
         this.onlineProviderRow.set_model(Gtk.StringList.new(ONLINE_PROVIDERS.map(([, label]) => label)));
         this.onlineProviderRow.connect('notify::selected', () => this._onOnlineProviderSelected());
         this.onlineGroup.add(this.onlineProviderRow);
 
-        this.edgeVoiceRow = new Adw.ComboRow({title: 'Giọng Edge Neural'});
+        this.edgeVoiceRow = new Adw.ComboRow({title: tr(this._lang, 'edge_voice_title')});
         this.edgeVoiceRow.set_model(Gtk.StringList.new(EDGE_VOICES.map(([, label]) => label)));
         this.edgeVoiceRow.connect('notify::selected', () => this._onEdgeVoiceSelected());
         this.onlineGroup.add(this.edgeVoiceRow);
 
         this.edgeStatusRow = new Adw.ActionRow({
-            title: 'Chưa cài môi trường Edge Neural',
-            subtitle: 'Chạy scripts/setup-tts.sh để kích hoạt',
+            title: tr(this._lang, 'edge_status_title'),
+            subtitle: tr(this._lang, 'edge_status_sub'),
             visible: false,
         });
         this.onlineGroup.add(this.edgeStatusRow);
 
-        this.elevenKeyRow = new Adw.PasswordEntryRow({title: 'API key ElevenLabs', visible: false});
+        this.elevenKeyRow = new Adw.PasswordEntryRow({title: tr(this._lang, 'el_key_title'), visible: false});
         this.elevenKeyRow.set_show_apply_button(true);
         this.elevenKeyRow.connect('apply', () => this._onElevenKeyApply());
         this.onlineGroup.add(this.elevenKeyRow);
 
         this.elevenKeyStatusRow = new Adw.ActionRow({
-            title: 'Trạng thái API key',
-            subtitle: 'Chưa nhập',
+            title: tr(this._lang, 'el_key_status_title'),
+            subtitle: tr(this._lang, 'el_key_empty'),
             visible: false,
         });
-        this.elevenClearKeyButton = new Gtk.Button({label: 'Xoá key', valign: Gtk.Align.CENTER});
+        this.elevenClearKeyButton = new Gtk.Button({label: tr(this._lang, 'btn_clear_key'), valign: Gtk.Align.CENTER});
         this.elevenClearKeyButton.add_css_class('destructive-action');
         this.elevenClearKeyButton.connect('clicked', () => this._onElevenClearKey());
         this.elevenKeyStatusRow.add_suffix(this.elevenClearKeyButton);
         this.onlineGroup.add(this.elevenKeyStatusRow);
 
-        this.elevenModelRow = new Adw.EntryRow({title: 'Model ElevenLabs', visible: false});
+        this.elevenModelRow = new Adw.EntryRow({title: tr(this._lang, 'el_model_title'), visible: false});
         this.elevenModelRow.set_show_apply_button(true);
         this.elevenModelRow.connect('apply', () => this._onElevenModelApply());
         this.onlineGroup.add(this.elevenModelRow);
 
-        this.elevenVoiceRow = new Adw.EntryRow({title: 'Voice ID ElevenLabs', visible: false});
+        this.elevenVoiceRow = new Adw.EntryRow({title: tr(this._lang, 'el_voice_title'), visible: false});
         this.elevenVoiceRow.set_show_apply_button(true);
         this.elevenVoiceRow.connect('apply', () => this._onElevenVoiceApply());
         this.onlineGroup.add(this.elevenVoiceRow);
 
         this.elevenHintRow = new Adw.ActionRow({
-            title: 'Lưu ý gói miễn phí ElevenLabs',
-            subtitle: 'API miễn phí chỉ dùng được giọng mặc định (vd. Sarah EXAVITQu4vr4xnSDxMaL, Lily pFZP5JQG7iQjIQuC4Bku, George JBFqnCBsd6RMkjVDRZzb), không dùng được giọng Voice Library.',
+            title: tr(this._lang, 'el_hint_title'),
+            subtitle: tr(this._lang, 'el_hint_sub'),
             visible: false,
         });
         this.onlineGroup.add(this.elevenHintRow);
 
         this.onlineErrorRow = new Adw.ActionRow({
-            title: 'Giọng Online vừa lỗi (đang dự phòng Offline)',
+            title: tr(this._lang, 'tts_err_title'),
             visible: false,
         });
         this.onlineErrorRow.add_prefix(new Gtk.Image({
@@ -245,33 +255,108 @@ class SpeechPage extends Adw.PreferencesPage {
         this.onlineGroup.add(this.onlineErrorRow);
 
         // --- Nhóm Offline ---
-        this.offlineGroup = new Adw.PreferencesGroup({title: 'Giọng đọc Offline'});
+        this.offlineGroup = new Adw.PreferencesGroup({title: tr(this._lang, 'grp_tts_offline')});
         this.add(this.offlineGroup);
 
-        this.offlineProviderRow = new Adw.ComboRow({title: 'Nhà cung cấp Offline'});
-        this.offlineProviderRow.set_model(Gtk.StringList.new(OFFLINE_PROVIDERS.map(([, label]) => label)));
+        this.offlineProviderRow = new Adw.ComboRow({title: tr(this._lang, 'tts_off_prov_title')});
+        this.offlineProviderRow.set_model(Gtk.StringList.new(OFFLINE_PROVIDERS.map(([, k]) => tr(this._lang, k))));
         this.offlineProviderRow.connect('notify::selected', () => this._onOfflineProviderSelected());
         this.offlineGroup.add(this.offlineProviderRow);
 
-        this.vieneuVoiceRow = new Adw.ComboRow({title: 'Giọng VieNeu-TTS'});
+        this.vieneuVoiceRow = new Adw.ComboRow({title: tr(this._lang, 'vieneu_voice_title')});
         this.vieneuVoiceRow.set_model(Gtk.StringList.new(VIENEU_VOICES.map(([, label]) => label)));
         this.vieneuVoiceRow.connect('notify::selected', () => this._onVieneuVoiceSelected());
         this.offlineGroup.add(this.vieneuVoiceRow);
 
         this.vieneuStatusRow = new Adw.ActionRow({
-            title: 'Chưa cài môi trường VieNeu-TTS',
-            subtitle: 'Chạy scripts/setup-tts.sh để kích hoạt; tạm dự phòng Piper',
+            title: tr(this._lang, 'vieneu_status_title'),
+            subtitle: tr(this._lang, 'vieneu_status_sub'),
             visible: false,
         });
         this.offlineGroup.add(this.vieneuStatusRow);
 
-        this.piperModelRow = new Adw.ComboRow({title: 'Model Piper', visible: false});
+        this.piperModelRow = new Adw.ComboRow({title: tr(this._lang, 'piper_model_title'), visible: false});
         this.piperModelRow.connect('notify::selected', () => this._onPiperModelSelected());
         this.offlineGroup.add(this.piperModelRow);
 
         this._client.connect('daemon-changed', (_client, running) => this._onDaemonChanged(running));
         this.connect('destroy', () => this._clearTestRefresh());
         this._reload();
+    }
+
+    setLanguage(lang) {
+        this._lang = lang === 'en' ? 'en' : 'vi';
+        this._guard = true;
+        this.title = tr(this._lang, 'tab_speech');
+
+        this.asrGroup.title = tr(this._lang, 'grp_asr');
+        this.asrGroup.description = tr(this._lang, 'asr_desc');
+        this.asrModeRow.title = tr(this._lang, 'asr_mode_title');
+        const asrModeSel = this.asrModeRow.get_selected();
+        this.asrModeRow.set_model(Gtk.StringList.new(ASR_MODES.map(([, k]) => tr(this._lang, k))));
+        this.asrModeRow.set_selected(asrModeSel);
+        this.asrOfflineModelRow.title = tr(this._lang, 'asr_offline_model_title');
+        this.asrOfflineModelRow.subtitle = tr(this._lang, 'asr_offline_model_sub');
+        this.asrLangRow.title = tr(this._lang, 'asr_lang_title');
+        const asrLangSel = this.asrLangRow.get_selected();
+        this.asrLangRow.set_model(Gtk.StringList.new(ASR_LANGUAGES.map(([, k]) => tr(this._lang, k))));
+        this.asrLangRow.set_selected(asrLangSel);
+
+        this.asrOnlineGroup.title = tr(this._lang, 'grp_asr_online');
+        this.asrOnlineGroup.description = tr(this._lang, 'asr_online_desc');
+        this.asrOnlineProviderRow.title = tr(this._lang, 'asr_provider_title');
+        const asrProvSel = this.asrOnlineProviderRow.get_selected();
+        this.asrOnlineProviderRow.set_model(Gtk.StringList.new(ASR_ONLINE_PROVIDERS.map(([, k]) => tr(this._lang, k))));
+        this.asrOnlineProviderRow.set_selected(asrProvSel);
+        this.groqKeyRow.title = tr(this._lang, 'groq_key_title');
+        this.groqKeyStatusRow.title = tr(this._lang, 'groq_status_title');
+        this.groqClearKeyButton.label = tr(this._lang, 'btn_clear_key');
+        this.groqModelRow.title = tr(this._lang, 'groq_model_title');
+        this.elevenSttModelRow.title = tr(this._lang, 'el_stt_model_title');
+        this.elevenSttKeyRow.title = tr(this._lang, 'el_stt_key_title');
+        this.asrErrorRow.title = tr(this._lang, 'asr_err_title');
+
+        this.modeGroup.title = tr(this._lang, 'grp_tts');
+        this.modeGroup.description = tr(this._lang, 'tts_desc');
+        this.ttsEnabledRow.title = tr(this._lang, 'tts_enabled_title');
+        this.ttsEnabledRow.subtitle = tr(this._lang, 'tts_enabled_sub');
+        this.modeRow.title = tr(this._lang, 'tts_mode_title');
+        const modeSel = this.modeRow.get_selected();
+        this.modeRow.set_model(Gtk.StringList.new(MODES.map(([, k]) => tr(this._lang, k))));
+        this.modeRow.set_selected(modeSel);
+        this.testRow.title = tr(this._lang, 'tts_test_title');
+        this.testRow.subtitle = tr(this._lang, 'tts_test_sub');
+        this.testButton.label = tr(this._lang, 'btn_test');
+
+        this.onlineGroup.title = tr(this._lang, 'grp_tts_online');
+        this.onlineProviderRow.title = tr(this._lang, 'tts_online_prov_title');
+        this.edgeVoiceRow.title = tr(this._lang, 'edge_voice_title');
+        this.edgeStatusRow.title = tr(this._lang, 'edge_status_title');
+        this.edgeStatusRow.subtitle = tr(this._lang, 'edge_status_sub');
+        this.elevenKeyRow.title = tr(this._lang, 'el_key_title');
+        this.elevenKeyStatusRow.title = tr(this._lang, 'el_key_status_title');
+        this.elevenClearKeyButton.label = tr(this._lang, 'btn_clear_key');
+        this.elevenModelRow.title = tr(this._lang, 'el_model_title');
+        this.elevenVoiceRow.title = tr(this._lang, 'el_voice_title');
+        this.elevenHintRow.title = tr(this._lang, 'el_hint_title');
+        this.elevenHintRow.subtitle = tr(this._lang, 'el_hint_sub');
+        this.onlineErrorRow.title = tr(this._lang, 'tts_err_title');
+
+        this.offlineGroup.title = tr(this._lang, 'grp_tts_offline');
+        this.offlineProviderRow.title = tr(this._lang, 'tts_off_prov_title');
+        const offSel = this.offlineProviderRow.get_selected();
+        this.offlineProviderRow.set_model(Gtk.StringList.new(OFFLINE_PROVIDERS.map(([, k]) => tr(this._lang, k))));
+        this.offlineProviderRow.set_selected(offSel);
+        this.vieneuVoiceRow.title = tr(this._lang, 'vieneu_voice_title');
+        this.vieneuStatusRow.title = tr(this._lang, 'vieneu_status_title');
+        this.vieneuStatusRow.subtitle = tr(this._lang, 'vieneu_status_sub');
+        this.piperModelRow.title = tr(this._lang, 'piper_model_title');
+
+        this._guard = false;
+        if (this._asr)
+            this._applyAsr(this._asr);
+        if (this._speech)
+            this._applySpeech(this._speech);
     }
 
     _clearTestRefresh() {
@@ -348,8 +433,8 @@ class SpeechPage extends Adw.PreferencesPage {
         this.groqKeyRow.visible = isGroq;
         this.groqKeyStatusRow.visible = isGroq;
         this.groqKeyStatusRow.subtitle = asr.groq_has_key
-            ? 'Đã lưu trong ~/.config/agent-secrets/groq.apikey'
-            : 'Chưa nhập (lấy key miễn phí tại console.groq.com)';
+            ? tr(this._lang, 'groq_status_saved')
+            : tr(this._lang, 'groq_status_empty');
         this.groqClearKeyButton.visible = !!asr.groq_has_key;
         this.groqModelRow.visible = isGroq;
         const groqIdx = GROQ_MODELS.findIndex(([v]) => v === asr.groq_model);
@@ -360,8 +445,8 @@ class SpeechPage extends Adw.PreferencesPage {
         this.elevenSttModelRow.set_selected(elIdx >= 0 ? elIdx : 0);
         this.elevenSttKeyRow.visible = isEl;
         this.elevenSttKeyRow.subtitle = asr.elevenlabs_has_key
-            ? 'Đã lưu trong ~/.config/agent-secrets/elevenlabs.apikey (cần quyền speech_to_text)'
-            : 'Chưa nhập — hãy nhập API key ở mục Giọng đọc Online bên dưới';
+            ? tr(this._lang, 'el_stt_key_saved')
+            : tr(this._lang, 'el_stt_key_empty');
 
         const asrErr = (asr.online_error ?? '').trim();
         this.asrErrorRow.visible = asr.mode !== 'offline' && !!asrErr;
@@ -423,12 +508,12 @@ class SpeechPage extends Adw.PreferencesPage {
             return;
         await this._setAsr({groq_api_key: key});
         setEntryText(this.groqKeyRow, '');
-        this._toast('Đã lưu API key Groq');
+        this._toast(tr(this._lang, 'toast_groq_saved'));
     }
 
     async _onGroqClearKey() {
         await this._setAsr({groq_clear_key: true});
-        this._toast('Đã xoá API key Groq');
+        this._toast(tr(this._lang, 'toast_groq_cleared'));
     }
 
     async _onGroqModelSelected() {
@@ -453,9 +538,15 @@ class SpeechPage extends Adw.PreferencesPage {
         this._speech = speech;
         this._guard = true;
 
+        const enabled = speech.enabled !== undefined ? !!speech.enabled : true;
+        this.ttsEnabledRow.set_active(enabled);
+        this.modeRow.sensitive = enabled;
+        this.testRow.sensitive = enabled;
+        this.offlineGroup.sensitive = this._client.running && enabled;
+
         const modeIdx = MODES.findIndex(([v]) => v === speech.mode);
         this.modeRow.set_selected(modeIdx >= 0 ? modeIdx : 0);
-        this.onlineGroup.sensitive = this._client.running && speech.mode !== 'offline';
+        this.onlineGroup.sensitive = this._client.running && enabled && speech.mode !== 'offline';
 
         const onlineIdx = ONLINE_PROVIDERS.findIndex(([v]) => v === speech.online_provider);
         this.onlineProviderRow.set_selected(onlineIdx >= 0 ? onlineIdx : 0);
@@ -470,8 +561,8 @@ class SpeechPage extends Adw.PreferencesPage {
         this.elevenKeyRow.visible = isEleven;
         this.elevenKeyStatusRow.visible = isEleven;
         this.elevenKeyStatusRow.subtitle = speech.elevenlabs_has_key
-            ? 'Đã lưu trong ~/.config/agent-secrets/elevenlabs.apikey'
-            : 'Chưa nhập (nhập ở trên rồi bấm Áp dụng)';
+            ? tr(this._lang, 'el_key_saved')
+            : tr(this._lang, 'el_key_empty');
         this.elevenClearKeyButton.visible = !!speech.elevenlabs_has_key;
         this.elevenModelRow.visible = isEleven;
         this.elevenVoiceRow.visible = isEleven;
@@ -514,6 +605,15 @@ class SpeechPage extends Adw.PreferencesPage {
         }
     }
 
+    async _onTtsEnabledToggled() {
+        if (this._guard)
+            return;
+        const active = this.ttsEnabledRow.get_active();
+        if (this._speech && active === (this._speech.enabled !== false))
+            return;
+        await this._setSpeech({enabled: active});
+    }
+
     async _onModeSelected() {
         if (this._guard)
             return;
@@ -547,14 +647,14 @@ class SpeechPage extends Adw.PreferencesPage {
             return;
         await this._setSpeech({elevenlabs_api_key: key});
         setEntryText(this.elevenKeyRow, '');
-        this._toast('Đã lưu API key ElevenLabs');
+        this._toast(tr(this._lang, 'toast_el_saved'));
         // Đồng bộ trạng thái dùng chung key với nhóm ElevenLabs Scribe.
         this._reload();
     }
 
     async _onElevenClearKey() {
         await this._setSpeech({elevenlabs_clear_key: true});
-        this._toast('Đã xoá API key ElevenLabs');
+        this._toast(tr(this._lang, 'toast_el_cleared'));
         this._reload();
     }
 
@@ -563,7 +663,7 @@ class SpeechPage extends Adw.PreferencesPage {
         if (model === (this._speech?.elevenlabs_model ?? ''))
             return;
         await this._setSpeech({elevenlabs_model: model});
-        this._toast('Đã lưu Model ElevenLabs');
+        this._toast(tr(this._lang, 'toast_el_model_saved'));
     }
 
     async _onElevenVoiceApply() {
@@ -571,7 +671,7 @@ class SpeechPage extends Adw.PreferencesPage {
         if (voice === (this._speech?.elevenlabs_voice ?? ''))
             return;
         await this._setSpeech({elevenlabs_voice: voice});
-        this._toast('Đã lưu Voice ID ElevenLabs');
+        this._toast(tr(this._lang, 'toast_el_voice_saved'));
     }
 
     async _onOfflineProviderSelected() {

@@ -6,9 +6,11 @@ mod config;
 mod core;
 mod doctor;
 mod glue;
+mod i18n;
 mod settings;
 mod speech;
 mod store;
+mod updater;
 mod voice;
 
 use std::path::PathBuf;
@@ -330,9 +332,22 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     let (speech, speech_control) = if no_speech {
         (glue::no_speech(), Arc::new(glue::SpeechControl::disabled()))
     } else {
-        glue::start_speech(&cfg, tts_cfg, tts_models_dir, in_tx.clone())
+        // Luôn khởi động Speaker (kể cả khi speech.enabled = false trong SQLite) để bật lại nóng không cần restart.
+        let mut speech_cfg = cfg.clone();
+        speech_cfg.speech.enabled = true;
+        glue::start_speech(&speech_cfg, tts_cfg, tts_models_dir, in_tx.clone())
     };
-    let service = Arc::new(SettingsService::new(cfg.clone(), store.clone(), wake, speech_control, state_name.clone()));
+    let updater = Arc::new(updater::UpdateControl::new());
+    updater.spawn_background(store.clone(), ui_tx.clone());
+    let service = Arc::new(SettingsService::new(
+        cfg.clone(),
+        store.clone(),
+        wake,
+        speech_control,
+        updater,
+        Some(in_tx.clone()),
+        state_name.clone(),
+    ));
     let yolo = Arc::new(std::sync::atomic::AtomicBool::new(glue::initial_yolo(&cfg, &store)));
     let (agent, agent_control) =
         glue::start_agent(&cfg, &store, in_tx.clone(), ui_tx.clone(), !no_claude && cfg.claude.enabled, yolo.clone());
@@ -351,6 +366,10 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     let shell = ShellProxy::builder(&conn).cache_properties(zbus::proxy::CacheProperties::No).build().await.ok();
     glue::watch_shell_apps(conn.clone(), nlu.clone());
 
+    let mut core_cfg = CoreConfig::from_config(&cfg, yolo);
+    core_cfg.speak = settings::speech_enabled(&cfg, Some(&store));
+    core_cfg.wake_enabled = settings::wake_enabled(Some(&store));
+    core_cfg.lang = i18n::resolve_lang(&settings::general_language(Some(&store)));
     let ports = Ports {
         audio,
         agent,
@@ -363,7 +382,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
         state_name,
         mic_paused,
     };
-    let core = Core::new(CoreConfig::from_config(&cfg, yolo), actions, ports);
+    let core = Core::new(core_cfg, actions, ports);
     tracing::info!("islet sẵn sàng");
     tokio::select! {
         _ = core.run(in_rx) => {}

@@ -34,6 +34,12 @@ XML = """
       <arg type="a{sv}" name="agent" direction="out"/>
     </method>
     <signal name="AgentChanged"><arg type="a{sv}" name="agent"/></signal>
+    <method name="GetGeneral"><arg type="a{sv}" name="general" direction="out"/></method>
+    <method name="SetGeneral">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="general" direction="out"/>
+    </method>
+    <method name="CheckUpdate"><arg type="a{sv}" name="general" direction="out"/></method>
     <method name="GetWake"><arg type="a{sv}" name="wake" direction="out"/></method>
     <method name="GetAsr"><arg type="a{sv}" name="asr" direction="out"/></method>
     <method name="SetAsr">
@@ -154,6 +160,7 @@ class Daemon:
             "online_error": "",
         }
         self.speech = {
+            "enabled": True,
             "mode": "auto",
             "online_provider": "edge",
             "edge_voice": "vi-VN-HoaiMyNeural",
@@ -168,6 +175,16 @@ class Daemon:
             "vieneu_ready": True,
             "online_error": "",
         }
+        self.general = {
+            "language": "vi",
+            "check_updates": True,
+            "current_version": "0.1.0",
+            "latest_version": "",
+            "update_available": False,
+            "release_url": "https://github.com/hotamago/islet/releases",
+            "update_error": "",
+        }
+        self.wake_enabled = True
         self.keywords = list(DEFAULT_KEYWORDS)
         self.threshold = DEFAULT_THRESHOLD
         self.custom = False
@@ -221,6 +238,12 @@ class Daemon:
             return "(a(ssss))", [[list(session) for session in SESSIONS]]
         if method == "SetAgent":
             return "(a{sv})", [self._set_agent(args[0])]
+        if method == "GetGeneral":
+            return "(a{sv})", [self._general_dict()]
+        if method == "SetGeneral":
+            return "(a{sv})", [self._set_general(args[0])]
+        if method == "CheckUpdate":
+            return "(a{sv})", [self._check_update()]
         if method == "GetWake":
             return "(a{sv})", [self._wake_dict()]
         if method == "GetAsr":
@@ -299,9 +322,36 @@ class Daemon:
                 self.asr[key] = changes[key]
         return self._asr_dict()
 
+    def _general_dict(self) -> dict:
+        g = self.general
+        return {
+            "language": GLib.Variant("s", g["language"]),
+            "check_updates": GLib.Variant("b", g["check_updates"]),
+            "current_version": GLib.Variant("s", g["current_version"]),
+            "latest_version": GLib.Variant("s", g["latest_version"]),
+            "update_available": GLib.Variant("b", g["update_available"]),
+            "release_url": GLib.Variant("s", g["release_url"]),
+            "update_error": GLib.Variant("s", g["update_error"]),
+        }
+
+    def _set_general(self, changes: dict) -> dict:
+        if "language" in changes:
+            self.general["language"] = changes["language"]
+        if "check_updates" in changes:
+            self.general["check_updates"] = bool(changes["check_updates"])
+        return self._general_dict()
+
+    def _check_update(self) -> dict:
+        self.general["latest_version"] = "0.2.0"
+        self.general["update_available"] = True
+        self.general["release_url"] = "https://github.com/hotamago/islet/releases/tag/v0.2.0"
+        self.general["update_error"] = ""
+        return self._general_dict()
+
     def _speech_dict(self) -> dict:
         s = self.speech
         return {
+            "enabled": GLib.Variant("b", s["enabled"]),
             "mode": GLib.Variant("s", s["mode"]),
             "online_provider": GLib.Variant("s", s["online_provider"]),
             "edge_voice": GLib.Variant("s", s["edge_voice"]),
@@ -318,6 +368,8 @@ class Daemon:
         }
 
     def _set_speech(self, changes: dict) -> dict:
+        if "enabled" in changes:
+            self.speech["enabled"] = bool(changes["enabled"])
         if changes.get("elevenlabs_clear_key"):
             self.speech["elevenlabs_has_key"] = False
         elif changes.get("elevenlabs_api_key"):
@@ -330,6 +382,7 @@ class Daemon:
 
     def _wake_dict(self) -> dict:
         return {
+            "enabled": GLib.Variant("b", self.wake_enabled),
             "keywords": GLib.Variant("as", self.keywords),
             "threshold": GLib.Variant("d", self.threshold),
             "default_keywords": GLib.Variant("as", DEFAULT_KEYWORDS),
@@ -387,6 +440,8 @@ class Daemon:
             self.voice_threshold = self.voice_default_threshold
             self.custom = False
             return self._wake_dict()
+        if "enabled" in changes:
+            self.wake_enabled = bool(changes["enabled"])
         if "keywords" in changes:
             for keyword in changes["keywords"]:
                 if not keyword_ok(keyword):
@@ -401,6 +456,8 @@ class Daemon:
                 raise ValueError("Ngưỡng mẫu giọng phải trong khoảng 0,6–0,95")
         if changes.get("voice_enabled") and self.voice_samples == 0:
             raise ValueError("Chưa có mẫu giọng để bật")
+        if "enabled" in changes:
+            self.wake_enabled = bool(changes["enabled"])
         if "keywords" in changes:
             self.keywords = list(changes["keywords"])
         if "threshold" in changes:

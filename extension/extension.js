@@ -11,6 +11,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {createActions} from './lib/actions.js';
 import {DaemonClient} from './lib/daemon.js';
+import {resolveLang, tr} from './lib/i18n.js';
 import {IsletIndicator} from './lib/indicator.js';
 import {Overlay} from './lib/overlay.js';
 import {ShellService} from './lib/shellService.js';
@@ -47,6 +48,7 @@ export default class IsletExtension extends Extension {
         this._daemon.connect('transcript', (_d, text, final) => this._overlay.setTranscript(text, final));
         this._daemon.connect('reply-delta', (_d, text) => this._overlay.appendReply(text));
         this._daemon.connect('speaking', (_d, speaking) => this._overlay.setSpeaking(speaking));
+        this._daemon.connect('update-available', (_d, version, url) => this._onUpdateAvailable(version, url));
 
         this._service = new ShellService({
             daemonOwner: () => this._daemon.owner,
@@ -60,7 +62,10 @@ export default class IsletExtension extends Extension {
 
         this._settingsIds = [
             this._settings.connect('changed', () => {
-                this._overlay.configure(this._readOptions());
+                const opts = this._readOptions();
+                this._overlay.configure(opts);
+                this._overlay.setLanguage(opts.lang);
+                this._indicator?.setLanguage(opts.lang);
                 this._applyTheme();
                 this._syncIndicator();
             }),
@@ -109,7 +114,24 @@ export default class IsletExtension extends Extension {
 
     _readOptions() {
         const s = this._settings;
-        return {topOffset: s.get_int('top-offset'), avatar: s.get_string('avatar')};
+        return {
+            topOffset: s.get_int('top-offset'),
+            avatar: s.get_string('avatar'),
+            lang: resolveLang(s.get_string('language')),
+        };
+    }
+
+    _onUpdateAvailable(version, url) {
+        const lang = resolveLang(this._settings.get_string('language'));
+        this._indicator?.setUpdateAvailable(version, url);
+        try {
+            Main.notify(
+                tr(lang, 'update_notif_title', {version}),
+                tr(lang, 'update_notif_body'),
+            );
+        } catch (e) {
+            console.warn(`Islet: hiện thông báo cập nhật lỗi: ${e.message}`);
+        }
     }
 
     _syncIndicator() {
@@ -117,6 +139,7 @@ export default class IsletExtension extends Extension {
         if (want && !this._indicator) {
             this._indicator = new IsletIndicator({
                 daemon: this._daemon,
+                lang: resolveLang(this._settings.get_string('language')),
                 onActivate: () => this._daemonCall(d => d.activate()),
                 onType: () => this._overlay?.openTextInput(),
                 onOpenPrefs: () => {
@@ -155,7 +178,8 @@ export default class IsletExtension extends Extension {
 
     _onShortcut() {
         if (!this._daemon.connected) {
-            this._overlay.showLocalError('Daemon Islet chưa chạy');
+            const lang = resolveLang(this._settings.get_string('language'));
+            this._overlay.showLocalError(tr(lang, 'ov_daemon_missing'));
             return;
         }
         // Đang nghe/đang làm thì phím tắt là huỷ; đang ẩn hoặc chỉ đang hiện kết quả thì bắt đầu lượt mới.

@@ -11,8 +11,10 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
 | File | Việc |
 |---|---|
 | `extension.js` | Nối các phần: phím tắt, Esc, chủ đề sáng/tối, biểu tượng thanh trên cùng, chặn thông báo khi hòn đảo hiện |
-| `prefs.js` | Cửa sổ cài đặt: lớp `ExtensionPreferences` mỏng, dựng bốn trang trong `prefs/` |
-| `prefs/` | Các trang của cửa sổ cài đặt: `client.js` (D-Bus Settings), `agentPage.js`, `speechPage.js`, `wakePage.js`, `appearancePage.js` |
+| `prefs.js` | Cửa sổ cài đặt: lớp `ExtensionPreferences` mỏng, dựng năm trang trong `prefs/` |
+| `prefs/` | Các trang của cửa sổ cài đặt: `client.js` (D-Bus Settings), `appearancePage.js` (Chung & Giao diện), `agentPage.js`, `speechPage.js`, `wakePage.js`, `aboutPage.js` |
+| `icon.svg` | Biểu tượng mèo Neko dùng trong trang Giới thiệu |
+| `lib/i18n.js` | Đa ngôn ngữ Tiếng Việt (`vi`) / English (`en`) / `auto`, chỉ import `GLib` để dùng chung cho Shell và `prefs/` |
 | `lib/overlay.js` | Viên thuốc và thẻ trả lời: dựng widget, thanh nút nhanh, sửa câu/gõ chữ trực tiếp, đồng hồ hoạt động, hiệu ứng, tự thu |
 | `lib/indicator.js` | Biểu tượng trên thanh trên cùng: tạm dừng micro, bật/tắt YOLO, gọi hòn đảo, gõ chữ, mở Cài đặt |
 | `lib/effects.js` | Mèo Neko / quả cầu Orb và viền sáng chạy quanh viên thuốc, vẽ bằng Cairo theo mức âm |
@@ -42,7 +44,8 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
   hoặc nút bàn phím trên viên thuốc để sửa câu / gõ trực tiếp (`SubmitText`).
 - **Phím tắt nhanh:** `Return` xác nhận khi đang hỏi `confirm`; `Ctrl+C` chép nội dung khi rê chuột lên thẻ.
 - **Biểu tượng thanh trên cùng** (`lib/indicator.js`, bật/tắt bằng khoá `show-indicator`): menu nhanh để tạm dừng micro
-  (`SetMicPaused` / `MicPaused`), bật/tắt nhanh chế độ YOLO, gọi hòn đảo, gõ chữ và mở Cài đặt.
+  (`SetMicPaused` / `MicPaused`), bật/tắt nhanh chế độ YOLO, gọi hòn đảo, gõ chữ, mở Cài đặt và hiện mục mở trang tải
+  khi daemon phát tín hiệu `UpdateAvailable`.
 - **Hiệu ứng:** hiện lên là một chấm tròn rơi xuống có nảy nhẹ rồi nở thành viên thuốc; thu lại thì co về chấm và bay lên.
   Chiều cao thẻ đổi mượt khi chữ chảy thêm.
 - **Lớp 1** chỉ dùng viên thuốc: icon và câu kết quả. Lệnh cần hỏi lại (tắt máy…) mở thẻ với câu đã nói, câu hỏi và
@@ -98,25 +101,29 @@ S=~/.local/share/gnome-shell/extensions/islet@hotamago.github.io/schemas
 gsettings --schemadir $S set org.gnome.shell.extensions.islet activate-shortcut "['<Super><Alt>space']"
 gsettings --schemadir $S set org.gnome.shell.extensions.islet theme dark          # auto | dark | light
 gsettings --schemadir $S set org.gnome.shell.extensions.islet avatar neko         # neko | orb
+gsettings --schemadir $S set org.gnome.shell.extensions.islet language vi         # vi | en | auto
 gsettings --schemadir $S set org.gnome.shell.extensions.islet show-indicator true
 gsettings --schemadir $S set org.gnome.shell.extensions.islet top-offset 12
 ```
 
 ## Cửa sổ cài đặt
 
-`prefs.js` là lớp `ExtensionPreferences` mỏng; bốn trang nằm trong `prefs/`:
+`prefs.js` là lớp `ExtensionPreferences` mỏng; năm trang nằm trong `prefs/`:
 
 | File | Trang |
 |---|---|
 | `prefs/client.js` | `SettingsClient`: bọc interface `io.github.hotamago.Islet1.Settings` bằng `Gio.DBusProxy`, chỉ gọi async, theo dõi daemon có chạy không |
+| `prefs/appearancePage.js` | Chung: ngôn ngữ (`vi`/`en`/`auto`), tự kiểm tra cập nhật; màu hòn đảo, mèo Neko / quả cầu Orb, biểu tượng thanh trên cùng, vị trí, phím tắt |
 | `prefs/agentPage.js` | Trợ lý: agent lớp 2, chế độ YOLO, model, effort, phiên |
-| `prefs/speechPage.js` | Giọng nói (ASR + TTS): chế độ nhận dạng (`Chỉ Offline` mặc định / `Online + Offline`), model offline Zipformer/Whisper, Groq Whisper, ElevenLabs Scribe; giọng đọc Edge Neural, ElevenLabs, Google Translate, VieNeu-TTS v3 Turbo, Piper, nút Nghe thử |
-| `prefs/wakePage.js` | Từ đánh thức: mẫu giọng, cách viết, ngưỡng, nghe thử |
-| `prefs/appearancePage.js` | Giao diện: màu, mèo Neko / quả cầu Orb, biểu tượng thanh trên cùng, vị trí, phím tắt (GSettings) |
+| `prefs/speechPage.js` | Giọng nói (ASR + TTS): bật/tắt đọc thành tiếng (TTS) ngay lập tức; chế độ nhận dạng (`Chỉ Offline` mặc định / `Online + Offline`), model offline Zipformer/Whisper, Groq Whisper, ElevenLabs Scribe; giọng đọc Edge Neural, ElevenLabs, Google Translate, VieNeu-TTS v3 Turbo, Piper, nút Nghe thử |
+| `prefs/wakePage.js` | Từ đánh thức: bật/tắt từ đánh thức ngay lập tức (tắt thì micro nghỉ khi chờ, vẫn gọi bằng phím tắt/menu), mẫu giọng, cách viết, ngưỡng, nghe thử |
+| `prefs/aboutPage.js` | Giới thiệu: logo Neko, phiên bản hiện tại, kiểm tra cập nhật từ GitHub Releases, tác giả, giấy phép MIT, Ko-fi, GitHub và báo lỗi |
 
 Cửa sổ chỉ đọc và ghi cài đặt qua daemon (interface Settings); daemon là nơi duy nhất giữ cài đặt và áp ngay, không
-phải khởi động lại. Riêng trang Giao diện ghi thẳng GSettings của extension. Cửa sổ chạy trong tiến trình riêng của
-`gnome-extensions prefs`, nên không dùng `St`, `Clutter`, `Shell` hay file trong `lib/` có dùng chúng.
+phải khởi động lại. Riêng nhóm giao diện hòn đảo và ngôn ngữ ghi GSettings của extension (ngôn ngữ đồng bộ thêm xuống
+daemon qua `SetGeneral` để thông báo lớp 1/thiếu CLI agent cũng đổi theo). Cửa sổ chạy trong tiến trình riêng của
+`gnome-extensions prefs`, nên không dùng `St`, `Clutter`, `Shell` hay file trong `lib/` có dùng chúng (`lib/i18n.js` chỉ
+import `GLib`).
 
 Mở bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions. Daemon không chạy thì banner báo và
 các nhóm bị khoá; daemon lên lại thì tự tải.

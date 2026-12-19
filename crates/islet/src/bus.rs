@@ -14,7 +14,7 @@ use zbus::{OwnedVariant, Variant, fdo, interface, proxy};
 use crate::core::Input;
 use crate::glue::agent::{AgentChanges, AgentControl, AgentInfo, AgentOptions};
 use crate::glue::audio::WakeControl;
-use crate::settings::{SettingsError, SettingsService, asr_map, speech_map, wake_map};
+use crate::settings::{SettingsError, SettingsService, asr_map, general_map, speech_map, wake_map};
 
 pub const BUS_NAME: &str = "io.github.hotamago.Islet";
 pub const OBJECT_PATH: &str = "/io/github/hotamago/Islet";
@@ -111,6 +111,9 @@ impl IsletIface {
 
     #[zbus(signal, name = "MicPaused")]
     async fn emit_mic_paused(emitter: &SignalEmitter<'_>, paused: bool) -> zbus::Result<()>;
+
+    #[zbus(signal, name = "UpdateAvailable")]
+    async fn emit_update_available(emitter: &SignalEmitter<'_>, version: &str, url: &str) -> zbus::Result<()>;
 }
 
 /// Interface cài đặt của daemon (`io.github.hotamago.Islet1.Settings`), cùng object với interface chính. Phần từ
@@ -130,6 +133,21 @@ impl SettingsIface {
 impl SettingsIface {
     async fn get_wake(&self) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
         wake_map(&self.service.get_wake()?)
+    }
+
+    async fn get_general(&self) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+        general_map(&self.service.get_general())
+    }
+
+    async fn set_general(
+        &self,
+        changes: HashMap<String, OwnedVariant>,
+    ) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+        general_map(&self.service.set_general(&changes)?)
+    }
+
+    async fn check_update(&self) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+        general_map(&self.service.check_update().await)
     }
 
     async fn get_speech(&self) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
@@ -328,6 +346,7 @@ pub enum UiMsg {
     ReplyDelta(String),
     Speaking(bool),
     MicPaused(bool),
+    UpdateAvailable { version: String, url: String },
     WakeTestHeard { text: String, tokens: String, is_final: bool },
     WakeTestHit { keyword: String, phrase: String },
     WakeTestLevel(f64),
@@ -376,6 +395,9 @@ pub async fn run_emitter(
                 let iface_guard = iface.get().await;
                 let _ = iface_guard.mic_paused_changed(&emitter).await;
                 r
+            }
+            UiMsg::UpdateAvailable { version, url } => {
+                IsletIface::emit_update_available(&emitter, &version, &url).await
             }
             UiMsg::WakeTestHeard { text, tokens, is_final } => {
                 SettingsIface::emit_wake_test_heard(&settings_emitter, &text, &tokens, is_final).await

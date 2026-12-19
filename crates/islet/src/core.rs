@@ -87,6 +87,9 @@ pub enum Input {
     SubmitText(String),
     StopSpeaking,
     SetMicPaused(bool),
+    SetWakeEnabled(bool),
+    SetSpeechEnabled(bool),
+    SetLanguage(crate::i18n::Lang),
     Audio(AudioEvt),
     Agent(AgentEvt),
     Speech(SpeechEvt),
@@ -153,6 +156,10 @@ pub struct CoreConfig {
     pub followup: FollowupMode,
     /// Tự động cho phép agent chạy công cụ mà không hỏi xác nhận (chia sẻ với bộ giám sát agent).
     pub yolo: Arc<AtomicBool>,
+    /// Dò từ đánh thức khi rảnh (`false`: micro nghỉ lúc rảnh, vẫn dùng được phím tắt).
+    pub wake_enabled: bool,
+    /// Ngôn ngữ hiển thị thông báo của lõi (`vi` / `en`).
+    pub lang: crate::i18n::Lang,
 }
 
 impl CoreConfig {
@@ -175,6 +182,8 @@ impl CoreConfig {
             earcon: c.speech.earcon,
             followup: c.speech.followup,
             yolo,
+            wake_enabled: true,
+            lang: crate::i18n::Lang::Vi,
         }
     }
 }
@@ -349,6 +358,18 @@ impl Core {
             Input::SubmitText(text) => self.on_text(text),
             Input::StopSpeaking => self.on_stop_speaking(),
             Input::SetMicPaused(paused) => self.on_set_mic_paused(paused),
+            Input::SetWakeEnabled(enabled) => {
+                self.cfg.wake_enabled = enabled;
+                self.apply_audio();
+            }
+            Input::SetSpeechEnabled(enabled) => {
+                self.cfg.speak = enabled;
+                if !enabled {
+                    self.turn_voice = false;
+                    self.stop_speaking();
+                }
+            }
+            Input::SetLanguage(lang) => self.cfg.lang = lang,
             Input::Audio(AudioEvt::Level(l)) => {
                 if self.st == St::Listening {
                     self.ui(UiMsg::Level(f64::from(l.clamp(0.0, 1.0))));
@@ -587,25 +608,23 @@ impl Core {
         }
         if !self.cfg.agent_enabled {
             self.finish("no_match");
-            return self.say_done("Chưa có lệnh này", 2);
+            return self.say_done(crate::i18n::no_match(self.cfg.lang), 2);
         }
         if !self.p.agent.available() {
             self.finish("no_agent");
-            let guide = "Câu này nằm ngoài từ điển lệnh nhanh (lớp 1), nhưng máy chưa cài CLI agent lớp 2 nào.\n\nHãy cài ít nhất một trợ lý CLI hỗ trợ (**Claude Code**, **omp** hoặc **Antigravity**) rồi chọn trong **Cài đặt → Trợ lý**.";
-            self.ui(UiMsg::ReplyDelta(guide.to_owned()));
+            let lang = self.cfg.lang;
+            self.ui(UiMsg::ReplyDelta(crate::i18n::missing_agent_body(lang).to_owned()));
             self.set_state(
                 St::Done,
                 vec![
                     ("layer", UiVal::U32(2)),
                     ("transcript", UiVal::Str(text)),
-                    ("message", UiVal::Str("Chưa cài trợ lý CLI lớp 2".into())),
+                    ("message", UiVal::Str(crate::i18n::missing_agent_title(lang).into())),
                     ("icon", UiVal::Str("dialog-information-symbolic".into())),
                 ],
             );
             self.arm(TimerKind::Hide, self.cfg.reply_hide_min.max(Duration::from_secs(10)));
-            self.speak(
-                "Câu này nằm ngoài từ điển lệnh nhanh. Hãy cài ít nhất một trợ lý CLI như Claude Code, omp hoặc Antigravity.",
-            );
+            self.speak(crate::i18n::missing_agent_tts(lang));
             return;
         }
         let label = self.p.agent.label();
@@ -614,7 +633,7 @@ impl Core {
             vec![
                 ("transcript", UiVal::Str(text)),
                 ("layer", UiVal::U32(2)),
-                ("message", UiVal::Str(format!("Gửi {label}…"))),
+                ("message", UiVal::Str(crate::i18n::sending_to(self.cfg.lang, &label))),
             ],
         );
         self.arm(TimerKind::AgentGrace, self.cfg.grace);
@@ -898,6 +917,9 @@ impl Core {
     /// đang đọc không bị nhận dạng thành lệnh (nhất là "đồng ý" lúc đang hỏi lại).
     fn wanted_audio_mode(&self) -> AudioMode {
         if self.st == St::Idle && self.mic_paused {
+            return AudioMode::Paused;
+        }
+        if !self.cfg.wake_enabled && (self.speaking || matches!(self.st, St::Idle | St::Done | St::Error)) {
             return AudioMode::Paused;
         }
         if self.speaking {
@@ -1359,6 +1381,8 @@ Recall: { builtin: recall }
                 earcon: false,
                 followup: FollowupMode::Question,
                 yolo: Arc::new(AtomicBool::new(false)),
+                wake_enabled: true,
+                lang: crate::i18n::Lang::Vi,
             };
             let ports = Ports {
                 audio: Box::new(FakeAudio(log.clone())),
@@ -1981,6 +2005,38 @@ Recall: { builtin: recall }
         let msgs = h.take_ui();
         assert!(msgs.iter().any(|m| matches!(m, UiMsg::ReplyDelta(t) if t.contains("Claude Code") && t.contains("omp") && t.contains("Antigravity"))), "{msgs:?}");
         assert!(msgs.iter().any(|m| matches!(m, UiMsg::State { data, .. } if data.iter().any(|(k, v)| *k == "message" && matches!(v, UiVal::Str(s) if s == "Chưa cài trợ lý CLI lớp 2")))));
+    }
+
+    #[tokio::test]
+    async fn wake_disabled_pauses_mic_when_idle_but_allows_hotkey() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SetWakeEnabled(false));
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Paused"));
+        h.core.handle(Input::Activate);
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+    }
+
+    #[tokio::test]
+    async fn speech_disabled_stops_and_mutes_tts() {
+        let mut h = H::speaking();
+        h.core.handle(Input::SetSpeechEnabled(false));
+        h.core.handle(Input::Activate);
+        h.say("chụp màn hình");
+        h.pump(20).await;
+        assert!(h.logged("speech:say").is_empty());
+    }
+
+    #[tokio::test]
+    async fn english_locale_translates_missing_agent_notice() {
+        let mut h = H::new(false);
+        h.core.handle(Input::SetLanguage(crate::i18n::Lang::En));
+        h.core.handle(Input::Activate);
+        h.say("write a poem");
+        let msgs = h.take_ui();
+        assert!(
+            msgs.iter().any(|m| matches!(m, UiMsg::ReplyDelta(t) if t.contains("Settings → Assistant"))),
+            "{msgs:?}"
+        );
     }
 
     #[tokio::test]

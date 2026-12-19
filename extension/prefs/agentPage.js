@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
+import {tr} from '../lib/i18n.js';
 import {setEntryText} from './client.js';
 
 const SESSION_PAGE_SIZE = 15;
@@ -16,7 +17,7 @@ function removeChild(group, widget) {
         group.remove(widget);
 }
 
-function relativeTime(iso) {
+function relativeTime(iso, lang = 'vi') {
     if (!iso)
         return '';
     const then = GLib.DateTime.new_from_iso8601(iso, null);
@@ -24,31 +25,32 @@ function relativeTime(iso) {
         return '';
     const seconds = Math.round(GLib.DateTime.new_now_utc().difference(then) / 1e6);
     if (seconds < 60)
-        return 'vừa xong';
+        return tr(lang, 'ag_time_now');
     const minutes = Math.floor(seconds / 60);
     if (minutes < 60)
-        return `${minutes} phút trước`;
+        return tr(lang, 'ag_time_min', {n: minutes});
     const hours = Math.floor(minutes / 60);
     if (hours < 24)
-        return `${hours} giờ trước`;
+        return tr(lang, 'ag_time_hour', {n: hours});
     const days = Math.floor(hours / 24);
     if (days < 30)
-        return `${days} ngày trước`;
+        return tr(lang, 'ag_time_day', {n: days});
     const months = Math.floor(days / 30);
     if (months < 12)
-        return `${months} tháng trước`;
-    return `${Math.floor(months / 12)} năm trước`;
+        return tr(lang, 'ag_time_month', {n: months});
+    return tr(lang, 'ag_time_year', {n: Math.floor(months / 12)});
 }
 
 export const AgentPage = GObject.registerClass(
 class AgentPage extends Adw.PreferencesPage {
     _init(client) {
         super._init({
-            title: 'Trợ lý',
+            title: tr('vi', 'tab_agent'),
             icon_name: 'system-users-symbolic',
         });
 
         this._client = client;
+        this._lang = 'vi';
         this._agents = [];
         this._agent = null;
         this._options = null;
@@ -129,6 +131,32 @@ class AgentPage extends Adw.PreferencesPage {
         this._reload();
     }
 
+    setLanguage(lang) {
+        this._lang = lang === 'en' ? 'en' : 'vi';
+        this.title = tr(this._lang, 'tab_agent');
+        this.banner.title = tr(this._lang, 'daemon_offline_banner');
+        this.agentGroup.title = tr(this._lang, 'grp_agent');
+        this.agentRow.title = tr(this._lang, 'ag_agent_title');
+        this.statusRow.title = tr(this._lang, 'ag_status_title');
+        this.statusRow.subtitle = this._agent?.error || tr(this._lang, 'ag_status_ready');
+        this.yoloRow.title = tr(this._lang, 'ag_yolo_title');
+        this.yoloRow.subtitle = tr(this._lang, 'ag_yolo_sub');
+        this.modelGroup.title = tr(this._lang, 'grp_model');
+        this.modelRow.title = tr(this._lang, 'ag_model_title');
+        this.customModelRow.title = tr(this._lang, 'ag_custom_model_title');
+        this.effortRow.title = tr(this._lang, 'ag_effort_title');
+        this.sessionGroup.title = tr(this._lang, 'grp_session');
+        this.reloadButton.tooltip_text = tr(this._lang, 'ag_reload_tip');
+        this.newSessionRow.title = tr(this._lang, 'ag_new_session');
+        this.moreRow.title = tr(this._lang, 'ag_more');
+        if (this._agents.length)
+            this._renderAgents();
+        if (this._options)
+            this._renderOptions();
+        if (this._sessions.length)
+            this._renderSessions();
+    }
+
     _toast(message) {
         const root = this.get_root();
         if (root && typeof root.add_toast === 'function')
@@ -173,7 +201,8 @@ class AgentPage extends Adw.PreferencesPage {
     }
 
     _renderAgents() {
-        const labels = this._agents.map(a => a.usable ? a.name : `${a.name} (không có)`);
+        const unavail = tr(this._lang, 'ag_unavailable_suffix');
+        const labels = this._agents.map(a => a.usable ? a.name : `${a.name} ${unavail}`);
         this._guard = true;
         this.agentRow.set_model(Gtk.StringList.new(labels));
         const index = this._agents.findIndex(a => a.id === this._agent?.agent);
@@ -192,7 +221,7 @@ class AgentPage extends Adw.PreferencesPage {
 
     _applyAgent(agent) {
         this._agent = agent;
-        this.statusRow.subtitle = agent.error || 'Sẵn sàng';
+        this.statusRow.subtitle = agent.error || tr(this._lang, 'ag_status_ready');
         this._guard = true;
         this.yoloRow.set_active(!!agent.yolo);
         this._guard = false;
@@ -218,7 +247,7 @@ class AgentPage extends Adw.PreferencesPage {
         if (!agent)
             return;
         if (!agent.usable) {
-            this._toast(agent.detail || 'Agent này không dùng được');
+            this._toast(agent.detail || tr(this._lang, 'ag_unusable'));
             this._selectAgent(this._agent?.agent);
             return;
         }
@@ -287,7 +316,7 @@ class AgentPage extends Adw.PreferencesPage {
         if (!options)
             return;
 
-        this._models = [['', 'Mặc định của CLI'], ...(options.models ?? [])];
+        this._models = [['', tr(this._lang, 'ag_model_default')], ...(options.models ?? [])];
         this._guard = true;
         this.modelRow.set_model(Gtk.StringList.new(this._models.map(([, label]) => label)));
         let index = this._models.findIndex(([value]) => value === (options.model ?? ''));
@@ -300,7 +329,7 @@ class AgentPage extends Adw.PreferencesPage {
         if (options.custom_model)
             setEntryText(this.customModelRow, options.model ?? '');
 
-        this._efforts = [['', 'Mặc định'], ...(options.efforts ?? [])];
+        this._efforts = [['', tr(this._lang, 'ag_effort_default')], ...(options.efforts ?? [])];
         this._guard = true;
         this.effortRow.set_model(Gtk.StringList.new(this._efforts.map(([, label]) => label)));
         let effortIndex = this._efforts.findIndex(([value]) => value === (options.effort ?? ''));
@@ -359,7 +388,7 @@ class AgentPage extends Adw.PreferencesPage {
         const pinned = this._agent?.session ?? '';
         for (const session of this._sessions.slice(0, this._sessionLimit)) {
             const title = session.title || session.id.slice(0, 8);
-            const subtitle = [session.cwd, relativeTime(session.updated)].filter(Boolean).join(' · ');
+            const subtitle = [session.cwd, relativeTime(session.updated, this._lang)].filter(Boolean).join(' · ');
             const row = new Adw.ActionRow({title, subtitle, activatable: true});
             if (session.id === pinned)
                 row.add_suffix(new Gtk.Image({icon_name: 'object-select-symbolic', valign: Gtk.Align.CENTER}));

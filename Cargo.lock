@@ -1104,6 +1104,7 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "ureq",
  "uuid",
  "zbus",
 ]

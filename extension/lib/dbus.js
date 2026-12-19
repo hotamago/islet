@@ -44,6 +44,10 @@ export const DaemonIface = `
     <signal name="MicPaused">
       <arg type="b" name="paused"/>
     </signal>
+    <signal name="UpdateAvailable">
+      <arg type="s" name="version"/>
+      <arg type="s" name="url"/>
+    </signal>
   </interface>
 </node>`;
 

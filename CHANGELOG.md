@@ -6,6 +6,10 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ### Thêm
 
+- Đa ngôn ngữ Tiếng Việt (`vi`), English (`en`) và theo hệ thống (`auto`) dùng chung cho cả daemon (`crates/islet/src/i18n.rs`), extension Shell và toàn bộ 5 trang Cài đặt (`extension/lib/i18n.js`). Đổi ngôn ngữ áp dụng ngay không cần khởi động lại.
+- Kiểm tra cập nhật tự động dựa trên `https://github.com/hotamago/islet/releases` (`crates/islet/src/updater.rs`), báo nhanh qua thông báo hệ thống và mục menu thanh trên cùng khi có bản mới (có công tắc tắt trong trang **Chung**).
+- Công tắc bật/tắt **đọc thành tiếng (TTS)** và bật/tắt **từ đánh thức (Hey Neko)** áp dụng ngay không cần khởi động lại (tắt từ đánh thức thì micro nghỉ khi chờ, vẫn gọi bằng phím tắt hoặc menu).
+- Trang **Chung** (gộp cài đặt ngôn ngữ, tự kiểm tra cập nhật và giao diện hòn đảo) cùng trang **Giới thiệu** (logo Neko, phiên bản, tác giả `hotamago`, kiểm tra cập nhật, Ko-fi, GitHub và báo lỗi); cửa sổ cài đặt giờ có 5 trang theo thứ tự: **Chung → Trợ lý → Giọng nói → Từ đánh thức → Giới thiệu**.
 - Đọc thành tiếng bằng giọng Piper `vi_VN-vais1000-medium` chạy cục bộ: kết quả lớp 1, câu hỏi lại, câu xin quyền của Claude và đoạn đầu câu trả lời (đọc từng câu khi chữ còn đang về). Chỉ lượt gọi bằng giọng nói được đọc.
 - Tín hiệu D-Bus `Speaking(b)`; trong lúc đọc, `Level` là mức giọng đọc và quả cầu trên hòn đảo nhịp theo nó.
 - Lời dặn `[claude] voice_prompt` cho tiến trình Claude của Islet (`--append-system-prompt`): mở đầu ngắn, viết như lời nói.

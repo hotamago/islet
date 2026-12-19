@@ -14,6 +14,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Signals from 'resource:///org/gnome/shell/misc/signals.js';
 
 import {Animator, Glow, Mode, Orb} from './effects.js';
+import {tr} from './i18n.js';
 import {markdownToPango} from './markdown.js';
 
 const LAYER2_STATES = new Set(['thinking', 'answering']);
@@ -38,12 +39,23 @@ const PILL_TEXT = {
 };
 
 /** Chữ viên thuốc theo trạng thái. `thinking`, `answering` ghi tên agent lớp 2 daemon gửi trong `agent`. */
-function pillText(state, agent) {
-    const who = agent || 'trợ lý';
+function pillText(state, agent, lang = 'vi') {
+    const who = agent || (lang === 'en' ? 'assistant' : 'trợ lý');
     if (state === 'thinking')
-        return `Đang hỏi ${who}…`;
+        return lang === 'en' ? `Asking ${who}…` : `Đang hỏi ${who}…`;
     if (state === 'answering')
-        return `${who} đang trả lời…`;
+        return lang === 'en' ? `${who} is replying…` : `${who} đang trả lời…`;
+    if (lang === 'en') {
+        const map = {
+            listening: 'Listening…',
+            transcribing: 'Transcribing…',
+            executing: 'Running…',
+            confirm: 'Confirm?',
+            done: 'Done',
+            error: 'Error',
+        };
+        return map[state] || '';
+    }
     return PILL_TEXT[state] || '';
 }
 
@@ -449,6 +461,15 @@ export class Overlay extends Signals.EventEmitter {
 
     // ---------- API cho extension ----------
 
+    setLanguage(lang) {
+        this._opts.lang = lang === 'en' ? 'en' : 'vi';
+        this._denyButton.label = tr(this._opts.lang, 'ov_cancel');
+        this._allowButton.label = tr(this._opts.lang, 'ov_allow');
+        this._editEntry.hint_text = this._opts.lang === 'en'
+            ? 'Type a prompt or edit transcript…'
+            : 'Gõ câu hỏi hoặc sửa câu vừa nghe…';
+    }
+
     get visible() {
         return this._shown;
     }
@@ -783,7 +804,7 @@ export class Overlay extends Signals.EventEmitter {
         const d = this._data;
 
         // Viên thuốc
-        let text = d.message || pillText(s, d.agent);
+        let text = d.message || pillText(s, d.agent, this._opts.lang);
         let dim = false;
         if (s === 'listening') {
             if (this._followup && !this._transcript) {

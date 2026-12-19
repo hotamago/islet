@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
+import {tr} from '../lib/i18n.js';
 import {setEntryText} from './client.js';
 
 const MAX_HEARD = 30;
@@ -15,19 +16,22 @@ function removeChild(group, widget) {
         group.remove(widget);
 }
 
-function formatScore(value) {
-    return Number(value).toFixed(2).replace('.', ',');
+function formatScore(value, lang = 'vi') {
+    const text = Number(value).toFixed(2);
+    return lang === 'en' ? text : text.replace('.', ',');
 }
 
 export const WakePage = GObject.registerClass(
 class WakePage extends Adw.PreferencesPage {
     _init(client) {
         super._init({
-            title: 'Từ đánh thức',
+            title: tr('vi', 'tab_wake'),
             icon_name: 'audio-input-microphone-symbolic',
         });
 
         this._client = client;
+        this._lang = 'vi';
+        this._enabled = true;
         this._keywords = [];
         this._threshold = 0.3;
         this._custom = false;
@@ -178,6 +182,18 @@ class WakePage extends Adw.PreferencesPage {
             description: 'Bấm bắt đầu rồi nói thử vài lần. Mỗi câu hiện chữ mà model đánh thức nghe được; câu nào ' +
                 'chưa bắt được thì bấm Thêm để ghi nó thành một cách viết.',
         });
+        this.wakeToggleGroup = new Adw.PreferencesGroup({
+            title: tr(this._lang, 'grp_wake_toggle'),
+        });
+        this.wakeEnabledRow = new Adw.SwitchRow({
+            title: tr(this._lang, 'wake_enabled_title'),
+            subtitle: tr(this._lang, 'wake_enabled_sub'),
+            active: true,
+        });
+        this.wakeEnabledRow.connect('notify::active', () => this._onWakeEnabledChanged());
+        this.wakeToggleGroup.add(this.wakeEnabledRow);
+        this.add(this.wakeToggleGroup);
+
         // Mẫu giọng là cách nên dùng khi model đánh thức không nghe đúng giọng mình, nên đặt trên cùng.
         this.add(this.voiceGroup);
         this.add(this.testGroup);
@@ -228,6 +244,49 @@ class WakePage extends Adw.PreferencesPage {
         this._reload();
     }
 
+    setLanguage(lang) {
+        this._lang = lang === 'en' ? 'en' : 'vi';
+        this.title = tr(this._lang, 'tab_wake');
+        this.wakeToggleGroup.title = tr(this._lang, 'grp_wake_toggle');
+        this.wakeEnabledRow.title = tr(this._lang, 'wake_enabled_title');
+        this.wakeEnabledRow.subtitle = tr(this._lang, 'wake_enabled_sub');
+
+        this.voiceGroup.title = tr(this._lang, 'wake_grp_voice');
+        this.voiceGroup.description = tr(this._lang, 'wake_voice_desc');
+        this.voiceSwitch.title = tr(this._lang, 'wake_voice_switch');
+        this.voiceThresholdSpin.title = tr(this._lang, 'wake_voice_threshold');
+        this.voiceThresholdSpin.subtitle = tr(this._lang, 'wake_voice_threshold_sub');
+        this.deleteButton.label = tr(this._lang, 'wake_btn_delete_voice');
+        this.enrollCancel.label = tr(this._lang, 'wake_btn_cancel');
+
+        this.testGroup.title = tr(this._lang, 'wake_grp_test');
+        this.testGroup.description = tr(this._lang, 'wake_test_desc');
+        this.testRow.title = tr(this._lang, 'wake_test_row');
+        this.testToggle.label = tr(this._lang, this._testing ? 'wake_btn_stop' : 'wake_btn_start_test');
+        this.noteLabel.label = tr(this._lang, 'wake_test_note');
+
+        this.heardGroup.title = tr(this._lang, 'wake_grp_heard');
+        this.keywordGroup.title = tr(this._lang, 'wake_grp_keyword');
+        this.explainRow.title = tr(this._lang, 'wake_explain_title');
+        this.explainRow.subtitle = tr(this._lang, 'wake_explain_sub');
+        this.voiceHintRow.title = tr(this._lang, 'wake_voice_hint');
+        this.addEntry.title = tr(this._lang, 'wake_add_entry');
+        this.thresholdSpin.title = tr(this._lang, 'wake_threshold');
+        this.thresholdSpin.subtitle = tr(this._lang, 'wake_threshold_sub');
+        this.modeRow.title = tr(this._lang, this._custom ? 'wake_mode_custom' : 'wake_mode_default');
+        this.saveButton.label = tr(this._lang, 'wake_btn_save');
+        this.resetButton.label = tr(this._lang, 'wake_btn_reset');
+        for (const item of this._keywordRows)
+            item.remove.tooltip_text = tr(this._lang, 'wake_tip_remove');
+        for (const entry of this._heardRows) {
+            if (entry.addButton)
+                entry.addButton.label = tr(this._lang, 'wake_btn_add');
+        }
+        this._renderVoice();
+        if (this._enrolling)
+            this._updateEnrollUi();
+    }
+
     _toast(message) {
         const root = this.get_root();
         if (root && typeof root.add_toast === 'function')
@@ -271,10 +330,40 @@ class WakePage extends Adw.PreferencesPage {
     }
 
     _setSensitive(running) {
-        this.keywordGroup.sensitive = running;
-        this.testGroup.sensitive = running;
-        this.heardGroup.sensitive = running;
-        this.voiceGroup.sensitive = running;
+        this.wakeToggleGroup.sensitive = running;
+        const active = running && this._enabled;
+        this.keywordGroup.sensitive = active;
+        this.testGroup.sensitive = active;
+        this.heardGroup.sensitive = active;
+        this.voiceGroup.sensitive = active;
+    }
+
+    _onWakeEnabledChanged() {
+        if (this._guard)
+            return;
+        const enabled = this.wakeEnabledRow.get_active();
+        if (enabled === this._enabled)
+            return;
+        this._enabled = enabled;
+        this._setSensitive(this._client.running);
+        if (!enabled) {
+            this.stopTest();
+            this.stopEnroll();
+        }
+        this._client.setWake({enabled}).then(([wake]) => {
+            if (this._dirty) {
+                this._enabled = wake.enabled !== undefined ? !!wake.enabled : this._enabled;
+                this._guard = true;
+                this.wakeEnabledRow.set_active(this._enabled);
+                this._guard = false;
+                this._setSensitive(this._client.running);
+            } else {
+                this._applyWake(wake);
+            }
+        }).catch(e => {
+            this._toast(e.message);
+            this._reload();
+        });
     }
 
     _onDaemonChanged(running) {
@@ -303,6 +392,7 @@ class WakePage extends Adw.PreferencesPage {
     }
 
     _applyWake(wake) {
+        this._enabled = wake.enabled !== undefined ? !!wake.enabled : true;
         this._keywords = [...(wake.keywords ?? [])];
         this._threshold = wake.threshold ?? 0.3;
         this._custom = !!wake.custom;
@@ -315,11 +405,13 @@ class WakePage extends Adw.PreferencesPage {
         };
         this._dirty = false;
         this._guard = true;
+        this.wakeEnabledRow.set_active(this._enabled);
         this.thresholdSpin.set_value(this._threshold);
         this.voiceSwitch.active = this._voice.enabled;
         this.voiceThresholdSpin.set_value(this._voice.threshold);
         this._guard = false;
-        this.modeRow.title = this._custom ? 'Đang dùng bản đã chỉnh' : 'Đang dùng mặc định';
+        this.modeRow.title = tr(this._lang, this._custom ? 'wake_mode_custom' : 'wake_mode_default');
+        this._setSensitive(this._client.running);
         this._renderKeywords();
         this._renderVoice();
         this._updateSave();
@@ -347,7 +439,7 @@ class WakePage extends Adw.PreferencesPage {
             const remove = new Gtk.Button({
                 icon_name: 'user-trash-symbolic',
                 valign: Gtk.Align.CENTER,
-                tooltip_text: 'Xoá cách viết',
+                tooltip_text: tr(this._lang, 'wake_tip_remove'),
             });
             remove.add_css_class('flat');
             remove.connect('clicked', () => this._removeKeyword(keyword));
@@ -421,7 +513,7 @@ class WakePage extends Adw.PreferencesPage {
             const [wake] = await this._client.setWake({keywords: this._keywords, threshold: this._threshold});
             this._applyWake(wake);
             await this._checkKeywords();
-            this._toast('Đã lưu');
+            this._toast(tr(this._lang, 'wake_toast_saved'));
         } catch (e) {
             this._toast(e.message);
         }
@@ -429,11 +521,11 @@ class WakePage extends Adw.PreferencesPage {
 
     _onReset() {
         const dialog = new Adw.AlertDialog({
-            heading: 'Khôi phục mặc định?',
-            body: 'Bỏ mọi cách viết và ngưỡng đã chỉnh, quay về cấu hình mặc định.',
+            heading: tr(this._lang, 'wake_reset_heading'),
+            body: tr(this._lang, 'wake_reset_body'),
         });
-        dialog.add_response('cancel', 'Huỷ');
-        dialog.add_response('ok', 'Khôi phục');
+        dialog.add_response('cancel', tr(this._lang, 'wake_btn_cancel'));
+        dialog.add_response('ok', tr(this._lang, 'wake_reset_ok'));
         dialog.set_response_appearance('ok', Adw.ResponseAppearance.DESTRUCTIVE);
         dialog.connect('response', (_dialog, response) => {
             if (response !== 'ok')
@@ -454,7 +546,7 @@ class WakePage extends Adw.PreferencesPage {
         try {
             await this._client.startWakeTest({keywords: this._keywords, threshold: this._threshold});
             this._testing = true;
-            this.testToggle.label = 'Dừng';
+            this.testToggle.label = tr(this._lang, 'wake_btn_stop');
             this._clearHeard();
             this._updateButtons();
         } catch (e) {
@@ -466,7 +558,7 @@ class WakePage extends Adw.PreferencesPage {
         if (!this._testing)
             return;
         this._testing = false;
-        this.testToggle.label = 'Bắt đầu nghe thử';
+        this.testToggle.label = tr(this._lang, 'wake_btn_start_test');
         this._updateButtons();
         try {
             await this._client.stopWakeTest();
@@ -504,7 +596,7 @@ class WakePage extends Adw.PreferencesPage {
             valign: Gtk.Align.CENTER,
         });
         row.add_suffix(hitBox);
-        const addButton = new Gtk.Button({label: 'Thêm', valign: Gtk.Align.CENTER});
+        const addButton = new Gtk.Button({label: tr(this._lang, 'wake_btn_add'), valign: Gtk.Align.CENTER});
         addButton.add_css_class('flat');
         addButton.connect('clicked', () => this._addHeardKeyword(text));
         row.add_suffix(addButton);
@@ -530,7 +622,9 @@ class WakePage extends Adw.PreferencesPage {
 
     _attachHit(entry, keyword, phrase) {
         const label = new Gtk.Label({
-            label: keyword === 'VOICE' ? 'Bắt được (mẫu giọng)' : `Bắt được: ${phrase || keyword}`,
+            label: keyword === 'VOICE'
+                ? tr(this._lang, 'wake_hit_voice')
+                : tr(this._lang, 'wake_hit_phrase', {phrase: phrase || keyword}),
             valign: Gtk.Align.CENTER,
         });
         label.add_css_class('success');
@@ -548,26 +642,26 @@ class WakePage extends Adw.PreferencesPage {
 
     _onStopped(reason) {
         this._testing = false;
-        this.testToggle.label = 'Bắt đầu nghe thử';
+        this.testToggle.label = tr(this._lang, 'wake_btn_start_test');
         this.levelBar.set_value(0);
         this.partialLabel.set_text('');
         this._updateButtons();
         if (reason)
-            this._toast(reason === 'timeout' ? 'Hết 2 phút nghe thử' : reason);
+            this._toast(reason === 'timeout' ? tr(this._lang, 'wake_toast_test_timeout') : reason);
     }
 
     _renderVoice() {
         const {samples, enabled, active} = this._voice;
         if (samples === 0)
-            this.voiceStatusRow.title = 'Chưa ghi mẫu giọng: đang dò bằng cách viết';
+            this.voiceStatusRow.title = tr(this._lang, 'wake_voice_empty');
         else if (enabled)
-            this.voiceStatusRow.title = `Đang dùng ${samples} mẫu giọng`;
+            this.voiceStatusRow.title = tr(this._lang, 'wake_voice_active', {n: samples});
         else
-            this.voiceStatusRow.title = `Có ${samples} mẫu giọng, đang tắt`;
+            this.voiceStatusRow.title = tr(this._lang, 'wake_voice_off', {n: samples});
         this.voiceSwitch.visible = samples > 0;
         this.voiceThresholdSpin.visible = samples > 0;
         this.deleteButton.visible = samples > 0;
-        this.enrollButton.label = samples > 0 ? 'Ghi lại' : 'Ghi mẫu giọng';
+        this.enrollButton.label = tr(this._lang, samples > 0 ? 'wake_btn_reenroll' : 'wake_btn_enroll');
         this.voiceHintRow.visible = active;
         if (samples === 0)
             this.consistencyRow.visible = false;
@@ -582,8 +676,9 @@ class WakePage extends Adw.PreferencesPage {
     _updateEnrollUi() {
         const k = Math.min(this._enrollAccepted + 1, this._enrollCount);
         this.enrollInstruction.set_text(
-            `Nói "hey neko" như bình thường, rồi dừng một chút. Lần ${k}/${this._enrollCount}.`);
-        this.enrollProgress.set_text(`Đã nhận ${this._enrollAccepted}/${this._enrollCount}`);
+            tr(this._lang, 'wake_enroll_inst', {k, total: this._enrollCount}));
+        this.enrollProgress.set_text(
+            tr(this._lang, 'wake_enroll_progress', {accepted: this._enrollAccepted, total: this._enrollCount}));
     }
 
     async _onEnroll() {
@@ -630,7 +725,7 @@ class WakePage extends Adw.PreferencesPage {
         this.enrollBox.visible = false;
         this.enrollLevel.set_value(0);
         this._updateButtons();
-        this._toast(`Đã lưu ${count} mẫu giọng`);
+        this._toast(tr(this._lang, 'wake_toast_voice_saved', {n: count}));
         this._reload().then(() => {
             if (consistency < this._voice.threshold)
                 this._showConsistencyWarning(consistency);
@@ -638,10 +733,8 @@ class WakePage extends Adw.PreferencesPage {
     }
 
     _showConsistencyWarning(consistency) {
-        this.consistencyRow.title =
-            `Các lần nói khác nhau khá nhiều (độ đều ${formatScore(consistency)}).`;
-        this.consistencyRow.subtitle =
-            'Nên ghi lại, nói đều giọng như lúc gọi thật. Dùng phần Nghe thử để kiểm.';
+        this.consistencyRow.title = tr(this._lang, 'wake_consistency_title', {score: formatScore(consistency, this._lang)});
+        this.consistencyRow.subtitle = tr(this._lang, 'wake_consistency_sub');
         this.consistencyRow.visible = true;
     }
 
@@ -653,7 +746,7 @@ class WakePage extends Adw.PreferencesPage {
         this.enrollLevel.set_value(0);
         this._updateButtons();
         if (reason)
-            this._toast(reason === 'timeout' ? 'Hết giờ ghi mẫu' : reason);
+            this._toast(reason === 'timeout' ? tr(this._lang, 'wake_toast_enroll_timeout') : reason);
     }
 
     _onVoiceEnabledChanged() {
@@ -696,18 +789,18 @@ class WakePage extends Adw.PreferencesPage {
 
     _onDeleteVoice() {
         const dialog = new Adw.AlertDialog({
-            heading: 'Xoá mẫu giọng?',
-            body: 'Islet quay về dò bằng cách viết. Mẫu giọng đã ghi sẽ bị xoá hết.',
+            heading: tr(this._lang, 'wake_del_voice_heading'),
+            body: tr(this._lang, 'wake_del_voice_body'),
         });
-        dialog.add_response('cancel', 'Huỷ');
-        dialog.add_response('ok', 'Xoá');
+        dialog.add_response('cancel', tr(this._lang, 'wake_btn_cancel'));
+        dialog.add_response('ok', tr(this._lang, 'wake_del_voice_ok'));
         dialog.set_response_appearance('ok', Adw.ResponseAppearance.DESTRUCTIVE);
         dialog.connect('response', (_dialog, response) => {
             if (response !== 'ok')
                 return;
             this._client.setWake({voice_delete: true}).then(([wake]) => {
                 this._applyWake(wake);
-                this._toast('Đã xoá mẫu giọng');
+                this._toast(tr(this._lang, 'wake_toast_voice_deleted'));
             }).catch(e => this._toast(e.message));
         });
         this.deleteDialog = dialog;
@@ -716,8 +809,11 @@ class WakePage extends Adw.PreferencesPage {
 
     _onScore(score, threshold) {
         const hit = score >= threshold;
-        const title = `Điểm ${formatScore(score)} (ngưỡng ${formatScore(threshold)})`;
-        const row = new Adw.ActionRow({title, subtitle: hit ? 'bắt được' : 'chưa đủ'});
+        const title = tr(this._lang, 'wake_score_title', {
+            score: formatScore(score, this._lang),
+            threshold: formatScore(threshold, this._lang),
+        });
+        const row = new Adw.ActionRow({title, subtitle: tr(this._lang, hit ? 'wake_score_hit' : 'wake_score_miss')});
         const hitBox = new Gtk.Box({
             orientation: Gtk.Orientation.HORIZONTAL,
             spacing: 6,
