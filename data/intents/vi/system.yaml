@@ -4,7 +4,7 @@ intents:
   LockScreen:
     data:
       - sentences:
-          - "[<lịch_sự>] (khoá|lock) (màn hình|<máy>) [lại]"
+          - "[<lịch_sự>] (khoá|lock) (màn hình|<máy>) [máy|máy tính] [lại]"
           - "(khoá|khoá lại|lock)"
 
   Suspend:
@@ -12,13 +12,14 @@ intents:
       - sentences:
           - "[<lịch_sự>] (cho|để) <máy> (ngủ|đi ngủ|tạm ngủ|tạm nghỉ|nghỉ|nghỉ ngơi)"
           - "[<lịch_sự>] (ngủ|tạm ngủ|suspend|sleep) [<máy>]"
+          - "[<máy>] (ngủ|tạm ngủ|suspend|sleep) [đi]"
           - "[<lịch_sự>] (bật|chuyển sang|vào) chế độ (ngủ|tạm ngủ|sleep)"
 
   PowerOff:
     data:
       - sentences:
           - "[<lịch_sự>] (tắt|sập|shutdown) [nguồn] <máy>"
-          - "(tắt nguồn|shutdown|shut down|power off)"
+          - "(tắt nguồn|sập nguồn|shutdown|shut down|power off)"
 
   Reboot:
     data:
@@ -29,18 +30,20 @@ intents:
   Logout:
     data:
       - sentences:
-          - "[<lịch_sự>] (đăng xuất|log out|logout|thoát phiên|thoát tài khoản)"
+          - "[<lịch_sự>] (đăng xuất|đăng xuất tài khoản|đăng xuất khỏi máy|log out|logout|thoát phiên|thoát tài khoản)"
 
   DarkMode:
     data:
       - sentences:
           - "[<lịch_sự>] (bật|mở|chuyển sang|chuyển qua|dùng|đổi sang) (chế độ|giao diện|nền|màu|theme) tối"
           - "(dark mode|chế độ tối|giao diện tối)"
+          - "[<lịch_sự>] (bật|mở|dùng|chuyển sang) dark mode"
           - "[<lịch_sự>] (tắt|bỏ) (chế độ|giao diện) sáng"
         slots: { scheme: prefer-dark }
       - sentences:
           - "[<lịch_sự>] (bật|mở|chuyển sang|chuyển qua|dùng|đổi sang) (chế độ|giao diện|nền|màu|theme) sáng"
           - "(light mode|chế độ sáng|giao diện sáng)"
+          - "[<lịch_sự>] (bật|mở|dùng|chuyển sang) light mode"
           - "[<lịch_sự>] (tắt|bỏ) (chế độ|giao diện|nền|theme) tối"
         slots: { scheme: default }
 
@@ -68,7 +71,7 @@ intents:
   Wifi:
     data:
       - sentences:
-          - "[<lịch_sự>] (bật|mở) (wifi|wi fi|oai phai|mạng không dây)"
+          - "[<lịch_sự>] (bật|mở) (wifi|wi fi|oai phai|mạng không dây) [lên]"
         slots: { state: "on" }
       - sentences:
           - "[<lịch_sự>] (tắt|ngắt) (wifi|wi fi|oai phai|mạng không dây)"
@@ -77,7 +80,7 @@ intents:
   Bluetooth:
     data:
       - sentences:
-          - "[<lịch_sự>] (bật|mở) (bluetooth|blu tút|bờ lu tút|bluetut)"
+          - "[<lịch_sự>] (bật|mở) (bluetooth|blu tút|bờ lu tút|bluetut) [lên]"
         slots: { state: "on" }
       - sentences:
           - "[<lịch_sự>] (tắt|ngắt) (bluetooth|blu tút|bờ lu tút|bluetut)"

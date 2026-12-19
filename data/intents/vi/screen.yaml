@@ -3,7 +3,7 @@ intents:
   Screenshot:
     data:
       - sentences:
-          - "[<lịch_sự>] chụp [lại] [ảnh|hình] [toàn bộ|toàn|cả] <màn_hình> [hiện tại]"
+          - "[<lịch_sự>] chụp [lại] [ảnh|hình] [toàn bộ|toàn|cả] <màn_hình> [máy|máy tính] [hiện tại|lại|toàn bộ|toàn|cả]"
           - "[<lịch_sự>] (chụp ảnh|chụp hình|chụp lại|chụp) [toàn bộ|toàn|cả]"
           - "(screenshot|cap màn hình|cáp màn hình|chụp màn|chụp nhanh màn hình)"
           - "(lưu|ghi) [lại] (màn hình|ảnh màn hình)"
@@ -13,7 +13,7 @@ intents:
           - "screenshot <cửa_sổ>"
         slots: { mode: window }
       - sentences:
-          - "[<lịch_sự>] chụp [ảnh|hình] (một vùng|vùng|một phần|khu vực|một khu vực|một góc|vùng chọn) [màn hình|trên màn hình]"
+          - "[<lịch_sự>] chụp [ảnh|hình] (một vùng|vùng|một phần|khu vực|một khu vực|một góc|góc|vùng chọn) [màn hình|trên màn hình]"
           - "[<lịch_sự>] (chọn|khoanh|kéo) vùng [để|rồi] chụp [màn hình]"
           - "[<lịch_sự>] (mở|bật) (công cụ|giao diện|trình) chụp màn hình"
         slots: { mode: area }

@@ -5,7 +5,7 @@ intents:
       - sentences:
           - "[<lịch_sự>] (chuyển|đổi|qua|sang|nhảy) [sang|qua] <cửa_sổ> (khác|tiếp|tiếp theo|kế tiếp|kế|bên cạnh|sau)"
           - "[<lịch_sự>] (chuyển|đổi) <cửa_sổ>"
-          - "<cửa_sổ> (khác|tiếp theo|kế tiếp|tiếp)"
+          - "<cửa_sổ> (khác|tiếp theo|kế tiếp|tiếp|sau|kế|bên cạnh)"
           - "(alt tab|an tab)"
         slots: { target: next }
       - sentences:
@@ -31,14 +31,14 @@ intents:
   CloseWindow:
     data:
       - sentences:
-          - "[<lịch_sự>] (đóng|tắt|thoát|tắt bỏ) <cửa_sổ> [hiện tại|đang mở|đang dùng]"
+          - "[<lịch_sự>] (đóng|tắt|thoát|tắt bỏ) <cửa_sổ> [hiện tại|đang mở|đang dùng|lại]"
           - "(alt f4|an ép bốn)"
 
   MinimizeWindow:
     data:
       - sentences:
-          - "[<lịch_sự>] (thu nhỏ|ẩn|giấu|cất|hạ) <cửa_sổ> [hiện tại|xuống]"
-          - "[<lịch_sự>] (thu nhỏ|ẩn) (xuống|nó xuống)"
+          - "[<lịch_sự>] (thu nhỏ|ẩn|giấu|cất|hạ) <cửa_sổ> [hiện tại|xuống|lại]"
+          - "[<lịch_sự>] (thu nhỏ|ẩn) (xuống|nó xuống|lại)"
           - "(thu nhỏ|minimize)"
 
   MaximizeWindow:

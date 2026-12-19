@@ -22,13 +22,14 @@ intents:
           - "[<lịch_sự>] (to|lớn|tăng) (lên|hơn) [thêm] [<một_chút>]"
           - "[<lịch_sự>] (to|lớn) <âm_lượng> [lên|hơn] [<một_chút>]"
           - "<âm_lượng> to (lên|hơn) [<một_chút>]"
+          - "[<lịch_sự>] (vặn|mở|chỉnh|cho) to (lên|hơn|ra) [<một_chút>]"
           - "(volume up|tăng volume)"
 
   VolumeDown:
     data:
       - sentences:
-          - "[<lịch_sự>] (giảm|vặn nhỏ|chỉnh nhỏ|cho nhỏ|kéo nhỏ|vặn bé|hạ|bớt) <âm_lượng> [xuống|lại] [bớt] [<một_chút>] [thôi]"
-          - "[<lịch_sự>] (giảm|vặn nhỏ|chỉnh nhỏ|cho nhỏ|kéo nhỏ|vặn bé|hạ|bớt) <âm_lượng> [xuống] (bớt|đi) {step} [phần trăm]"
+          - "[<lịch_sự>] (giảm|giảm bớt|vặn nhỏ|chỉnh nhỏ|cho nhỏ|kéo nhỏ|vặn bé|hạ|bớt) <âm_lượng> [xuống|lại] [bớt] [<một_chút>] [thôi]"
+          - "[<lịch_sự>] (giảm|giảm bớt|vặn nhỏ|chỉnh nhỏ|cho nhỏ|kéo nhỏ|vặn bé|hạ|bớt) <âm_lượng> [xuống] (bớt|đi) {step} [phần trăm]"
           - "[<lịch_sự>] (giảm|hạ|bớt) <âm_lượng> {step} phần trăm"
           - "[<lịch_sự>] (vặn|chỉnh|cho) <âm_lượng> (nhỏ|bé) (lại|xuống|hơn|bớt) [<một_chút>]"
           - "[<lịch_sự>] (nhỏ|bé|giảm) (lại|xuống|hơn|bớt) [<một_chút>] [thôi]"
@@ -44,18 +45,20 @@ intents:
           - "[<lịch_sự>] (tăng|giảm|hạ|nâng|vặn) <âm_lượng> (lên|xuống) [mức] {percent} [phần trăm]"
           - "<âm_lượng> [mức] {percent} [phần trăm]"
       - sentences:
-          - "[<lịch_sự>] (tăng|đặt|chỉnh|vặn|để|mở|cho|nâng) <âm_lượng> [lên] [mức] (tối đa|max|hết cỡ|to nhất|lớn nhất)"
+          - "[<lịch_sự>] (tăng|đặt|chỉnh|vặn|để|mở|cho|nâng) <âm_lượng> [lên] [mức] (tối đa|max|hết cỡ|to nhất|lớn nhất|to hết cỡ)"
+          # Không có chữ âm lượng thì phải có "to": "mở tối đa" có thể là phóng to cửa sổ.
+          - "[<lịch_sự>] (vặn|mở|cho|bật) to (hết cỡ|nhất|tối đa)"
           - "<âm_lượng> (tối đa|max|to nhất|lớn nhất|hết cỡ)"
         slots: { percent: "100" }
 
   MediaControl:
     data:
       - sentences:
-          - "[<lịch_sự>] (phát|bật|mở|chơi|tiếp tục|cho nghe|mở lại|bật lại) (nhạc|bài hát|bài|video|phim)"
+          - "[<lịch_sự>] (phát|bật|mở|chơi|tiếp tục|cho nghe|mở lại|bật lại|nghe|phát lại|nghe lại) (nhạc|bài hát|bài|video|phim) [lên|ra]"
           - "[<lịch_sự>] (tiếp tục phát|tiếp tục nghe|phát tiếp|chơi tiếp|nghe tiếp|play|resume)"
         slots: { op: play }
       - sentences:
-          - "[<lịch_sự>] (tạm dừng|dừng|ngừng|tắt|ngưng|pause) (nhạc|bài hát|bài|video|phim|phát) [lại]"
+          - "[<lịch_sự>] (tạm dừng|dừng|ngừng|tắt|ngưng|pause) [phát] (nhạc|bài hát|bài|video|phim|phát) [lại]"
           - "(tạm dừng|pause|dừng phát)"
         slots: { op: pause }
       - sentences:

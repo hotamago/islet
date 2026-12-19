@@ -5,11 +5,11 @@ intents:
     data:
       - sentences:
           - "(huỷ|huỷ bỏ|huỷ lệnh|huỷ hết|cancel)"
-          - "(thôi|thôi khỏi|thôi bỏ|thôi được rồi|thôi không cần|thôi không cần nữa|thôi dừng lại)"
+          - "(thôi|thôi khỏi|thôi bỏ|thôi bỏ qua|thôi được rồi|thôi không cần|thôi không cần nữa|thôi dừng lại)"
           - "(dừng|dừng lại|ngừng|ngừng lại|ngưng|stop)"
-          - "(bỏ qua|bỏ|bỏ lệnh)"
+          - "(bỏ qua|bỏ|bỏ lệnh) [hết]"
           - "(không cần|không cần nữa|khỏi|khỏi cần|không cần đâu)"
-          - "(im|im lặng|câm|im mồm|thôi im)"
+          - "(im|im lặng|câm|im mồm|câm mồm|thôi im)"
           - "(đóng|đóng lại|thoát|thoát ra|ẩn|ẩn xuống)"
           - "(nhầm|nhầm rồi|gọi nhầm|tôi gọi nhầm|không có gì|không có gì đâu|never mind)"
           # Cảm ơn để đóng hòn đảo.
@@ -40,9 +40,10 @@ intents:
   Help:
     data:
       - sentences:
-          - "(bạn|em|xbot) [có thể] làm được (gì|những gì)"
+          - "(bạn|em|xbot|có) [có thể] làm được (gì|những gì)"
+          - "[có] (gì|những gì) làm được"
           - "(bạn|em|xbot) (biết|có thể) làm (gì|những gì)"
-          - "[có] (những|các) lệnh (gì|nào)"
+          - "[có] [(những|các)] lệnh (gì|nào)"
           - "(danh sách|liệt kê) [các|những] lệnh"
-          - "(trợ giúp|hướng dẫn|giúp đỡ|help)"
+          - "(trợ giúp|hướng dẫn|hướng dẫn sử dụng|giúp đỡ|help)"
           - "(tôi|mình) (có thể|được) (nói|ra lệnh|bảo) (gì|những gì)"

@@ -1,6 +1,6 @@
 # T02: Thêm cách nói tự nhiên cho lệnh lớp 1
 
-Trạng thái: mới
+Trạng thái: xong
 
 Repo: `/home/hotamago/work/personal/project/islet`. Mọi đường dẫn dưới đây tính từ thư mục này; `cd` vào đó trước khi chạy lệnh.
 
@@ -64,5 +64,33 @@ cargo test -p islet
 
 ## Báo cáo
 
-<Worker ghi: đã sửa file nào, số ca thêm vào MATCHES và UNMATCHED, kết quả lệnh kiểm, số bench trước/sau, câu nào
-muốn thêm mà không làm được (và vì sao).>
+Đã sửa: `data/intents/vi/audio.yaml`, `control.yaml`, `info.yaml`, `screen.yaml`, `system.yaml`, `windows.yaml`,
+`crates/islet-nlu/tests/library.rs`. Không sửa file nào khác.
+
+- Thêm **52 ca** vào `MATCHES` (audio 12, control 7, info 10, screen 8, system 9, windows 6) và **30 câu** vào
+  `UNMATCHED`.
+- Mẫu câu mở rộng bằng `(a|b)`/`[tuỳ chọn]` có sẵn, không đổi tên intent/slot/giá trị slot. Không thêm từ phủ định
+  vào mẫu câu lệnh.
+- Lệnh kiểm (chạy sau lần sửa cuối):
+  - `cargo test -p islet-nlu`: 10 test library + 17 unit + 1 doctest đều qua.
+  - `cargo run --release -p islet-nlu --example nlu -- --bench`: qua.
+  - `cargo test -p islet`: 33 test qua.
+- Bench trước: 146 mẫu câu, 9275 trạng thái; trung bình 7 câu mẫu ~136 µs (110–167 µs).
+  Bench sau: 152 mẫu câu, 9689 trạng thái; trung bình ~140 µs (113–172 µs). Chậm hơn ~1,03 lần, dưới ngưỡng 2 lần.
+- Câu muốn thêm mà không làm được:
+  - "vặn nhỏ hết cỡ", "âm lượng nhỏ nhất", "giảm âm lượng xuống tối thiểu": cần mức âm lượng nhỏ nhất, nhưng thư
+    viện không có intent VolumeSet-min và không được thêm giá trị slot/hành động mới.
+  - "mở cửa sổ mới", "mở app", "mở ứng dụng": không nêu app cụ thể, thêm vào sẽ bắt nhầm câu chung.
+  - "ngày hôm nay": là cụm danh từ, không phải câu hỏi, thêm vào dễ bắt nhầm.
+- Lưu ý: `git diff --stat` còn các file khác (`crates/islet-claude/src/session.rs`, `extension/*`,
+  `tests/extension/*`) đã bị sửa sẵn trong working tree trước khi worker bắt đầu; worker không chạm vào chúng.
+
+## Review (Claude)
+
+Nhận phần lớn. Sửa ba chỗ mẫu câu lỏng quá, chuyển thành ca `UNMATCHED`:
+
+- "nói lại" bị bắt thành `Repeat`, sẽ chạy lại hành động lớp 1 trước đó (ví dụ chụp màn hình) trong khi người nói muốn
+  nghe lại câu trả lời.
+- `Date` nhận "(ngày|thứ) (gì|nào)" không cần "hôm nay": "thứ gì", "ngày nào" đứng một mình thành câu hỏi ngày.
+- `VolumeSet` 100 % bỏ chữ âm lượng: "mở tối đa" (có thể là phóng to cửa sổ) đặt âm lượng tối đa. Thay bằng mẫu bắt
+  buộc có "to": "vặn to hết cỡ".
