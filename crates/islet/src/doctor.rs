@@ -144,9 +144,34 @@ fn check_audio(cfg: &Config, r: &mut Report) {
     } else {
         r.err("cắt câu (VAD)", format!("không có {}", vad.display()));
     }
-    match islet_audio::Transcriber::check(&acfg.asr, &dir) {
-        Ok(()) => r.ok("nhận dạng (ASR)", acfg.asr.model.clone()),
-        Err(e) => r.err("nhận dạng (ASR)", e.to_string()),
+    let (asr, _) = crate::settings::asr_settings(cfg, store.as_ref());
+    let asr_mode = match asr.mode {
+        islet_audio::AsrMode::Auto => "auto (online, dự phòng offline)",
+        islet_audio::AsrMode::Online => "online",
+        islet_audio::AsrMode::Offline => "offline",
+    };
+    r.ok("chế độ nhận dạng (ASR)", asr_mode);
+    if asr.mode != islet_audio::AsrMode::Offline {
+        match asr.online_provider {
+            islet_audio::OnlineAsrProvider::Groq => {
+                if asr.groq_api_key.is_some() {
+                    r.ok("ASR online", format!("Groq Whisper ({}, đã lưu API key)", asr.groq_model));
+                } else {
+                    r.warn("ASR online", "Groq Whisper (chưa lưu API key, tạm dùng offline)");
+                }
+            }
+            islet_audio::OnlineAsrProvider::Elevenlabs => {
+                if asr.elevenlabs_api_key.is_some() {
+                    r.ok("ASR online", format!("ElevenLabs Scribe ({}, dùng chung API key)", asr.elevenlabs_model));
+                } else {
+                    r.warn("ASR online", "ElevenLabs Scribe (chưa lưu API key, tạm dùng offline)");
+                }
+            }
+        }
+    }
+    match islet_audio::Transcriber::check(&asr, &dir) {
+        Ok(()) => r.ok("nhận dạng offline (ASR)", asr.model.clone()),
+        Err(e) => r.err("nhận dạng offline (ASR)", e.to_string()),
     }
     match islet_audio::list_input_devices(acfg.input.host) {
         Ok(devices) if devices.is_empty() => r.err("micro", "không thấy thiết bị thu nào"),

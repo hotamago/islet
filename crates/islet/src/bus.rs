@@ -14,7 +14,7 @@ use zbus::{OwnedVariant, Variant, fdo, interface, proxy};
 use crate::core::Input;
 use crate::glue::agent::{AgentChanges, AgentControl, AgentInfo, AgentOptions};
 use crate::glue::audio::WakeControl;
-use crate::settings::{SettingsError, SettingsService, speech_map, wake_map};
+use crate::settings::{SettingsError, SettingsService, asr_map, speech_map, wake_map};
 
 pub const BUS_NAME: &str = "io.github.hotamago.Islet";
 pub const OBJECT_PATH: &str = "/io/github/hotamago/Islet";
@@ -134,6 +134,17 @@ impl SettingsIface {
 
     async fn get_speech(&self) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
         speech_map(&self.service.get_speech())
+    }
+
+    async fn get_asr(&self) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+        asr_map(&self.service.get_asr())
+    }
+
+    async fn set_asr(
+        &self,
+        changes: HashMap<String, OwnedVariant>,
+    ) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+        asr_map(&self.service.set_asr(&changes)?)
     }
 
     async fn set_speech(

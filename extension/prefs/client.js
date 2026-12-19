@@ -47,6 +47,13 @@ const SettingsIface = `
     <method name="GetWake">
       <arg type="a{sv}" name="wake" direction="out"/>
     </method>
+    <method name="GetAsr">
+      <arg type="a{sv}" name="asr" direction="out"/>
+    </method>
+    <method name="SetAsr">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="asr" direction="out"/>
+    </method>
     <method name="GetSpeech">
       <arg type="a{sv}" name="speech" direction="out"/>
     </method>
@@ -297,6 +304,14 @@ export class SettingsClient {
 
     async getWake() {
         return this._call('GetWake', null);
+    }
+
+    async getAsr() {
+        return this._call('GetAsr', null);
+    }
+
+    async setAsr(changes) {
+        return this._call('SetAsr', GLib.Variant.new_tuple([new GLib.Variant('a{sv}', variantDict(changes))]));
     }
 
     async getSpeech() {

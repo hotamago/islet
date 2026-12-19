@@ -1,6 +1,7 @@
 //! Engine âm thanh: một luồng riêng nhận âm thanh, chạy KWS / VAD / ASR theo chế độ và phát sự kiện.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -9,9 +10,10 @@ use crossbeam_channel::{Receiver, Sender, bounded, select, unbounded};
 use std::path::{Path, PathBuf};
 
 use crate::asr::Transcriber;
-use crate::config::{AsrConfig, AudioConfig, WakeConfig};
+use crate::config::{AsrConfig, AsrMode, AudioConfig, OnlineAsrProvider, WakeConfig};
 use crate::keywords::label;
 use crate::level::LevelMeter;
+use crate::online_asr::{ElevenLabsAsr, GroqAsr};
 use crate::probe::WakeProbe;
 use crate::source::{Chunk, Input, Mic, mic_channel, spawn_file};
 use crate::vad::{Endpointer, GateChange, SpeechGate, VadEvent};
@@ -104,6 +106,7 @@ enum Command {
     SetMode(Mode),
     SetHotwords(Vec<String>),
     SetWake(WakeConfig, Sender<Result<(), AudioError>>),
+    SetAsr(Box<AsrConfig>, Sender<Result<(), AudioError>>),
     StartWakeTest(WakeConfig, Sender<Result<(), AudioError>>),
     StopWakeTest,
     StartEnroll(usize, Sender<Result<(), AudioError>>),
@@ -114,6 +117,7 @@ enum Command {
 /// Tay cầm engine. Thả (drop) thì engine dừng.
 pub struct Engine {
     cmd: Sender<Command>,
+    last_asr_online_error: Arc<Mutex<Option<String>>>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -131,7 +135,8 @@ impl Engine {
     where
         F: FnMut(AudioEvent) + Send + 'static,
     {
-        let mut core = Core::new(&config, Box::new(on_event))?;
+        let last_asr_online_error = Arc::new(Mutex::new(None));
+        let mut core = Core::new(&config, Box::new(on_event), last_asr_online_error.clone())?;
         core.mode = mode;
         if matches!(mode, Mode::Listen | Mode::Barge) {
             core.ensure_asr();
@@ -141,7 +146,7 @@ impl Engine {
             .name("islet-audio".into())
             .spawn(move || run(core, config, input, cmd_rx))
             .map_err(|e| AudioError::Input(e.to_string()))?;
-        Ok(Self { cmd: cmd_tx, thread: Some(thread) })
+        Ok(Self { cmd: cmd_tx, last_asr_online_error, thread: Some(thread) })
     }
 
     pub fn set_mode(&self, mode: Mode) {
@@ -156,6 +161,16 @@ impl Engine {
     /// Thay bộ dò từ đánh thức khi engine đang chạy. Lỗi thì giữ bộ dò cũ.
     pub fn set_wake(&self, wake: WakeConfig) -> Result<(), AudioError> {
         self.request(|reply| Command::SetWake(wake, reply))
+    }
+
+    /// Đổi cấu hình ASR ngay lúc chạy (hỗ trợ cả Zipformer/Whisper và Groq/ElevenLabs Scribe).
+    pub fn set_asr(&self, asr: AsrConfig) -> Result<(), AudioError> {
+        self.request(|reply| Command::SetAsr(Box::new(asr), reply))
+    }
+
+    /// Lỗi ASR online gần nhất (nếu có).
+    pub fn last_asr_online_error(&self) -> Option<String> {
+        self.last_asr_online_error.lock().ok().and_then(|g| g.clone())
     }
 
     /// Bắt đầu nghe thử bằng bộ dò tạo từ `wake` (để thử cách viết chưa lưu).
@@ -268,6 +283,8 @@ struct Core {
     gate: Option<SpeechGate>,
     vad: Endpointer,
     asr: LazyAsr,
+    asr_online_failed_at: Option<Instant>,
+    last_asr_online_error: Arc<Mutex<Option<String>>>,
     level: LevelMeter,
     sink: Sink,
     mode: Mode,
@@ -283,7 +300,11 @@ struct Core {
 }
 
 impl Core {
-    fn new(cfg: &AudioConfig, sink: Sink) -> Result<Self, AudioError> {
+    fn new(
+        cfg: &AudioConfig,
+        sink: Sink,
+        last_asr_online_error: Arc<Mutex<Option<String>>>,
+    ) -> Result<Self, AudioError> {
         let t0 = Instant::now();
         let wake = match Spotter::new(&cfg.wake, &cfg.models_dir) {
             Ok(w) => w,
@@ -309,6 +330,8 @@ impl Core {
             gate,
             vad,
             asr,
+            asr_online_failed_at: None,
+            last_asr_online_error,
             level: LevelMeter::new(SAMPLE_RATE, cfg.level_hz),
             sink,
             mode: Mode::WaitWake,
@@ -651,24 +674,90 @@ impl Core {
         }
     }
 
+    fn set_asr(&mut self, cfg: AsrConfig) -> Result<(), AudioError> {
+        let hotwords = self.asr.hotwords.clone();
+        let mut next = LazyAsr::new(&cfg, &self.models_dir)?;
+        next.set_hotwords(hotwords);
+        self.asr = next;
+        self.asr_online_failed_at = None;
+        if let Ok(mut g) = self.last_asr_online_error.lock() {
+            *g = None;
+        }
+        Ok(())
+    }
+
+    fn set_asr_online_error(&mut self, err: Option<String>) {
+        if let Ok(mut g) = self.last_asr_online_error.lock() {
+            *g = err;
+        }
+    }
+
+    fn try_online_asr(&self, seg: &[f32]) -> Result<String, AudioError> {
+        match self.asr.cfg.online_provider {
+            OnlineAsrProvider::Groq => GroqAsr::new(&self.asr.cfg)?.transcribe(seg),
+            OnlineAsrProvider::Elevenlabs => ElevenLabsAsr::new(&self.asr.cfg)?.transcribe(seg),
+        }
+    }
+
     fn finish(&mut self, seg: &[f32]) {
         let mode = self.mode;
-        let t = match self.asr.ensure(self.pos) {
-            Ok(asr) => asr.transcribe(seg),
-            Err(e) => {
-                self.emit(AudioEvent::Error(format!("ASR: {e}")));
-                return;
+        let online_cooldown = self.asr_online_failed_at.is_some_and(|at| at.elapsed() < ASR_ONLINE_COOLDOWN);
+        let try_online = mode == Mode::Listen
+            && match self.asr.cfg.mode {
+                AsrMode::Online => true,
+                AsrMode::Auto => !online_cooldown,
+                AsrMode::Offline => false,
+            };
+        let (text, decode_ms) = if try_online {
+            let t0 = Instant::now();
+            match self.try_online_asr(seg) {
+                Ok(text) => {
+                    self.asr_online_failed_at = None;
+                    self.set_asr_online_error(None);
+                    (text, u32::try_from(t0.elapsed().as_millis()).unwrap_or(u32::MAX))
+                }
+                Err(e) if self.asr.cfg.mode == AsrMode::Auto => {
+                    self.asr_online_failed_at = Some(Instant::now());
+                    self.set_asr_online_error(Some(e.to_string()));
+                    tracing::info!("ASR online ({:?}) lỗi ({e}), chuyển sang offline", self.asr.cfg.online_provider);
+                    match self.asr.ensure(self.pos) {
+                        Ok(asr) => {
+                            let t = asr.transcribe(seg);
+                            (t.text, t.decode_ms)
+                        }
+                        Err(off_err) => {
+                            self.emit(AudioEvent::Error(format!("ASR: {off_err}")));
+                            return;
+                        }
+                    }
+                }
+                Err(e) => {
+                    self.set_asr_online_error(Some(e.to_string()));
+                    self.emit(AudioEvent::Error(format!("ASR online: {e}")));
+                    return;
+                }
+            }
+        } else {
+            match self.asr.ensure(self.pos) {
+                Ok(asr) => {
+                    let t = asr.transcribe(seg);
+                    (t.text, t.decode_ms)
+                }
+                Err(e) => {
+                    self.emit(AudioEvent::Error(format!("ASR: {e}")));
+                    return;
+                }
             }
         };
         let audio_ms = (seg.len() as u64 * 1000 / u64::from(SAMPLE_RATE)) as u32;
-        tracing::debug!(audio_ms, decode_ms = t.decode_ms, empty = t.text.is_empty(), "xong một câu");
-        if mode == Mode::Listen && t.text.is_empty() {
+        tracing::debug!(audio_ms, decode_ms, empty = text.is_empty(), "xong một câu");
+        if mode == Mode::Listen && text.is_empty() {
             // Chỉ là tiếng ồn: nghe tiếp, tính lại thời gian chờ.
             self.speech_seen = false;
             self.listen_from = self.pos;
             return;
         }
-        self.emit(AudioEvent::Utterance(Utterance { text: t.text, mode, audio_ms, decode_ms: t.decode_ms }));
+        self.emit(AudioEvent::Utterance(Utterance { text, mode, audio_ms, decode_ms }));
         if mode == Mode::Listen {
             self.set_mode(Mode::WaitWake);
         }
@@ -705,6 +794,7 @@ fn replay_from(end_sample: u64, pos: u64) -> u64 {
 /// Số mẫu trước cuối từ đánh thức dùng để mồi VAD (0,6 s).
 const WARM_UP: u32 = SAMPLE_RATE * 3 / 5;
 
+const ASR_ONLINE_COOLDOWN: Duration = Duration::from_secs(30);
 const REOPEN_EVERY: Duration = Duration::from_secs(2);
 /// Số mẫu đưa vào KWS khi cổng VAD vừa mở.
 const GATE_BACKLOG: u32 = SAMPLE_RATE;
@@ -764,6 +854,9 @@ fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>
                 Ok(Command::SetWake(w, reply)) => {
                     let _ = reply.send(core.set_wake(w));
                 }
+                Ok(Command::SetAsr(a, reply)) => {
+                    let _ = reply.send(core.set_asr(*a));
+                }
                 Ok(Command::StartWakeTest(w, reply)) => {
                     let _ = reply.send(core.start_wake_test(w));
                 }
@@ -793,6 +886,9 @@ fn run(mut core: Core, cfg: AudioConfig, input: Input, cmd_rx: Receiver<Command>
                             Command::SetHotwords(h) => core.asr.set_hotwords(h),
                             Command::SetWake(w, reply) => {
                                 let _ = reply.send(core.set_wake(w));
+                            }
+                            Command::SetAsr(a, reply) => {
+                                let _ = reply.send(core.set_asr(*a));
                             }
                             Command::StartWakeTest(w, reply) => {
                                 let _ = reply.send(core.start_wake_test(w));

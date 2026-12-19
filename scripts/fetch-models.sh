@@ -1,13 +1,24 @@
 #!/usr/bin/env bash
-# Tải model cho Islet về $ISLET_MODELS (mặc định /data/ai/islet/models).
-# Mỗi model kiểm sha256 trước khi giải nén. Chạy lại thì bỏ qua model đã có (theo file .ok trong thư mục model).
+# Tải model cho Islet về $ISLET_MODELS (tự chọn /data/ai/islet/models nếu có /data ghi được,
+# ngược lại dùng ${XDG_DATA_HOME:-$HOME/.local/share}/islet/models).
+# Mỗi model kiểm sha256 trước khi giải nén (riêng các gói Whisper tuỳ chọn ghi "-" khi chưa chốt digest).
+# Chạy lại thì bỏ qua model đã có (theo file .ok trong thư mục model).
 #
-#   scripts/fetch-models.sh            bộ mặc định: KWS, VAD, ASR tiếng Việt, giọng đọc vais1000 (CC BY 4.0)
-#   scripts/fetch-models.sh --alt      thêm model để so sánh (ASR vi 30M nhỏ hơn, KWS zh-en âm vị)
-#   scripts/fetch-models.sh --dev      thêm các giọng TTS khác để sinh file wav kiểm thử (tests/fixtures)
+#   scripts/fetch-models.sh                   bộ mặc định: KWS, VAD, ASR tiếng Việt, giọng đọc vais1000 (CC BY 4.0)
+#   scripts/fetch-models.sh --alt             thêm model để so sánh (ASR vi 30M nhỏ hơn, KWS zh-en âm vị)
+#   scripts/fetch-models.sh --dev             thêm các giọng TTS khác để sinh file wav kiểm thử (tests/fixtures)
+#   scripts/fetch-models.sh --whisper-base    thêm ASR Whisper Base (nhẹ, đa ngôn ngữ / mix Việt–Anh)
+#   scripts/fetch-models.sh --whisper-small   thêm ASR Whisper Small (đa ngôn ngữ / mix Việt–Anh)
+#   scripts/fetch-models.sh --whisper-turbo   thêm ASR Whisper Large v3 Turbo (mix Việt–Anh tốt nhất offline)
 set -euo pipefail
 
-DEST=${ISLET_MODELS:-/data/ai/islet/models}
+if [[ -n "${ISLET_MODELS:-}" ]]; then
+  DEST=$ISLET_MODELS
+elif [[ -d /data/ai/islet/models || ( -d /data && -w /data ) ]]; then
+  DEST=/data/ai/islet/models
+else
+  DEST=${XDG_DATA_HOME:-$HOME/.local/share}/islet/models
+fi
 BASE=https://github.com/k2-fsa/sherpa-onnx/releases/download
 
 # tên thư mục | đường dẫn trong release | sha256 | loại (tar: giải nén, lấy thư mục con duy nhất; file: một file)
@@ -27,13 +38,25 @@ DEV=(
   "tts-en-amy|tts-models/vits-piper-en_US-amy-low-int8.tar.bz2|93070ac9fadf512e56c46bdd0c5d2ce96b424fdc4e683d560167410bd2c4df7d|tar"
   "tts-en-ryan|tts-models/vits-piper-en_US-ryan-low-int8.tar.bz2|659a39069edef4f0a64fa16119fa1e36c9b9644839a61aed73872f16c2e7ecb2|tar"
 )
+WHISPER_BASE=(
+  "asr-whisper-base|asr-models/sherpa-onnx-whisper-base.tar.bz2|-|tar"
+)
+WHISPER_SMALL=(
+  "asr-whisper-small|asr-models/sherpa-onnx-whisper-small.tar.bz2|-|tar"
+)
+WHISPER_TURBO=(
+  "asr-whisper-turbo|asr-models/sherpa-onnx-whisper-turbo.tar.bz2|-|tar"
+)
 
 SETS=("${DEFAULT[@]}")
 for arg in "$@"; do
   case "$arg" in
     --alt) SETS+=("${ALT[@]}") ;;
     --dev) SETS+=("${DEV[@]}") ;;
-    -h|--help) sed -n '2,8p' "$0"; exit 0 ;;
+    --whisper-base) SETS+=("${WHISPER_BASE[@]}") ;;
+    --whisper-small) SETS+=("${WHISPER_SMALL[@]}") ;;
+    --whisper-turbo) SETS+=("${WHISPER_TURBO[@]}") ;;
+    -h|--help) sed -n '2,12p' "$0"; exit 0 ;;
     *) echo "Không hiểu tham số: $arg" >&2; exit 2 ;;
   esac
 done

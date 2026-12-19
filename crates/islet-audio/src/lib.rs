@@ -12,6 +12,7 @@ mod error;
 mod keywords;
 mod level;
 mod models;
+mod online_asr;
 mod online_tts;
 mod phonemize;
 mod probe;
@@ -23,14 +24,15 @@ mod voice;
 mod wake;
 mod worker_tts;
 
-pub use asr::{Transcriber, Transcript};
+pub use asr::{Transcriber, Transcript, list_asr_models};
 pub use config::{
-    AsrConfig, AudioConfig, HostChoice, InputConfig, Keyword, OfflineTtsProvider, OnlineTtsProvider, TtsConfig,
-    TtsMode, VadConfig, WakeConfig,
+    AsrConfig, AsrMode, AudioConfig, HostChoice, InputConfig, Keyword, OfflineTtsProvider, OnlineAsrProvider,
+    OnlineTtsProvider, TtsConfig, TtsMode, VadConfig, WakeConfig, default_models_dir,
 };
 pub use engine::{AudioEvent, Engine, EnrollEvent, Mode, Utterance, WakeTestEvent};
 pub use error::AudioError;
 pub use keywords::{KeywordCheck, check_keywords, label as keyword_label};
+pub use online_asr::{ElevenLabsAsr, GroqAsr, encode_wav_pcm16};
 pub use online_tts::{ElevenLabsTts, OnlineTts};
 pub use source::{AEC_SOURCE, Input, list_input_devices, read_wav};
 pub use spm::SpmModel;

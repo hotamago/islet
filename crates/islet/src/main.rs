@@ -317,12 +317,13 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool,
     let state_name = Arc::new(Mutex::new("idle".to_string()));
     let mic_paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-    // Cấu hình từ đánh thức hiệu lực (cài đặt trong cửa sổ cài đặt đè config.toml) cho engine và dịch vụ cài đặt.
+    // Cấu hình từ đánh thức và nhận dạng giọng nói hiệu lực (cài đặt trong cửa sổ cài đặt đè config.toml).
     let wake_cfg = settings::wake_settings(&cfg, Some(&store));
+    let (asr_cfg, _) = settings::asr_settings(&cfg, Some(&store));
     let (audio, wake) = if no_audio {
         (glue::no_audio(), Arc::new(glue::WakeControl::disabled(wake_cfg.base.clone(), wake_cfg.models_dir.clone())))
     } else {
-        glue::start_audio(&cfg, wav, &nlu, in_tx.clone(), ui_tx.clone(), &wake_cfg.effective)
+        glue::start_audio(&cfg, wav, &nlu, in_tx.clone(), ui_tx.clone(), &wake_cfg.effective, &asr_cfg)
     };
 
     let (tts_cfg, tts_models_dir) = settings::speech_settings(&cfg, Some(&store));

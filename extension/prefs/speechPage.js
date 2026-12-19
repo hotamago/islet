@@ -1,5 +1,8 @@
-// Trang "Giọng đọc" của cửa sổ cài đặt: chọn chế độ (Online dự phòng Offline / Chỉ Offline),
-// nhà cung cấp online (Edge Neural, ElevenLabs, Google Translate) và offline (VieNeu-TTS, Piper).
+// Trang "Giọng nói" của cửa sổ cài đặt:
+// - Nhận dạng giọng nói (ASR): Chỉ Offline (mặc định Zipformer VI, có thể chọn Whisper Base/Turbo)
+//   hoặc Online + Offline (Groq Whisper miễn phí, ElevenLabs Scribe).
+// - Giọng đọc (TTS): Online + Offline (Edge Neural mặc định, ElevenLabs, Google Translate)
+//   và Offline (VieNeu-TTS v3 Turbo mặc định, Piper nhẹ cho laptop).
 // Nhận SettingsClient qua tham số để test dựng được trang mà không cần lớp ExtensionPreferences.
 
 import Adw from 'gi://Adw';
@@ -8,6 +11,31 @@ import GObject from 'gi://GObject';
 import Gtk from 'gi://Gtk';
 
 import {setEntryText} from './client.js';
+
+const ASR_MODES = [
+    ['offline', 'Chỉ Offline'],
+    ['auto', 'Online + Offline'],
+];
+
+const ASR_ONLINE_PROVIDERS = [
+    ['groq', 'Groq Whisper (miễn phí)'],
+    ['elevenlabs', 'ElevenLabs Scribe'],
+];
+
+const ASR_LANGUAGES = [
+    ['vi', 'Tiếng Việt (vi)'],
+    ['', 'Tự động (mix Việt–Anh)'],
+];
+
+const GROQ_MODELS = [
+    ['whisper-large-v3-turbo', 'whisper-large-v3-turbo (nhanh)'],
+    ['whisper-large-v3', 'whisper-large-v3 (chính xác)'],
+];
+
+const ELEVEN_STT_MODELS = [
+    ['scribe_v2', 'scribe_v2 (mới nhất)'],
+    ['scribe_v1', 'scribe_v1'],
+];
 
 const MODES = [
     ['auto', 'Online + Offline'],
@@ -39,20 +67,100 @@ export const SpeechPage = GObject.registerClass(
 class SpeechPage extends Adw.PreferencesPage {
     _init(client) {
         super._init({
-            title: 'Giọng đọc',
+            title: 'Giọng nói',
             icon_name: 'audio-speakers-symbolic',
         });
 
         this._client = client;
+        this._asr = null;
+        this._asrModels = [];
         this._speech = null;
         this._piperModels = [];
         this._guard = false;
         this._loading = false;
         this._testRefreshId = 0;
 
-        // --- Nhóm Chế độ ---
+        // ==================== NHẬN DẠNG GIỌNG NÓI (ASR) ====================
+        this.asrGroup = new Adw.PreferencesGroup({
+            title: 'Nhận dạng giọng nói (ASR)',
+            description: 'Mặc định chạy cục bộ (Zipformer tiếng Việt). Nếu nói mix Việt–Anh hãy chọn Whisper hoặc ASR Online.',
+        });
+        this.add(this.asrGroup);
+
+        this.asrModeRow = new Adw.ComboRow({title: 'Chế độ nhận dạng'});
+        this.asrModeRow.set_model(Gtk.StringList.new(ASR_MODES.map(([, label]) => label)));
+        this.asrModeRow.connect('notify::selected', () => this._onAsrModeSelected());
+        this.asrGroup.add(this.asrModeRow);
+
+        this.asrOfflineModelRow = new Adw.ComboRow({
+            title: 'Model nhận dạng Offline',
+            subtitle: 'Thêm model mix Việt–Anh bằng: scripts/fetch-models.sh --whisper-base (hoặc --whisper-turbo)',
+        });
+        this.asrOfflineModelRow.connect('notify::selected', () => this._onAsrOfflineModelSelected());
+        this.asrGroup.add(this.asrOfflineModelRow);
+
+        this.asrLangRow = new Adw.ComboRow({title: 'Ngôn ngữ gợi ý'});
+        this.asrLangRow.set_model(Gtk.StringList.new(ASR_LANGUAGES.map(([, label]) => label)));
+        this.asrLangRow.connect('notify::selected', () => this._onAsrLangSelected());
+        this.asrGroup.add(this.asrLangRow);
+
+        this.asrOnlineGroup = new Adw.PreferencesGroup({
+            title: 'Nhận dạng Online',
+            description: 'Tự rơi về model Offline khi mất mạng, lỗi hoặc hết quota.',
+        });
+        this.add(this.asrOnlineGroup);
+
+        this.asrOnlineProviderRow = new Adw.ComboRow({title: 'Nhà cung cấp Online'});
+        this.asrOnlineProviderRow.set_model(Gtk.StringList.new(ASR_ONLINE_PROVIDERS.map(([, label]) => label)));
+        this.asrOnlineProviderRow.connect('notify::selected', () => this._onAsrProviderSelected());
+        this.asrOnlineGroup.add(this.asrOnlineProviderRow);
+
+        this.groqKeyRow = new Adw.PasswordEntryRow({title: 'API key Groq', visible: false});
+        this.groqKeyRow.set_show_apply_button(true);
+        this.groqKeyRow.connect('apply', () => this._onGroqKeyApply());
+        this.asrOnlineGroup.add(this.groqKeyRow);
+
+        this.groqKeyStatusRow = new Adw.ActionRow({
+            title: 'Trạng thái API key Groq',
+            subtitle: 'Chưa nhập',
+            visible: false,
+        });
+        this.groqClearKeyButton = new Gtk.Button({label: 'Xoá key', valign: Gtk.Align.CENTER});
+        this.groqClearKeyButton.add_css_class('destructive-action');
+        this.groqClearKeyButton.connect('clicked', () => this._onGroqClearKey());
+        this.groqKeyStatusRow.add_suffix(this.groqClearKeyButton);
+        this.asrOnlineGroup.add(this.groqKeyStatusRow);
+
+        this.groqModelRow = new Adw.ComboRow({title: 'Model Groq', visible: false});
+        this.groqModelRow.set_model(Gtk.StringList.new(GROQ_MODELS.map(([, label]) => label)));
+        this.groqModelRow.connect('notify::selected', () => this._onGroqModelSelected());
+        this.asrOnlineGroup.add(this.groqModelRow);
+
+        this.elevenSttModelRow = new Adw.ComboRow({title: 'Model ElevenLabs STT', visible: false});
+        this.elevenSttModelRow.set_model(Gtk.StringList.new(ELEVEN_STT_MODELS.map(([, label]) => label)));
+        this.elevenSttModelRow.connect('notify::selected', () => this._onElevenSttModelSelected());
+        this.asrOnlineGroup.add(this.elevenSttModelRow);
+
+        this.elevenSttKeyRow = new Adw.ActionRow({
+            title: 'Dùng chung API key ElevenLabs',
+            subtitle: 'Chưa nhập API key ElevenLabs',
+            visible: false,
+        });
+        this.asrOnlineGroup.add(this.elevenSttKeyRow);
+
+        this.asrErrorRow = new Adw.ActionRow({
+            title: 'Nhận dạng Online vừa lỗi (đang dự phòng Offline)',
+            visible: false,
+        });
+        this.asrErrorRow.add_prefix(new Gtk.Image({
+            icon_name: 'dialog-warning-symbolic',
+            valign: Gtk.Align.CENTER,
+        }));
+        this.asrOnlineGroup.add(this.asrErrorRow);
+
+        // ==================== GIỌNG ĐỌC (TTS) ====================
         this.modeGroup = new Adw.PreferencesGroup({
-            title: 'Chế độ',
+            title: 'Giọng đọc (TTS)',
             description: 'Tự động rơi về giọng Offline khi mất mạng, lỗi kết nối hoặc hết quota.',
         });
         this.add(this.modeGroup);
@@ -182,7 +290,7 @@ class SpeechPage extends Adw.PreferencesPage {
     }
 
     _updateDaemonUi(running) {
-        for (const group of [this.modeGroup, this.onlineGroup, this.offlineGroup])
+        for (const group of [this.asrGroup, this.asrOnlineGroup, this.modeGroup, this.onlineGroup, this.offlineGroup])
             group.sensitive = running;
     }
 
@@ -201,13 +309,144 @@ class SpeechPage extends Adw.PreferencesPage {
             this._updateDaemonUi(this._client.running);
             if (!this._client.running)
                 return;
-            const [speech] = await this._client.getSpeech();
+            const [[asr], [speech]] = await Promise.all([
+                this._client.getAsr(),
+                this._client.getSpeech(),
+            ]);
+            this._applyAsr(asr);
             this._applySpeech(speech);
         } catch (e) {
             this._toast(e.message);
         } finally {
             this._loading = false;
         }
+    }
+
+    _applyAsr(asr) {
+        this._asr = asr;
+        this._guard = true;
+
+        const modeIdx = ASR_MODES.findIndex(([v]) => v === asr.mode);
+        this.asrModeRow.set_selected(modeIdx >= 0 ? modeIdx : 0);
+        this.asrOnlineGroup.sensitive = this._client.running && asr.mode !== 'offline';
+
+        this._asrModels = asr.offline_models?.length
+            ? [...asr.offline_models]
+            : [asr.offline_model || 'asr-vi-int8-2025-04-20'];
+        this.asrOfflineModelRow.set_model(Gtk.StringList.new(this._asrModels));
+        const modelIdx = this._asrModels.indexOf(asr.offline_model);
+        this.asrOfflineModelRow.set_selected(modelIdx >= 0 ? modelIdx : 0);
+
+        const langIdx = ASR_LANGUAGES.findIndex(([v]) => v === (asr.language ?? 'vi'));
+        this.asrLangRow.set_selected(langIdx >= 0 ? langIdx : 0);
+
+        const provIdx = ASR_ONLINE_PROVIDERS.findIndex(([v]) => v === asr.online_provider);
+        this.asrOnlineProviderRow.set_selected(provIdx >= 0 ? provIdx : 0);
+
+        const isGroq = asr.online_provider === 'groq';
+        const isEl = asr.online_provider === 'elevenlabs';
+        this.groqKeyRow.visible = isGroq;
+        this.groqKeyStatusRow.visible = isGroq;
+        this.groqKeyStatusRow.subtitle = asr.groq_has_key
+            ? 'Đã lưu trong ~/.config/agent-secrets/groq.apikey'
+            : 'Chưa nhập (lấy key miễn phí tại console.groq.com)';
+        this.groqClearKeyButton.visible = !!asr.groq_has_key;
+        this.groqModelRow.visible = isGroq;
+        const groqIdx = GROQ_MODELS.findIndex(([v]) => v === asr.groq_model);
+        this.groqModelRow.set_selected(groqIdx >= 0 ? groqIdx : 0);
+
+        this.elevenSttModelRow.visible = isEl;
+        const elIdx = ELEVEN_STT_MODELS.findIndex(([v]) => v === asr.elevenlabs_model);
+        this.elevenSttModelRow.set_selected(elIdx >= 0 ? elIdx : 0);
+        this.elevenSttKeyRow.visible = isEl;
+        this.elevenSttKeyRow.subtitle = asr.elevenlabs_has_key
+            ? 'Đã lưu trong ~/.config/agent-secrets/elevenlabs.apikey (cần quyền speech_to_text)'
+            : 'Chưa nhập — hãy nhập API key ở mục Giọng đọc Online bên dưới';
+
+        const asrErr = (asr.online_error ?? '').trim();
+        this.asrErrorRow.visible = asr.mode !== 'offline' && !!asrErr;
+        this.asrErrorRow.subtitle = asrErr;
+
+        this._guard = false;
+    }
+
+    async _setAsr(changes) {
+        try {
+            const [asr] = await this._client.setAsr(changes);
+            this._applyAsr(asr);
+        } catch (e) {
+            this._toast(e.message);
+            if (this._asr)
+                this._applyAsr(this._asr);
+        }
+    }
+
+    async _onAsrModeSelected() {
+        if (this._guard)
+            return;
+        const entry = ASR_MODES[this.asrModeRow.get_selected()];
+        if (!entry || entry[0] === this._asr?.mode)
+            return;
+        await this._setAsr({mode: entry[0]});
+    }
+
+    async _onAsrOfflineModelSelected() {
+        if (this._guard)
+            return;
+        const model = this._asrModels[this.asrOfflineModelRow.get_selected()];
+        if (!model || model === this._asr?.offline_model)
+            return;
+        await this._setAsr({offline_model: model});
+    }
+
+    async _onAsrLangSelected() {
+        if (this._guard)
+            return;
+        const entry = ASR_LANGUAGES[this.asrLangRow.get_selected()];
+        if (!entry || entry[0] === (this._asr?.language ?? 'vi'))
+            return;
+        await this._setAsr({language: entry[0]});
+    }
+
+    async _onAsrProviderSelected() {
+        if (this._guard)
+            return;
+        const entry = ASR_ONLINE_PROVIDERS[this.asrOnlineProviderRow.get_selected()];
+        if (!entry || entry[0] === this._asr?.online_provider)
+            return;
+        await this._setAsr({online_provider: entry[0]});
+    }
+
+    async _onGroqKeyApply() {
+        const key = this.groqKeyRow.get_text().trim();
+        if (!key)
+            return;
+        await this._setAsr({groq_api_key: key});
+        setEntryText(this.groqKeyRow, '');
+        this._toast('Đã lưu API key Groq');
+    }
+
+    async _onGroqClearKey() {
+        await this._setAsr({groq_clear_key: true});
+        this._toast('Đã xoá API key Groq');
+    }
+
+    async _onGroqModelSelected() {
+        if (this._guard)
+            return;
+        const entry = GROQ_MODELS[this.groqModelRow.get_selected()];
+        if (!entry || entry[0] === this._asr?.groq_model)
+            return;
+        await this._setAsr({groq_model: entry[0]});
+    }
+
+    async _onElevenSttModelSelected() {
+        if (this._guard)
+            return;
+        const entry = ELEVEN_STT_MODELS[this.elevenSttModelRow.get_selected()];
+        if (!entry || entry[0] === this._asr?.elevenlabs_model)
+            return;
+        await this._setAsr({elevenlabs_model: entry[0]});
     }
 
     _applySpeech(speech) {
@@ -309,11 +548,14 @@ class SpeechPage extends Adw.PreferencesPage {
         await this._setSpeech({elevenlabs_api_key: key});
         setEntryText(this.elevenKeyRow, '');
         this._toast('Đã lưu API key ElevenLabs');
+        // Đồng bộ trạng thái dùng chung key với nhóm ElevenLabs Scribe.
+        this._reload();
     }
 
     async _onElevenClearKey() {
         await this._setSpeech({elevenlabs_clear_key: true});
         this._toast('Đã xoá API key ElevenLabs');
+        this._reload();
     }
 
     async _onElevenModelApply() {

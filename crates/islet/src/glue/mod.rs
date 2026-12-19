@@ -53,8 +53,9 @@ pub fn start_audio(
     inputs: UnboundedSender<Input>,
     ui: UnboundedSender<UiMsg>,
     wake: &WakeConfig,
+    asr: &islet_audio::AsrConfig,
 ) -> (Box<dyn AudioPort>, Arc<WakeControl>) {
-    match audio::start(cfg, wav, nlu, inputs.clone(), ui, wake) {
+    match audio::start(cfg, wav, nlu, inputs.clone(), ui, wake, asr) {
         Ok((a, w)) => (a, w),
         Err(e) => {
             tracing::error!("lớp âm thanh không chạy, chỉ dùng được phím tắt và gõ chữ: {e:#}");

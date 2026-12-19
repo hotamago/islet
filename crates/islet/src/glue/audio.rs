@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use islet_audio::{
-    AudioConfig, AudioEvent, Engine, EnrollEvent, EnrollStep, Input as Source, Keyword, KeywordCheck, Mode, WakeConfig,
-    WakeTestEvent,
+    AsrConfig, AudioConfig, AudioEvent, Engine, EnrollEvent, EnrollStep, Input as Source, Keyword, KeywordCheck, Mode,
+    WakeConfig, WakeTestEvent,
 };
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
@@ -138,6 +138,19 @@ impl WakeControl {
         }
     }
 
+    /// Áp cấu hình ASR mới ngay lúc chạy. Không có lớp âm thanh thì chỉ lưu, áp lúc daemon chạy lại.
+    pub fn apply_asr(&self, asr: &AsrConfig) -> Result<(), String> {
+        match &self.engine {
+            Some(engine) => engine.set_asr(asr.clone()).map_err(|e| e.to_string()),
+            None => Ok(()),
+        }
+    }
+
+    /// Lỗi ASR online gần nhất (nếu có).
+    pub fn last_asr_online_error(&self) -> Option<String> {
+        self.engine.as_ref().and_then(|e| e.last_asr_online_error())
+    }
+
     pub fn testing(&self) -> bool {
         self.lock().kind == Some(Kind::Test)
     }
@@ -262,11 +275,13 @@ pub fn start(
     inputs: UnboundedSender<Input>,
     ui: UnboundedSender<UiMsg>,
     wake: &WakeConfig,
+    asr: &AsrConfig,
 ) -> Result<(Box<dyn AudioPort>, Arc<WakeControl>)> {
     let mut acfg = audio_config(cfg)?;
     let base = acfg.wake.clone();
     let models_dir = acfg.models_dir.clone();
     acfg.wake = wake.clone();
+    acfg.asr = asr.clone();
     let source = match wav {
         Some(path) => Source::File { path, realtime: true },
         None => Source::Microphone,

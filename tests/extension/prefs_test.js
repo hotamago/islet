@@ -270,8 +270,15 @@ async function main() {
             agentPage.agentRow.get_selected() ===
                 agentPage._agents.findIndex(agent => agent.id === agentPage._agent?.agent));
 
-        // --- trang Giọng đọc ---
-        await waitFor(() => !!speechPage._speech, 5000);
+        // --- trang Giọng nói (ASR + TTS) ---
+        await waitFor(() => !!speechPage._asr && !!speechPage._speech, 5000);
+        check('mặc định nhận dạng là offline / groq / whisper-large-v3-turbo / vi',
+            speechPage._asr.mode === 'offline' &&
+            speechPage._asr.online_provider === 'groq' &&
+            speechPage._asr.groq_model === 'whisper-large-v3-turbo' &&
+            speechPage._asr.language === 'vi' &&
+            !speechPage.asrOnlineGroup.sensitive,
+            JSON.stringify(speechPage._asr));
         check('mặc định giọng đọc là auto / edge / Hoài My / vieneu / Trúc Ly',
             speechPage._speech.mode === 'auto' &&
             speechPage._speech.online_provider === 'edge' &&
@@ -281,6 +288,38 @@ async function main() {
             JSON.stringify(speechPage._speech));
         await sleep(2200);  // chờ toast của bước chọn agent không dùng được tan
         await savePagePng(window, speechPage, 'prefs-speech');
+
+        count = readCalls().length;
+        speechPage.asrModeRow.set_selected(1);
+        await waitFor(() => speechPage._asr?.mode === 'auto', 5000);
+        check('bật ASR Online + Offline mở khoá nhóm Nhận dạng Online', speechPage.asrOnlineGroup.sensitive);
+
+        count = readCalls().length;
+        speechPage.groqKeyRow.set_text('gsk-test-key');
+        speechPage.groqKeyRow.emit('apply');
+        await waitFor(() => speechPage._asr?.groq_has_key === true && speechPage.groqKeyRow.get_text() === '', 5000);
+        check('lưu API key Groq thành công',
+            callsSince(count, 'SetAsr')[0]?.args?.[0]?.groq_api_key === 'gsk-test-key');
+
+        count = readCalls().length;
+        speechPage.asrOnlineProviderRow.set_selected(1);
+        await waitFor(() => speechPage._asr?.online_provider === 'elevenlabs', 5000);
+        check('chọn ElevenLabs Scribe hiện model STT', speechPage.elevenSttModelRow.visible);
+
+        count = readCalls().length;
+        speechPage.asrLangRow.set_selected(1);
+        await waitFor(() => speechPage._asr?.language === '', 5000);
+        check('chọn ngôn ngữ Tự động (mix Việt–Anh)', true);
+
+        count = readCalls().length;
+        speechPage.asrOfflineModelRow.set_selected(1);
+        await waitFor(() => speechPage._asr?.offline_model === 'asr-whisper-base', 5000);
+        check('đổi model offline sang asr-whisper-base', true);
+
+        count = readCalls().length;
+        speechPage.asrModeRow.set_selected(0);
+        await waitFor(() => speechPage._asr?.mode === 'offline', 5000);
+        check('chọn lại Chỉ Offline khoá nhóm Nhận dạng Online', !speechPage.asrOnlineGroup.sensitive);
 
         count = readCalls().length;
         speechPage.onlineProviderRow.set_selected(1);

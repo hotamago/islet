@@ -9,7 +9,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use islet_audio::{
-    AudioConfig, Keyword, KeywordCheck, OfflineTtsProvider, OnlineTtsProvider, TtsConfig, TtsMode, WakeConfig,
+    AsrConfig, AsrMode, AudioConfig, Keyword, KeywordCheck, OfflineTtsProvider, OnlineAsrProvider, OnlineTtsProvider,
+    TtsConfig, TtsMode, WakeConfig,
 };
 use zbus::fdo;
 use zbus::{OwnedVariant, Variant};
@@ -43,6 +44,14 @@ pub const SPEECH_OFFLINE_PROVIDER: &str = "speech.offline_provider";
 pub const SPEECH_VIENEU_VOICE: &str = "speech.vieneu_voice";
 pub const SPEECH_PIPER_MODEL: &str = "speech.piper_model";
 
+/// Khoá nhận dạng giọng nói (ASR) trong bảng `setting`.
+pub const ASR_MODE: &str = "asr.mode";
+pub const ASR_ONLINE_PROVIDER: &str = "asr.online_provider";
+pub const ASR_GROQ_MODEL: &str = "asr.groq_model";
+pub const ASR_ELEVENLABS_MODEL: &str = "asr.elevenlabs_model";
+pub const ASR_LANGUAGE: &str = "asr.language";
+pub const ASR_OFFLINE_MODEL: &str = "asr.offline_model";
+
 pub const DEFAULT_TEST_SPEECH: &str = "Xin chào anh, tôi là trợ lý giọng nói Islet.";
 pub const EDGE_VOICES: &[(&str, &str)] =
     &[("vi-VN-HoaiMyNeural", "Hoài My (Nữ)"), ("vi-VN-NamMinhNeural", "Nam Minh (Nam)")];
@@ -51,6 +60,11 @@ pub const VIENEU_VOICES: &[(&str, &str)] = &[("Trúc Ly", "Trúc Ly (Nữ Bắc)
 /// Đường dẫn file chứa API key ElevenLabs (quyền thư mục 700, file 600).
 pub fn elevenlabs_key_path() -> PathBuf {
     home().join(".config/agent-secrets/elevenlabs.apikey")
+}
+
+/// Đường dẫn file chứa API key Groq (quyền thư mục 700, file 600).
+pub fn groq_key_path() -> PathBuf {
+    home().join(".config/agent-secrets/groq.apikey")
 }
 
 pub fn read_secret_at(path: &std::path::Path) -> Option<String> {
@@ -75,6 +89,114 @@ pub fn delete_secret_at(path: &std::path::Path) -> std::io::Result<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(e),
     }
+}
+
+/// Thông tin trả về từ `GetAsr`/`SetAsr`. Không bao giờ trả giá trị API key.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AsrInfo {
+    pub mode: String,
+    pub online_provider: String,
+    pub groq_model: String,
+    pub groq_has_key: bool,
+    pub elevenlabs_model: String,
+    pub elevenlabs_has_key: bool,
+    pub language: String,
+    pub offline_model: String,
+    pub offline_models: Vec<String>,
+    pub online_error: String,
+}
+
+fn asr_mode_str(m: AsrMode) -> &'static str {
+    match m {
+        AsrMode::Auto => "auto",
+        AsrMode::Online => "online",
+        AsrMode::Offline => "offline",
+    }
+}
+
+fn parse_asr_mode(s: &str) -> Option<AsrMode> {
+    match s {
+        "auto" => Some(AsrMode::Auto),
+        "online" => Some(AsrMode::Online),
+        "offline" => Some(AsrMode::Offline),
+        _ => None,
+    }
+}
+
+fn asr_provider_str(p: OnlineAsrProvider) -> &'static str {
+    match p {
+        OnlineAsrProvider::Groq => "groq",
+        OnlineAsrProvider::Elevenlabs => "elevenlabs",
+    }
+}
+
+fn parse_asr_provider(s: &str) -> Option<OnlineAsrProvider> {
+    match s {
+        "groq" => Some(OnlineAsrProvider::Groq),
+        "elevenlabs" => Some(OnlineAsrProvider::Elevenlabs),
+        _ => None,
+    }
+}
+
+/// Tính `(AsrConfig hiệu lực, models_dir)` từ `config.toml`, bảng `setting` và file secret Groq/ElevenLabs.
+pub fn asr_settings(cfg: &Config, store: Option<&Store>) -> (AsrConfig, PathBuf) {
+    asr_settings_with_key_paths(cfg, store, &groq_key_path(), &elevenlabs_key_path())
+}
+
+pub fn asr_settings_with_key_paths(
+    cfg: &Config,
+    store: Option<&Store>,
+    groq_path: &std::path::Path,
+    eleven_path: &std::path::Path,
+) -> (AsrConfig, PathBuf) {
+    let acfg = match crate::glue::audio::audio_config(cfg) {
+        Ok(a) => a,
+        Err(e) => {
+            tracing::warn!("mục [audio] sai, dùng mặc định cho nhận dạng giọng nói: {e:#}");
+            AudioConfig::default()
+        }
+    };
+    let mut asr = acfg.asr;
+    let models_dir = acfg.models_dir;
+    if let Some(store) = store {
+        let get = |k: &str| store.setting(k).ok().flatten().and_then(|v| v.as_str().map(str::to_owned));
+        if let Some(m) = get(ASR_MODE).and_then(|s| parse_asr_mode(&s)) {
+            asr.mode = m;
+        }
+        if let Some(p) = get(ASR_ONLINE_PROVIDER).and_then(|s| parse_asr_provider(&s)) {
+            asr.online_provider = p;
+        }
+        if let Some(v) = get(ASR_GROQ_MODEL).filter(|s| !s.trim().is_empty()) {
+            asr.groq_model = v;
+        }
+        if let Some(v) = get(ASR_ELEVENLABS_MODEL).filter(|s| !s.trim().is_empty()) {
+            asr.elevenlabs_model = v;
+        }
+        if let Some(v) = get(ASR_LANGUAGE) {
+            asr.language = v;
+        }
+        if let Some(v) = get(ASR_OFFLINE_MODEL).filter(|s| !s.trim().is_empty()) {
+            asr.model = v;
+        }
+    }
+    asr.groq_api_key = read_secret_at(groq_path);
+    asr.elevenlabs_api_key = read_secret_at(eleven_path);
+    (asr, models_dir)
+}
+
+pub fn asr_map(info: &AsrInfo) -> Result<HashMap<String, OwnedVariant>, SettingsError> {
+    let mut map = HashMap::new();
+    map.insert("mode".to_owned(), owned(info.mode.clone())?);
+    map.insert("online_provider".to_owned(), owned(info.online_provider.clone())?);
+    map.insert("groq_model".to_owned(), owned(info.groq_model.clone())?);
+    map.insert("groq_has_key".to_owned(), OwnedVariant::from(info.groq_has_key));
+    map.insert("elevenlabs_model".to_owned(), owned(info.elevenlabs_model.clone())?);
+    map.insert("elevenlabs_has_key".to_owned(), OwnedVariant::from(info.elevenlabs_has_key));
+    map.insert("language".to_owned(), owned(info.language.clone())?);
+    map.insert("offline_model".to_owned(), owned(info.offline_model.clone())?);
+    map.insert("offline_models".to_owned(), owned(info.offline_models.clone())?);
+    map.insert("online_error".to_owned(), owned(info.online_error.clone())?);
+    Ok(map)
 }
 
 /// Thông tin trả về từ `GetSpeech`/`SetSpeech`. Không bao giờ trả giá trị API key.
@@ -428,6 +550,7 @@ pub struct SettingsService {
     wake: Arc<WakeControl>,
     speech: Arc<SpeechControl>,
     key_path: PathBuf,
+    groq_key_path: PathBuf,
     /// Trạng thái lõi, để `StartWakeTest` và `TestSpeech` báo `Busy` khi không phải `idle`.
     state: Arc<Mutex<String>>,
 }
@@ -440,7 +563,112 @@ impl SettingsService {
         speech: Arc<SpeechControl>,
         state: Arc<Mutex<String>>,
     ) -> Self {
-        Self { cfg, store, wake, speech, key_path: elevenlabs_key_path(), state }
+        Self { cfg, store, wake, speech, key_path: elevenlabs_key_path(), groq_key_path: groq_key_path(), state }
+    }
+
+    pub fn get_asr(&self) -> AsrInfo {
+        let (asr, models_dir) =
+            asr_settings_with_key_paths(&self.cfg, Some(&self.store), &self.groq_key_path, &self.key_path);
+        AsrInfo {
+            mode: asr_mode_str(asr.mode).to_owned(),
+            online_provider: asr_provider_str(asr.online_provider).to_owned(),
+            groq_model: asr.groq_model.clone(),
+            groq_has_key: asr.groq_api_key.is_some(),
+            elevenlabs_model: asr.elevenlabs_model.clone(),
+            elevenlabs_has_key: asr.elevenlabs_api_key.is_some(),
+            language: asr.language.clone(),
+            offline_model: asr.model.clone(),
+            offline_models: islet_audio::list_asr_models(&models_dir),
+            online_error: self.wake.last_asr_online_error().unwrap_or_default(),
+        }
+    }
+
+    pub fn set_asr(&self, changes: &HashMap<String, OwnedVariant>) -> Result<AsrInfo, SettingsError> {
+        let str_of = |v: &OwnedVariant, k: &str| {
+            String::try_from(v.clone()).map_err(|_| SettingsError::invalid(format!("{k} phải là chuỗi")))
+        };
+        let mut mode = None;
+        let mut online_provider = None;
+        let mut groq_model = None;
+        let mut groq_api_key = None;
+        let mut groq_clear_key = false;
+        let mut elevenlabs_model = None;
+        let mut language = None;
+        let mut offline_model = None;
+
+        let (_, models_dir) =
+            asr_settings_with_key_paths(&self.cfg, Some(&self.store), &self.groq_key_path, &self.key_path);
+
+        for (key, value) in changes {
+            match key.as_str() {
+                "mode" => {
+                    let s = str_of(value, key)?;
+                    if parse_asr_mode(&s).is_none() {
+                        return Err(SettingsError::invalid(format!("mode không hợp lệ: {s}")));
+                    }
+                    mode = Some(s);
+                }
+                "online_provider" => {
+                    let s = str_of(value, key)?;
+                    if parse_asr_provider(&s).is_none() {
+                        return Err(SettingsError::invalid(format!("online_provider không hợp lệ: {s}")));
+                    }
+                    online_provider = Some(s);
+                }
+                "groq_model" => groq_model = Some(str_of(value, key)?.trim().to_owned()),
+                "groq_api_key" => groq_api_key = Some(str_of(value, key)?.trim().to_owned()),
+                "groq_clear_key" => {
+                    groq_clear_key = bool::try_from(value.clone())
+                        .map_err(|_| SettingsError::invalid("groq_clear_key phải là true hoặc false"))?;
+                }
+                "elevenlabs_model" => elevenlabs_model = Some(str_of(value, key)?.trim().to_owned()),
+                "language" => {
+                    let s = str_of(value, key)?.trim().to_owned();
+                    if !matches!(s.as_str(), "" | "vi" | "en") {
+                        return Err(SettingsError::invalid(format!("language không hợp lệ: {s}")));
+                    }
+                    language = Some(s);
+                }
+                "offline_model" => {
+                    let s = str_of(value, key)?.trim().to_owned();
+                    let valid = islet_audio::list_asr_models(&models_dir);
+                    if s.is_empty() || (!valid.is_empty() && !valid.contains(&s)) {
+                        return Err(SettingsError::invalid(format!("offline_model không hợp lệ: {s}")));
+                    }
+                    offline_model = Some(s);
+                }
+                other => return Err(SettingsError::invalid(format!("khoá lạ trong changes: {other}"))),
+            }
+        }
+
+        if groq_clear_key {
+            delete_secret_at(&self.groq_key_path)
+                .map_err(|e| SettingsError::failed(format!("xoá API key Groq: {e}")))?;
+        } else if let Some(key) = groq_api_key.filter(|k| !k.is_empty()) {
+            write_secret_at(&self.groq_key_path, &key)
+                .map_err(|e| SettingsError::failed(format!("lưu API key Groq: {e}")))?;
+        }
+
+        let save_opt = |k: &str, v: Option<String>, allow_empty: bool| -> Result<(), SettingsError> {
+            if let Some(val) = v {
+                if val.is_empty() && !allow_empty {
+                    self.store.delete_setting(k).map_err(db_error)?;
+                } else {
+                    self.store.set_setting(k, &serde_json::json!(val)).map_err(db_error)?;
+                }
+            }
+            Ok(())
+        };
+        save_opt(ASR_MODE, mode, false)?;
+        save_opt(ASR_ONLINE_PROVIDER, online_provider, false)?;
+        save_opt(ASR_GROQ_MODEL, groq_model, false)?;
+        save_opt(ASR_ELEVENLABS_MODEL, elevenlabs_model, false)?;
+        save_opt(ASR_LANGUAGE, language, true)?;
+        save_opt(ASR_OFFLINE_MODEL, offline_model, false)?;
+
+        let (asr, _) = asr_settings_with_key_paths(&self.cfg, Some(&self.store), &self.groq_key_path, &self.key_path);
+        self.wake.apply_asr(&asr).map_err(SettingsError::failed)?;
+        Ok(self.get_asr())
     }
 
     pub fn get_speech(&self) -> SpeechInfo {
@@ -1178,6 +1406,45 @@ mod tests {
         let info = svc.set_speech(&changes(&[("elevenlabs_clear_key", OwnedVariant::from(true))])).unwrap();
         assert!(!info.elevenlabs_has_key);
         assert!(!svc.key_path.exists());
+    }
+
+    #[test]
+    fn asr_settings_validate_and_store_groq_key_safely() {
+        let model = ModelDir::new();
+        let cfg = model.config();
+        let store = Arc::new(Store::open_in_memory().unwrap());
+        let mut svc = service(&cfg, &store);
+        svc.groq_key_path = model.0.join("secrets/groq.apikey");
+        svc.key_path = model.0.join("secrets/elevenlabs.apikey");
+
+        let info = svc.get_asr();
+        assert_eq!(info.mode, "offline");
+        assert_eq!(info.online_provider, "groq");
+        assert_eq!(info.groq_model, "whisper-large-v3-turbo");
+        assert_eq!(info.elevenlabs_model, "scribe_v2");
+        assert_eq!(info.language, "vi");
+        assert!(!info.groq_has_key);
+
+        let info = svc
+            .set_asr(&changes(&[
+                ("mode", owned("auto".to_owned()).unwrap()),
+                ("groq_api_key", owned("gsk-secret-123".to_owned()).unwrap()),
+                ("groq_model", owned("whisper-large-v3".to_owned()).unwrap()),
+                ("language", owned(String::new()).unwrap()),
+            ]))
+            .unwrap();
+        assert_eq!(info.mode, "auto");
+        assert!(info.groq_has_key);
+        assert_eq!(info.groq_model, "whisper-large-v3");
+        assert_eq!(info.language, "");
+        assert!(store.setting("asr.groq_api_key").unwrap().is_none());
+
+        let err = svc.set_asr(&changes(&[("online_provider", owned("bad".to_owned()).unwrap())])).unwrap_err();
+        assert_eq!(err_name(&err), "org.freedesktop.DBus.Error.InvalidArgs");
+
+        let info = svc.set_asr(&changes(&[("groq_clear_key", OwnedVariant::from(true))])).unwrap();
+        assert!(!info.groq_has_key);
+        assert!(!svc.groq_key_path.exists());
     }
 
     #[test]

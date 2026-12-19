@@ -19,10 +19,25 @@ pub struct AudioConfig {
     pub level_hz: u32,
 }
 
+/// Thư mục model mặc định: ưu tiên `/data/ai/islet/models` nếu đã tồn tại, ngược lại `~/.local/share/islet/models`.
+pub fn default_models_dir() -> PathBuf {
+    let data = PathBuf::from("/data/ai/islet/models");
+    if data.exists() {
+        return data;
+    }
+    if let Some(xdg) = std::env::var_os("XDG_DATA_HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(xdg).join("islet/models");
+    }
+    if let Some(home) = std::env::var_os("HOME").filter(|s| !s.is_empty()) {
+        return PathBuf::from(home).join(".local/share/islet/models");
+    }
+    data
+}
+
 impl Default for AudioConfig {
     fn default() -> Self {
         Self {
-            models_dir: PathBuf::from("/data/ai/islet/models"),
+            models_dir: default_models_dir(),
             input: InputConfig::default(),
             wake: WakeConfig::default(),
             vad: VadConfig::default(),
@@ -173,13 +188,55 @@ impl Default for VadConfig {
     }
 }
 
-/// Nhận dạng tiếng Việt.
+/// Chế độ nhận dạng giọng nói: mặc định `offline` (chạy cục bộ bằng sherpa-onnx).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AsrMode {
+    Auto,
+    Online,
+    #[default]
+    Offline,
+}
+
+/// Nhà cung cấp nhận dạng giọng nói trực tuyến.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OnlineAsrProvider {
+    #[default]
+    Groq,
+    Elevenlabs,
+}
+
+/// Nhận dạng tiếng Việt (và mix Việt–Anh với Whisper hoặc ASR online).
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct AsrConfig {
+    /// `offline` (mặc định), `auto` (online dự phòng offline), hoặc `online`.
+    pub mode: AsrMode,
+    /// Nhà cung cấp online: `groq` (Whisper miễn phí) hoặc `elevenlabs` (Scribe).
+    pub online_provider: OnlineAsrProvider,
+    /// Model Groq Whisper (`whisper-large-v3-turbo`, `whisper-large-v3`).
+    pub groq_model: String,
+    /// Đường dẫn Groq tuỳ chỉnh (dùng khi thử bằng mock server).
+    pub groq_url: Option<String>,
+    /// API key Groq: nạp từ `~/.config/agent-secrets/groq.apikey`, không đọc/ghi trong TOML.
+    #[serde(skip)]
+    pub groq_api_key: Option<String>,
+    /// Model ElevenLabs Speech-to-Text (`scribe_v2`, `scribe_v1`).
+    pub elevenlabs_model: String,
+    /// Đường dẫn gốc ElevenLabs tuỳ chỉnh (dùng khi thử bằng mock server).
+    pub elevenlabs_url: Option<String>,
+    /// API key ElevenLabs: dùng chung `~/.config/agent-secrets/elevenlabs.apikey`, không đọc/ghi trong TOML.
+    #[serde(skip)]
+    pub elevenlabs_api_key: Option<String>,
+    /// Gợi ý ngôn ngữ cho Whisper/online (`"vi"` mặc định; rỗng để tự phát hiện mix Việt–Anh).
+    pub language: String,
+    /// Thời gian chờ mỗi yêu cầu ASR online (ms).
+    pub online_timeout_ms: u64,
+    /// Thư mục model offline trong `models_dir` (hỗ trợ cả Zipformer transducer và Whisper ONNX).
     pub model: String,
     pub num_threads: i32,
-    /// Điểm cộng cho cụm từ trong danh sách hotword (từ vựng câu mẫu). 0 thì tắt hotword.
+    /// Điểm cộng cho cụm từ trong danh sách hotword (chỉ Zipformer). 0 thì tắt hotword.
     pub hotwords_score: f32,
     /// Bỏ model ASR khỏi RAM sau chừng này giây không dùng (khoảng 140 MB); lần gọi sau nạp lại mất ~0,5 s,
     /// làm trong lúc người dùng còn đang nói. 0 thì nạp sẵn lúc khởi động và giữ luôn.
@@ -188,7 +245,22 @@ pub struct AsrConfig {
 
 impl Default for AsrConfig {
     fn default() -> Self {
-        Self { model: "asr-vi-int8-2025-04-20".into(), num_threads: 2, hotwords_score: 1.5, unload_after_s: 300 }
+        Self {
+            mode: AsrMode::Offline,
+            online_provider: OnlineAsrProvider::Groq,
+            groq_model: "whisper-large-v3-turbo".into(),
+            groq_url: None,
+            groq_api_key: None,
+            elevenlabs_model: "scribe_v2".into(),
+            elevenlabs_url: None,
+            elevenlabs_api_key: None,
+            language: "vi".into(),
+            online_timeout_ms: 8000,
+            model: "asr-vi-int8-2025-04-20".into(),
+            num_threads: 2,
+            hotwords_score: 1.5,
+            unload_after_s: 300,
+        }
     }
 }
 

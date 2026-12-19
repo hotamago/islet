@@ -35,6 +35,11 @@ XML = """
     </method>
     <signal name="AgentChanged"><arg type="a{sv}" name="agent"/></signal>
     <method name="GetWake"><arg type="a{sv}" name="wake" direction="out"/></method>
+    <method name="GetAsr"><arg type="a{sv}" name="asr" direction="out"/></method>
+    <method name="SetAsr">
+      <arg type="a{sv}" name="changes" direction="in"/>
+      <arg type="a{sv}" name="asr" direction="out"/>
+    </method>
     <method name="GetSpeech"><arg type="a{sv}" name="speech" direction="out"/></method>
     <method name="SetSpeech">
       <arg type="a{sv}" name="changes" direction="in"/>
@@ -136,6 +141,18 @@ class Daemon:
         self.effort = ""
         self.session = SESSIONS[0][0]
         self.yolo = False
+        self.asr = {
+            "mode": "offline",
+            "online_provider": "groq",
+            "groq_model": "whisper-large-v3-turbo",
+            "groq_has_key": False,
+            "elevenlabs_model": "scribe_v2",
+            "elevenlabs_has_key": False,
+            "language": "vi",
+            "offline_model": "asr-vi-int8-2025-04-20",
+            "offline_models": ["asr-vi-int8-2025-04-20", "asr-whisper-base"],
+            "online_error": "",
+        }
         self.speech = {
             "mode": "auto",
             "online_provider": "edge",
@@ -206,6 +223,10 @@ class Daemon:
             return "(a{sv})", [self._set_agent(args[0])]
         if method == "GetWake":
             return "(a{sv})", [self._wake_dict()]
+        if method == "GetAsr":
+            return "(a{sv})", [self._asr_dict()]
+        if method == "SetAsr":
+            return "(a{sv})", [self._set_asr(args[0])]
         if method == "GetSpeech":
             return "(a{sv})", [self._speech_dict()]
         if method == "SetSpeech":
@@ -252,6 +273,31 @@ class Daemon:
             "effort": GLib.Variant("s", self.effort),
             "custom_model": GLib.Variant("b", self.agent == "claude"),
         }
+
+    def _asr_dict(self) -> dict:
+        a = self.asr
+        return {
+            "mode": GLib.Variant("s", a["mode"]),
+            "online_provider": GLib.Variant("s", a["online_provider"]),
+            "groq_model": GLib.Variant("s", a["groq_model"]),
+            "groq_has_key": GLib.Variant("b", a["groq_has_key"]),
+            "elevenlabs_model": GLib.Variant("s", a["elevenlabs_model"]),
+            "elevenlabs_has_key": GLib.Variant("b", a["elevenlabs_has_key"]),
+            "language": GLib.Variant("s", a["language"]),
+            "offline_model": GLib.Variant("s", a["offline_model"]),
+            "offline_models": GLib.Variant("as", a["offline_models"]),
+            "online_error": GLib.Variant("s", a["online_error"]),
+        }
+
+    def _set_asr(self, changes: dict) -> dict:
+        if changes.get("groq_clear_key"):
+            self.asr["groq_has_key"] = False
+        elif changes.get("groq_api_key"):
+            self.asr["groq_has_key"] = True
+        for key in ("mode", "online_provider", "groq_model", "elevenlabs_model", "language", "offline_model"):
+            if key in changes:
+                self.asr[key] = changes[key]
+        return self._asr_dict()
 
     def _speech_dict(self) -> dict:
         s = self.speech
