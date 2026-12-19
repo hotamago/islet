@@ -28,6 +28,12 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 - Lớp 2 không còn chỉ Claude: câu chữ người dùng thấy dùng tên agent đang dùng ("Gửi omp…", "omp xin dùng …").
 - Bảng `claude_session` chuyển thành `agent_session` (mỗi agent một phiên ghim); `islet session show|pin|new` nhận `--agent <id>`.
 
+### Sửa
+
+- Gọi lại vì chưa thấy hòn đảo ("hây nê cô" lần hai) không còn bị coi là câu lệnh và gửi Claude: câu chỉ gồm lời gọi (intent `Recall`, builtin `recall`) thì hòn đảo nghe tiếp.
+- Từ đánh thức báo trễ bất thường (quá 1,5 s sau cuối từ khoá) thì không đổ lại phần âm thanh cũ vào câu lệnh; log `warn` kèm độ trễ, log debug ghi mốc thời gian của KWS để tìm nguyên nhân.
+- Lâu không dùng (ASR đã bỏ khỏi RAM), lần gọi đầu nạp lại ASR ở luồng riêng: sóng âm và cắt câu không còn đứng khoảng 1,4 s.
+
 ## [0.1.0] - 2026-12-19
 
 ### Thêm

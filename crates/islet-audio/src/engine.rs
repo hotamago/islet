@@ -273,7 +273,7 @@ impl Core {
         match mode {
             Mode::Listen => self.begin_listen(None),
             Mode::Barge => {
-                self.ensure_asr();
+                self.asr.prefetch(self.pos);
                 self.vad.reset();
             }
             Mode::WaitWake | Mode::Paused => {}
@@ -289,8 +289,9 @@ impl Core {
 
     /// Bắt đầu nghe một câu. `from`: vị trí mẫu bắt đầu lấy (cuối từ đánh thức); không có thì lùi `pre_roll`.
     fn begin_listen(&mut self, from: Option<u64>) {
-        // Nạp ASR (nếu đã bỏ khỏi RAM) trước khi cắt câu; âm thanh đến trong lúc nạp chờ trong hàng đợi.
-        self.ensure_asr();
+        // ASR đã bỏ khỏi RAM thì nạp ở luồng riêng (khoảng 1,4 s): luồng này vẫn cắt câu và phát mức âm trong lúc đó,
+        // tới cuối câu đầu tiên mới cần ASR.
+        self.asr.prefetch(self.pos);
         self.vad.reset();
         self.level.reset();
         self.speech_seen = false;
@@ -324,7 +325,14 @@ impl Core {
             self.emit(AudioEvent::Wake { keyword: hit.keyword });
             let was = self.mode;
             self.mode = Mode::Listen;
-            self.begin_listen(Some(hit.end_sample));
+            let from = replay_from(hit.end_sample, self.pos);
+            if from != hit.end_sample {
+                tracing::warn!(
+                    lag_ms = (self.pos - hit.end_sample) * 1000 / u64::from(SAMPLE_RATE),
+                    "từ đánh thức báo trễ bất thường, không đổ lại âm thanh trước lúc báo"
+                );
+            }
+            self.begin_listen(Some(from));
             if was != Mode::Listen {
                 self.emit(AudioEvent::ModeChanged(Mode::Listen));
             }
@@ -511,6 +519,16 @@ impl Core {
     }
 }
 
+/// Trễ tối đa từ cuối từ đánh thức tới lúc KWS báo mà vẫn đổ lại phần nói sau từ khoá. Trễ thường 0,2–0,7 s.
+const MAX_WAKE_LAG: u64 = SAMPLE_RATE as u64 * 3 / 2;
+
+/// Vị trí bắt đầu nghe sau từ đánh thức. Thường là cuối từ khoá, để giữ câu lệnh nói liền sau nó. KWS báo trễ quá
+/// `MAX_WAKE_LAG` thì mốc đó không đáng tin, và phần đổ lại thường là lần gọi lặp lại chứ không phải câu lệnh: bắt
+/// đầu từ lúc báo.
+fn replay_from(end_sample: u64, pos: u64) -> u64 {
+    if pos.saturating_sub(end_sample) > MAX_WAKE_LAG { pos } else { end_sample }
+}
+
 const REOPEN_EVERY: Duration = Duration::from_secs(2);
 /// Số mẫu đưa vào KWS khi cổng VAD vừa mở.
 const GATE_BACKLOG: u32 = SAMPLE_RATE;
@@ -618,6 +636,8 @@ struct LazyAsr {
     cfg: AsrConfig,
     models_dir: PathBuf,
     inner: Option<Transcriber>,
+    /// Lần nạp đang chạy ở luồng riêng (`prefetch`).
+    loading: Option<std::sync::mpsc::Receiver<Result<Transcriber, AudioError>>>,
     hotwords: Vec<String>,
     last_use: u64,
     /// Số mẫu không dùng thì bỏ; `None` là giữ luôn.
@@ -630,6 +650,7 @@ impl LazyAsr {
             cfg: cfg.clone(),
             models_dir: models_dir.to_path_buf(),
             inner: None,
+            loading: None,
             hotwords: Vec::new(),
             last_use: 0,
             unload_after: (cfg.unload_after_s > 0).then(|| u64::from(cfg.unload_after_s) * u64::from(SAMPLE_RATE)),
@@ -643,14 +664,64 @@ impl LazyAsr {
         Ok(me)
     }
 
+    /// Bắt đầu nạp ở luồng riêng nếu chưa có; không chờ. Không tạo được luồng thì `ensure` nạp tại chỗ.
+    fn prefetch(&mut self, pos: u64) {
+        self.last_use = pos;
+        if self.inner.is_some() || self.loading.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (cfg, dir) = (self.cfg.clone(), self.models_dir.clone());
+        let spawned = thread::Builder::new().name("islet-asr-load".into()).spawn(move || {
+            let t0 = Instant::now();
+            let t = Transcriber::new(&cfg, &dir);
+            tracing::debug!(ms = t0.elapsed().as_millis() as u64, ok = t.is_ok(), "đã nạp ASR ở luồng riêng");
+            let _ = tx.send(t);
+        });
+        match spawned {
+            Ok(_) => self.loading = Some(rx),
+            Err(e) => tracing::warn!("không tạo được luồng nạp ASR: {e}"),
+        }
+    }
+
+    /// Nhận bản đã nạp xong ở luồng riêng (không chờ).
+    fn poll(&mut self) {
+        let Some(rx) = &self.loading else { return };
+        match rx.try_recv() {
+            Ok(Ok(t)) => {
+                self.loading = None;
+                self.adopt(t);
+            }
+            Ok(Err(e)) => {
+                // `ensure` sẽ nạp lại tại chỗ và báo lỗi cho lõi.
+                tracing::debug!("nạp ASR ở luồng riêng lỗi: {e}");
+                self.loading = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => self.loading = None,
+        }
+    }
+
+    fn adopt(&mut self, mut t: Transcriber) {
+        t.set_hotwords(&self.hotwords);
+        self.inner = Some(t);
+    }
+
     fn ensure(&mut self, pos: u64) -> Result<&Transcriber, AudioError> {
         self.last_use = pos;
         if self.inner.is_none() {
-            let t0 = Instant::now();
-            let mut t = Transcriber::new(&self.cfg, &self.models_dir)?;
-            t.set_hotwords(&self.hotwords);
-            tracing::debug!(ms = t0.elapsed().as_millis() as u64, "đã nạp ASR");
-            self.inner = Some(t);
+            // Đang nạp ở luồng riêng thì chờ nó xong; lỗi hay luồng chết thì nạp tại chỗ.
+            let loaded = self.loading.take().and_then(|rx| rx.recv().ok()).and_then(Result::ok);
+            let t = match loaded {
+                Some(t) => t,
+                None => {
+                    let t0 = Instant::now();
+                    let t = Transcriber::new(&self.cfg, &self.models_dir)?;
+                    tracing::debug!(ms = t0.elapsed().as_millis() as u64, "đã nạp ASR");
+                    t
+                }
+            };
+            self.adopt(t);
         }
         Ok(self.inner.as_ref().expect("vừa nạp"))
     }
@@ -663,6 +734,8 @@ impl LazyAsr {
     }
 
     fn maybe_unload(&mut self, pos: u64) {
+        // Bản nạp sẵn mà chưa dùng tới (không ai nói) vào `inner` để được bỏ theo hạn như thường.
+        self.poll();
         if let Some(after) = self.unload_after
             && self.inner.is_some()
             && pos.saturating_sub(self.last_use) >= after
@@ -675,5 +748,22 @@ impl LazyAsr {
             }
             tracing::debug!("đã bỏ ASR khỏi RAM");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn replay_starts_after_the_keyword_unless_the_hit_is_stale() {
+        let s = u64::from(SAMPLE_RATE);
+        // Trễ thường: giữ phần nói liền sau từ khoá.
+        assert_eq!(replay_from(10 * s, 10 * s + s / 3), 10 * s);
+        assert_eq!(replay_from(10 * s, 10 * s + MAX_WAKE_LAG), 10 * s);
+        // Ca trong log 19/12: báo trễ 3,43 s, phần đổ lại là lần gọi lặp lại.
+        assert_eq!(replay_from(6_996_319, 7_051_200), 7_051_200);
+        // Mốc cuối từ khoá bị giới hạn bằng vị trí hiện tại.
+        assert_eq!(replay_from(5 * s, 5 * s), 5 * s);
     }
 }

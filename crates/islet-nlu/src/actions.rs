@@ -10,7 +10,7 @@ use serde::Deserialize;
 use crate::{Match, Nlu};
 
 /// Các builtin daemon phải cài. Thêm builtin mới thì thêm tên vào đây và cài trong daemon.
-pub const BUILTINS: &[&str] = &["cancel", "allow", "deny", "help", "time", "date", "media", "repeat"];
+pub const BUILTINS: &[&str] = &["cancel", "allow", "deny", "help", "time", "date", "media", "repeat", "recall"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ActionError {

@@ -166,6 +166,8 @@ const B_CANCEL: &str = "cancel";
 const B_ALLOW: &str = "allow";
 const B_DENY: &str = "deny";
 const B_REPEAT: &str = "repeat";
+/// Câu chỉ gồm lời gọi ("hây nê cô"): nghe tiếp câu lệnh, không gửi lớp 2.
+const B_RECALL: &str = "recall";
 
 #[derive(Debug, Clone, PartialEq)]
 enum Pending {
@@ -321,7 +323,7 @@ impl Core {
                 }
             }
             Input::Audio(AudioEvt::Utterance { text }) => match self.st {
-                St::Listening => self.on_utterance(text),
+                St::Listening => self.on_heard(text),
                 St::Confirm { .. } => self.on_confirm_text(text),
                 _ if self.st.busy() => self.on_barge_text(text),
                 _ => {}
@@ -411,6 +413,21 @@ impl Core {
         }
     }
 
+    /// Câu nghe được lúc đang nghe. Câu chỉ gồm lời gọi là người dùng gọi lại (thường vì chưa thấy hòn đảo hiện, hoặc
+    /// từ đánh thức báo trễ nên lần gọi lặp lại bị cắt thành câu): nghe tiếp, không coi là câu lệnh.
+    fn on_heard(&mut self, text: String) {
+        let recall = self
+            .p
+            .nlu
+            .recognize(text.trim(), None)
+            .is_some_and(|m| m.score >= self.cfg.min_score && self.actions.builtin_of(&m.intent) == Some(B_RECALL));
+        if recall {
+            tracing::debug!("câu chỉ gồm lời gọi, nghe tiếp");
+            return self.set_state(St::Listening, vec![]);
+        }
+        self.on_utterance(text);
+    }
+
     fn on_utterance(&mut self, text: String) {
         let text = text.trim().to_string();
         self.ui(UiMsg::Transcript { text: text.clone(), is_final: true });
@@ -426,6 +443,10 @@ impl Core {
         let Some(m) = m else {
             return self.send_to_agent(text);
         };
+        if self.actions.builtin_of(&m.intent) == Some(B_RECALL) {
+            // Câu gõ chỉ gồm lời gọi (câu nói thì `on_heard` đã giữ lại): để agent đáp.
+            return self.send_to_agent(text);
+        }
         if let Some(t) = self.turn.as_mut() {
             t.layer = Some(1);
             t.intent = Some(m.intent.clone());
@@ -1046,6 +1067,7 @@ Cancel: { builtin: cancel }
 Yes: { builtin: allow }
 No: { builtin: deny }
 Again: { builtin: repeat }
+Recall: { builtin: recall }
 "#;
 
     struct H {
@@ -1076,6 +1098,7 @@ Again: { builtin: repeat }
                 ("đồng ý", "Yes", vec![]),
                 ("không", "No", vec![]),
                 ("lặp lại", "Again", vec![]),
+                ("hay neco", "Recall", vec![]),
             ]);
             let cfg = CoreConfig {
                 min_score: 0.75,
@@ -1181,6 +1204,33 @@ Again: { builtin: repeat }
         assert_eq!(h.core.state(), "confirm");
         assert!(h.logged("speech:say").is_empty());
         assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+    }
+
+    #[tokio::test]
+    async fn heard_wake_call_keeps_listening() {
+        let mut h = H::new(true);
+        h.core.handle(Input::Audio(AudioEvt::Wake));
+        h.log.take();
+        // Engine tự về WaitWake sau mỗi câu; lõi phải bật nghe lại.
+        h.say("hay neco");
+        h.pump(20).await;
+        assert_eq!(h.core.state(), "listening");
+        assert_eq!(h.last_audio().as_deref(), Some("audio:Listen"));
+        assert!(h.logged("agent:").is_empty(), "{:?}", h.logged("agent:"));
+        let ui: Vec<UiMsg> = std::iter::from_fn(|| h.ui.try_recv().ok()).collect();
+        assert!(!ui.iter().any(|m| matches!(m, UiMsg::Transcript { .. })), "{ui:?}");
+        // Câu lệnh nói sau đó chạy bình thường.
+        h.say("chụp màn hình");
+        h.pump(20).await;
+        assert!(!h.logged("exec:").is_empty(), "{:?}", h.log.take());
+    }
+
+    #[tokio::test]
+    async fn typed_wake_call_is_not_a_recall() {
+        let mut h = H::new(true);
+        h.core.handle(Input::SubmitText("hay neco".into()));
+        h.pump(20).await;
+        assert!(h.logged("agent:send").iter().any(|l| l.ends_with("hay neco")), "{:?}", h.log.take());
     }
 
     #[tokio::test]

@@ -1,7 +1,7 @@
 # Hành động của từng intent trong data/intents/. Mỗi mục đúng một loại:
 #   shell:   hành động trong extension (Run(action, args) trên io.github.hotamago.Islet.Shell1)
 #   exec:    argv chạy thẳng, không qua shell; `{slot}` được điền, `~/` đầu phần tử thành thư mục home
-#   builtin: daemon tự làm: cancel, allow, deny, help, time, date, media, repeat
+#   builtin: daemon tự làm: cancel, allow, deny, help, time, date, media, repeat, recall
 # Trường khác: args (cho shell/builtin), defaults (giá trị khi câu không có slot), confirm (hỏi lại trước khi làm),
 # reply (chữ hiện khi xong), title (mô tả cho danh sách lệnh). `{slot}` là giá trị, `{slot.text}` là chữ đã nói.
 # Xem docs/intents.md.
@@ -11,6 +11,8 @@ Cancel: { builtin: cancel, title: "Huỷ việc đang làm" }
 Confirm: { builtin: allow, title: "Đồng ý câu đang hỏi" }
 Deny: { builtin: deny, title: "Từ chối câu đang hỏi" }
 Repeat: { builtin: repeat, title: "Làm lại lệnh vừa rồi" }
+# Không có title: lời gọi không phải lệnh, không liệt kê trong trợ giúp.
+Recall: { builtin: recall }
 Help: { builtin: help, title: "Liệt kê lệnh" }
 Time: { builtin: time, title: "Xem giờ" }
 Date: { builtin: date, title: "Xem ngày" }

@@ -52,11 +52,14 @@ Thư viện nền: `sherpa-onnx` (crate chính thức, bọc C API) cho KWS, VAD
 
 1. **Chờ (idle):** audio chạy VAD; khi có tiếng nói thì chạy thêm KWS. Hòn đảo ẩn.
 2. **Đánh thức:** KWS bắt từ khoá, hoặc extension gọi `Activate()` (phím tắt, bấm). Daemon phát `StateChanged("listening")`,
-   hòn đảo thả xuống và hiện sóng âm theo tín hiệu `Level`.
+   hòn đảo thả xuống và hiện sóng âm theo tín hiệu `Level`. Phần nói liền sau từ khoá được đổ lại vào bước 3; KWS báo
+   trễ quá 1,5 s sau cuối từ khoá thì mốc đó không đáng tin, nghe bắt đầu từ lúc báo (log `warn`).
 3. **Nghe:** VAD cắt câu. Hết câu khi im lặng `endpoint_silence_ms` (mặc định 700 ms), hoặc quá `max_utterance_ms`
    (mặc định 10 s), hoặc không nói gì trong `no_speech_timeout_ms` (mặc định 5 s, khi đó tự thu lại).
-4. **Nhận dạng:** ASR Zipformer tiếng Việt chạy trên đoạn vừa cắt (model nạp lại lúc bước 2 nếu đã bỏ khỏi RAM, mất
-   khoảng 0,5 s trong lúc người dùng còn đang nói). Daemon phát `Transcript(text, true)`.
+4. **Nhận dạng:** ASR Zipformer tiếng Việt chạy trên đoạn vừa cắt. Model đã bỏ khỏi RAM thì nạp lại ở luồng riêng từ
+   bước 2 (khoảng 0,5–1,4 s, trong lúc người dùng còn đang nói), luồng âm thanh vẫn cắt câu và phát `Level`. Daemon
+   phát `Transcript(text, true)`. Câu chỉ gồm lời gọi ("hây nê cô", "hay neco", intent `Recall`) thì nghe tiếp, không
+   sang bước 5.
 5. **Lớp 1:** `islet-nlu` khớp câu. Khớp đủ điểm (`min_score`, mặc định 0.75) thì chạy hành động tương ứng, hòn đảo hiện
    kết quả ngắn rồi thu lại. Hành động có `confirm` thì hỏi lại trước ("Tắt máy nhé?"), trả lời bằng giọng hoặc bấm.
 6. **Lớp 2:** không khớp thì hòn đảo hiện câu sẽ gửi trong `claude_grace_ms` (mặc định 1200 ms) để còn kịp huỷ, rồi gửi
@@ -302,7 +305,8 @@ Cancel:
 - `exec`: daemon chạy argv. Không có `args`; slot điền thẳng vào từng phần tử.
 - `builtin`: daemon tự làm. Tên hợp lệ nằm trong `islet_nlu::BUILTINS`: `cancel`, `allow` (đồng ý câu đang hỏi),
   `deny`, `help` (liệt kê `title`), `time`, `date`, `media` (`args.op`: `play`, `pause`, `next`, `previous`; qua
-  MPRIS vì máy không có playerctl), `repeat` (làm lại hành động lớp 1 vừa rồi).
+  MPRIS vì máy không có playerctl), `repeat` (làm lại hành động lớp 1 vừa rồi), `recall` (câu chỉ gồm lời gọi như "hây nê cô" lúc đang nghe: nghe
+  tiếp câu lệnh, không gửi lớp 2; câu gõ thì không tính).
 - Thiếu slot mà không có `defaults` thì `render` báo lỗi `MissingSlot`. Test `every_intent_has_an_action_and_back`
   bảo đảm intent và hành động khớp nhau một đối một.
 

@@ -125,7 +125,7 @@ VolumeUp:
 |---|---|
 | `shell` | Hành động trong extension, xem bảng `Run` trong `docs/design.md` |
 | `exec` | argv chạy thẳng, không qua shell. `~/` đầu một phần tử thành thư mục home |
-| `builtin` | Daemon tự làm: `cancel`, `allow`, `deny`, `help`, `time`, `date`, `media`, `repeat` |
+| `builtin` | Daemon tự làm: `cancel`, `allow`, `deny`, `help`, `time`, `date`, `media`, `repeat`, `recall` |
 | `args` | Tham số cho `shell`/`builtin`, giữ kiểu chuỗi/số/bool |
 | `defaults` | Giá trị khi câu không nói slot đó (slot nằm trong `[...]`) |
 | `confirm` | Hỏi lại câu này trước khi làm; trả lời bằng Confirm/Deny |

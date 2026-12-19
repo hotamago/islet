@@ -78,6 +78,15 @@ impl WakeDetector {
             {
                 let last = r.timestamps.last().copied().unwrap_or(0.0) + LAST_TOKEN_SEC;
                 let end = self.origin + (last.max(0.0) * SAMPLE_RATE as f32) as u64;
+                tracing::debug!(
+                    keyword = %r.keyword,
+                    tokens = ?r.tokens,
+                    timestamps = ?r.timestamps,
+                    origin = self.origin,
+                    fed = self.fed,
+                    pos = pos_after,
+                    "KWS bắt được"
+                );
                 hit = Some(WakeHit { keyword: r.keyword, end_sample: end.min(pos_after) });
                 // Luồng mới sau mỗi lần bắt: mốc thời gian lại tính từ đầu, không bắt lặp.
                 self.reset();

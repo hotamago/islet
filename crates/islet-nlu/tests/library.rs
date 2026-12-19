@@ -202,6 +202,14 @@ const MATCHES: &[Case] = &[
     // ASR tiếng Việt nghe "neko" thành "nê cô" hoặc "neco"
     ("nê cô ơi chụp màn hình", "Screenshot", &[("mode", "screen")]),
     ("hây neco tắt tiếng", "Mute", &[("mute", "1")]),
+    // Câu chỉ gồm lời gọi: gọi lại, nghe tiếp
+    ("hay neco", "Recall", &[]),
+    ("hây nê cô", "Recall", &[]),
+    ("hai nê cô", "Recall", &[]),
+    ("hey neko", "Recall", &[]),
+    ("nê cô ơi", "Recall", &[]),
+    ("neko", "Recall", &[]),
+    ("ok neko", "Recall", &[]),
     ("làm ơn tăng âm lượng lên nhé", "VolumeUp", &[]),
 ];
 

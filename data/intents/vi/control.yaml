@@ -30,6 +30,18 @@ intents:
           - "(đừng|đừng làm|đừng làm thế|từ chối|sai|sai rồi|chưa|chưa được)"
           - "(khoan|khoan đã|đợi đã|chờ đã|để sau)"
 
+  Recall:
+    data:
+      # Câu chỉ gồm lời gọi: người dùng gọi lại vì chưa thấy hòn đảo, hoặc từ đánh thức báo trễ nên lần gọi lặp lại bị
+      # cắt thành câu. Daemon nghe tiếp, không gửi lớp 2. ASR tiếng Việt nghe "hey neko" thành "hây nê cô", "hay neco",
+      # "hai nê cô"…; "hay", "hai" chỉ tính là lời gọi khi đi liền tên gọi.
+      - sentences:
+          - "[<lời_gọi>] <tên_gọi> [ơi]"
+          - "<tên_gọi> ơi <tên_gọi> [ơi]"
+        expansion_rules:
+          lời_gọi: "(hey|hây|hay|hai|hi|high|ê|ok|okay|ô kê|oke)"
+          tên_gọi: "(neko|neco|nê cô|nê kô|ne cô|nego|nê gô|nico|ni cô|nê co)"
+
   Repeat:
     data:
       - sentences:
