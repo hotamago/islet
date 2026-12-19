@@ -27,7 +27,7 @@ from PIL import Image, ImageDraw, ImageFilter
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(ROOT, "docs", "assets")
 SHOTS = ("listening", "done", "answer", "confirm", "light")
-CROP_W = 1200          # bề rộng vùng cắt, đủ chứa thẻ 1080 px và lề hai bên
+CROP_W = 920           # bề rộng vùng cắt, đủ chứa thẻ 720 px và lề hai bên
 SHOT_W = 1200          # bề rộng ảnh PNG sau khi thêm lề bóng
 GIF_W = 900            # bề rộng GIF
 RADIUS = 22            # bo góc (px trên vùng cắt)

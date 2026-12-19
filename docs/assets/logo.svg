@@ -18,20 +18,46 @@
       <stop offset="0" stop-color="#0b0f2e"/>
       <stop offset="1" stop-color="#02030c"/>
     </linearGradient>
-    <radialGradient id="orb" cx="0.36" cy="0.32" r="0.75">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset="0.18" stop-color="#d9ccff"/>
-      <stop offset="0.55" stop-color="#8a5cff"/>
-      <stop offset="1" stop-color="#2a1aa8"/>
+    <radialGradient id="nekoAura" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#946bff" stop-opacity="0.62"/>
+      <stop offset="1" stop-color="#946bff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="headFill" cx="0.42" cy="0.32" r="0.78">
+      <stop offset="0" stop-color="#382e8f"/>
+      <stop offset="0.65" stop-color="#14174d"/>
+      <stop offset="1" stop-color="#0a0d2e"/>
+    </radialGradient>
+    <linearGradient id="earFill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#292475"/>
+      <stop offset="1" stop-color="#0f123d"/>
+    </linearGradient>
+    <linearGradient id="nekoRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff52d6"/>
+      <stop offset="0.5" stop-color="#8a5cff"/>
+      <stop offset="1" stop-color="#40e0ff"/>
+    </linearGradient>
+    <linearGradient id="earLeftRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ff52d6"/>
+      <stop offset="1" stop-color="#8a5cff"/>
+    </linearGradient>
+    <linearGradient id="earRightRim" x1="1" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#40e0ff"/>
+      <stop offset="1" stop-color="#8a5cff"/>
+    </linearGradient>
+    <radialGradient id="blush" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff6bc2" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#ff6bc2" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="eyeGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#40e0ff" stop-opacity="0.45"/>
+      <stop offset="1" stop-color="#40e0ff" stop-opacity="0"/>
     </radialGradient>
     <linearGradient id="bars" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#3fd8ff"/>
       <stop offset="0.55" stop-color="#8a5cff"/>
       <stop offset="1" stop-color="#ff4fd8"/>
     </linearGradient>
-    <clipPath id="orbClip"><circle cx="168" cy="256" r="46"/></clipPath>
     <filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="10"/></filter>
-    <filter id="blob" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="9"/></filter>
   </defs>
 
   <!-- Nền: ô bo góc xanh đêm, quầng tím phía sau hòn đảo -->
@@ -44,14 +70,52 @@
   <rect x="84" y="186" width="344" height="140" rx="70" fill="url(#pill)"/>
   <rect x="86" y="188" width="340" height="136" rx="68" fill="none" stroke="url(#rim)" stroke-width="4"/>
 
-  <!-- Quả cầu -->
-  <circle cx="168" cy="256" r="46" fill="url(#orb)"/>
-  <g clip-path="url(#orbClip)">
-    <circle cx="146" cy="284" r="26" fill="#ff4fd8" opacity="0.75" filter="url(#blob)"/>
-    <circle cx="198" cy="266" r="22" fill="#3fd8ff" opacity="0.7" filter="url(#blob)"/>
-    <circle cx="156" cy="236" r="14" fill="#ffffff" opacity="0.55" filter="url(#blob)"/>
+  <!-- Mèo Neko neon (tâm đầu cx=168, cy=265) -->
+  <circle cx="168" cy="256" r="56" fill="url(#nekoAura)"/>
+
+  <!-- Tai trái -->
+  <path d="M 133.6 254.4 Q 128.8 233.6 133.6 212.9 Q 145.6 216.8 156.8 236.6 Z"
+        fill="url(#earFill)" stroke="url(#earLeftRim)" stroke-width="3.6" stroke-linejoin="round"/>
+  <path d="M 139.2 249.2 L 137.6 222.8 L 152.0 239.3 Z" fill="#ff6bc2" fill-opacity="0.72"/>
+
+  <!-- Tai phải -->
+  <path d="M 202.4 254.4 Q 207.2 233.6 202.4 212.9 Q 190.4 216.8 179.2 236.6 Z"
+        fill="url(#earFill)" stroke="url(#earRightRim)" stroke-width="3.6" stroke-linejoin="round"/>
+  <path d="M 196.8 249.2 L 198.4 222.8 L 184.0 239.3 Z" fill="#ff6bc2" fill-opacity="0.72"/>
+
+  <!-- Đầu mèo -->
+  <path d="M 168 232
+           C 199.2 232, 211.2 254.4, 208 269.6
+           C 206.4 293.0, 187.2 298.7, 168 297.3
+           C 148.8 298.7, 129.6 293.0, 128 269.6
+           C 124.8 254.4, 136.8 232, 168 232 Z"
+        fill="url(#headFill)" stroke="url(#nekoRim)" stroke-width="3.8"/>
+
+  <!-- Má hồng -->
+  <ellipse cx="144.8" cy="273.6" rx="11.5" ry="9" fill="url(#blush)"/>
+  <ellipse cx="191.2" cy="273.6" rx="11.5" ry="9" fill="url(#blush)"/>
+
+  <!-- Mắt sáng -->
+  <circle cx="152.8" cy="262.4" r="11" fill="url(#eyeGlow)"/>
+  <ellipse cx="152.8" cy="262.4" rx="5.4" ry="6.7" fill="#ccfaff"/>
+  <circle cx="150.9" cy="260.0" r="2.0" fill="#ffffff"/>
+
+  <circle cx="183.2" cy="262.4" r="11" fill="url(#eyeGlow)"/>
+  <ellipse cx="183.2" cy="262.4" rx="5.4" ry="6.7" fill="#ccfaff"/>
+  <circle cx="181.3" cy="260.0" r="2.0" fill="#ffffff"/>
+
+  <!-- Mũi và miệng ω -->
+  <circle cx="168" cy="270.3" r="2.5" fill="#ff8fd6"/>
+  <path d="M 162.0 274.9 Q 165.0 279.6 168.0 275.3 Q 171.0 279.6 174.0 274.9"
+        fill="none" stroke="#ebf2ff" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Ria mèo mảnh -->
+  <g stroke="#c2e0ff" stroke-opacity="0.48" stroke-width="1.6" stroke-linecap="round">
+    <line x1="138.4" y1="270.3" x2="123.2" y2="267.6"/>
+    <line x1="138.4" y1="274.9" x2="124.2" y2="278.5"/>
+    <line x1="197.6" y1="270.3" x2="212.8" y2="267.6"/>
+    <line x1="197.6" y1="274.9" x2="211.8" y2="278.5"/>
   </g>
-  <circle cx="168" cy="256" r="46" fill="none" stroke="#ffffff" stroke-opacity="0.25" stroke-width="2"/>
 
   <!-- Sóng âm -->
   <g fill="url(#bars)">

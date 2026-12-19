@@ -10,12 +10,13 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
 
 | File | Việc |
 |---|---|
-| `extension.js` | Nối các phần: phím tắt, Esc, chủ đề sáng/tối, chặn thông báo khi hòn đảo hiện |
-| `prefs.js` | Cửa sổ cài đặt: lớp `ExtensionPreferences` mỏng, dựng ba trang trong `prefs/` |
-| `prefs/` | Các trang của cửa sổ cài đặt: `client.js` (D-Bus Settings), `agentPage.js`, `wakePage.js`, `appearancePage.js` |
-| `lib/overlay.js` | Viên thuốc và thẻ trả lời: dựng widget, hiện theo trạng thái, hiệu ứng, tự thu |
-| `lib/effects.js` | Quả cầu kiểu Siri và viền sáng chạy quanh viên thuốc, vẽ bằng Cairo theo mức âm |
-| `lib/markdown.js` | Đổi Markdown của agent lớp 2 (đậm, nghiêng, mã, gạch đầu dòng) sang Pango markup |
+| `extension.js` | Nối các phần: phím tắt, Esc, chủ đề sáng/tối, biểu tượng thanh trên cùng, chặn thông báo khi hòn đảo hiện |
+| `prefs.js` | Cửa sổ cài đặt: lớp `ExtensionPreferences` mỏng, dựng bốn trang trong `prefs/` |
+| `prefs/` | Các trang của cửa sổ cài đặt: `client.js` (D-Bus Settings), `agentPage.js`, `speechPage.js`, `wakePage.js`, `appearancePage.js` |
+| `lib/overlay.js` | Viên thuốc và thẻ trả lời: dựng widget, thanh nút nhanh, sửa câu/gõ chữ trực tiếp, đồng hồ hoạt động, hiệu ứng, tự thu |
+| `lib/indicator.js` | Biểu tượng trên thanh trên cùng: tạm dừng micro, bật/tắt YOLO, gọi hòn đảo, gõ chữ, mở Cài đặt |
+| `lib/effects.js` | Mèo Neko / quả cầu Orb và viền sáng chạy quanh viên thuốc, vẽ bằng Cairo theo mức âm |
+| `lib/markdown.js` | Đổi Markdown của agent lớp 2 (tiêu đề, đậm, nghiêng, liên kết, mã inline/khối, trích dẫn, gạch đầu dòng) sang Pango markup |
 | `lib/daemon.js` | Theo dõi daemon trên bus, proxy tới `io.github.hotamago.Islet1` |
 | `lib/shellService.js` | Dịch vụ `io.github.hotamago.Islet.Shell1`, chặn mọi người gọi trừ daemon |
 | `lib/actions.js` | Các hành động: chụp màn hình, chuyển cửa sổ, thao tác cửa sổ, workspace, Overview, mở app |
@@ -26,13 +27,22 @@ sang, nhận phím và bấm, và làm các việc mà chỉ shell làm được
 ## Giao diện
 
 - **Viên thuốc** ở giữa, ngay dưới thanh trên cùng (khi thanh ẩn vì cửa sổ toàn màn hình thì tính từ mép màn hình).
-  Bên trái là quả cầu, giữa là chữ trạng thái hoặc câu đang nghe, phải là icon kết quả và nút đóng.
+  Bên trái là **mèo Neko** (mặc định, vẽ bằng Cairo, vểnh tai/nháy mắt/mở miệng theo trạng thái) hoặc **quả cầu Orb**;
+  giữa là chữ trạng thái hoặc câu đang nghe (kèm đồng hồ thời gian khi agent đang nghĩ/chạy công cụ/trả lời); phải là
+  icon kết quả, nút bàn phím gõ nhanh, nút tắt tiếng (khi đang đọc) và nút đóng.
 - **Viền sáng** chạy theo đúng đường viền bo tròn của viên thuốc: màu trôi vòng quanh viền, dày và sáng lên theo mức
   âm khi đang nghe. Lúc chờ (nhận dạng, chạy lệnh, chờ agent) một vệt sáng chạy vòng; lúc xác nhận, xong hay lỗi thì
-  mỏng, mờ, trôi chậm, và lỗi chuyển sang tông đỏ. Vẽ 30 khung mỗi giây.
-- **Thẻ trả lời** nằm riêng bên dưới, hiện khi có chữ của agent lớp 2, khi chờ agent (câu hỏi kèm ba chấm), khi hỏi
-  xác nhận (tiêu đề, chi tiết, lời nhắc, nút Huỷ/Đồng ý) và khi lỗi có chi tiết. Cao quá giới hạn thì cuộn, tự bám
-  đáy khi chữ đang chảy trừ lúc người dùng đã cuộn lên.
+  mỏng, mờ, trôi chậm, và lỗi chuyển sang tông đỏ. Vẽ 30 khung mỗi giây. Không dùng `box-shadow` chữ nhật trên widget
+  có `background-gradient` để tránh cắt góc vuông.
+- **Thẻ trả lời** nằm sát ngay dưới viên thuốc (`10px`), rộng gọn (`720px`), hiện khi có chữ của agent lớp 2, khi chờ
+  agent (câu hỏi kèm ba chấm), khi hỏi xác nhận (tiêu đề, chi tiết gọn, lời nhắc, nút Huỷ/Đồng ý) và khi lỗi có chi tiết.
+  Cao quá giới hạn thì cuộn, tự bám đáy khi chữ đang chảy trừ lúc người dùng đã cuộn lên.
+- **Thanh nút nhanh & tương tác trực tiếp:** thẻ có các nút chép, ghim (giữ không tự thu), thu gọn về viên thuốc và hỏi
+  tiếp bằng micro; nút tắt tiếng trên viên thuốc (`StopSpeaking()`) ngắt TTS mà vẫn giữ nguyên thẻ. Nhấp vào câu đang chờ
+  hoặc nút bàn phím trên viên thuốc để sửa câu / gõ trực tiếp (`SubmitText`).
+- **Phím tắt nhanh:** `Return` xác nhận khi đang hỏi `confirm`; `Ctrl+C` chép nội dung khi rê chuột lên thẻ.
+- **Biểu tượng thanh trên cùng** (`lib/indicator.js`, bật/tắt bằng khoá `show-indicator`): menu nhanh để tạm dừng micro
+  (`SetMicPaused` / `MicPaused`), bật/tắt nhanh chế độ YOLO, gọi hòn đảo, gõ chữ và mở Cài đặt.
 - **Hiệu ứng:** hiện lên là một chấm tròn rơi xuống có nảy nhẹ rồi nở thành viên thuốc; thu lại thì co về chấm và bay lên.
   Chiều cao thẻ đổi mượt khi chữ chảy thêm.
 - **Lớp 1** chỉ dùng viên thuốc: icon và câu kết quả. Lệnh cần hỏi lại (tắt máy…) mở thẻ với câu đã nói, câu hỏi và
@@ -53,8 +63,8 @@ Màu, cỡ chữ, kích thước, khoảng cách chỉnh trong `stylesheet.css`.
 |---|---|---|
 | `-islet-pill-width`, `-islet-pill-height` | 510px, 70px | Cỡ viên thuốc khi nở hết |
 | `-islet-pill-max-fraction` | 0.6 | Không rộng quá phần này của màn hình |
-| `-islet-card-width`, `-islet-card-max-fraction` | 1080px, 0.9 | Rộng thẻ, co theo màn hình |
-| `-islet-card-gap` | 115px | Khoảng cách từ đáy viên thuốc tới thẻ |
+| `-islet-card-width`, `-islet-card-max-fraction` | 720px, 0.9 | Rộng thẻ, co theo màn hình |
+| `-islet-card-gap` | 10px | Khoảng cách từ đáy viên thuốc tới thẻ |
 | `-islet-card-max-height`, `-islet-card-max-fraction-height` | 640px, 0.8 | Giới hạn cao của thẻ |
 | `-islet-orb-color-1..6` | | Màu quả cầu |
 | `-islet-glow-color-1..5` | | Màu viền sáng; `.islet-glow.islet-error` đổi sang tông đỏ |
@@ -86,20 +96,23 @@ scripts/install-extension.sh --pack-only # chỉ đóng gói zip vào target/ext
 ```sh
 S=~/.local/share/gnome-shell/extensions/islet@hotamago.github.io/schemas
 gsettings --schemadir $S set org.gnome.shell.extensions.islet activate-shortcut "['<Super><Alt>space']"
-gsettings --schemadir $S set org.gnome.shell.extensions.islet theme dark      # auto | dark | light
+gsettings --schemadir $S set org.gnome.shell.extensions.islet theme dark          # auto | dark | light
+gsettings --schemadir $S set org.gnome.shell.extensions.islet avatar neko         # neko | orb
+gsettings --schemadir $S set org.gnome.shell.extensions.islet show-indicator true
 gsettings --schemadir $S set org.gnome.shell.extensions.islet top-offset 12
 ```
 
 ## Cửa sổ cài đặt
 
-`prefs.js` là lớp `ExtensionPreferences` mỏng; ba trang nằm trong `prefs/`:
+`prefs.js` là lớp `ExtensionPreferences` mỏng; bốn trang nằm trong `prefs/`:
 
 | File | Trang |
 |---|---|
 | `prefs/client.js` | `SettingsClient`: bọc interface `io.github.hotamago.Islet1.Settings` bằng `Gio.DBusProxy`, chỉ gọi async, theo dõi daemon có chạy không |
-| `prefs/agentPage.js` | Trợ lý: agent lớp 2, model, effort, phiên |
-| `prefs/wakePage.js` | Từ đánh thức: cách viết, ngưỡng, nghe thử |
-| `prefs/appearancePage.js` | Giao diện: màu, vị trí, phím tắt (GSettings) |
+| `prefs/agentPage.js` | Trợ lý: agent lớp 2, chế độ YOLO, model, effort, phiên |
+| `prefs/speechPage.js` | Giọng đọc: chế độ `Online + Offline` / `Chỉ Offline`, Edge Neural, ElevenLabs (API key, model, voice ID), Google Translate, VieNeu-TTS v3 Turbo, Piper, nút Nghe thử |
+| `prefs/wakePage.js` | Từ đánh thức: mẫu giọng, cách viết, ngưỡng, nghe thử |
+| `prefs/appearancePage.js` | Giao diện: màu, mèo Neko / quả cầu Orb, biểu tượng thanh trên cùng, vị trí, phím tắt (GSettings) |
 
 Cửa sổ chỉ đọc và ghi cài đặt qua daemon (interface Settings); daemon là nơi duy nhất giữ cài đặt và áp ngay, không
 phải khởi động lại. Riêng trang Giao diện ghi thẳng GSettings của extension. Cửa sổ chạy trong tiến trình riêng của

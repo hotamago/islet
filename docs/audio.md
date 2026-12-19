@@ -1,14 +1,18 @@
 # Lớp âm thanh (`islet-audio`)
 
-Mọi thứ chạy cục bộ qua [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (crate `sherpa-onnx` chính thức, liên kết
-tĩnh), thu âm và phát bằng `cpal`. Không gửi âm thanh đi đâu.
+Thu âm, dò từ đánh thức, cắt câu và nhận dạng tiếng Việt chạy 100% cục bộ qua [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx)
+(crate `sherpa-onnx` chính thức, liên kết tĩnh), thu phát bằng `cpal`. Âm thanh từ micro không bao giờ rời khỏi máy.
+Phần đọc thành tiếng (TTS) hỗ trợ đa nguồn **Online + Offline** (tự động rơi về Offline khi mất mạng, lỗi hoặc hết quota)
+hoặc **Chỉ Offline**.
 
 ```
 micro (Pulse của PipeWire, đoạn 100 ms, 16 kHz mono; ưu tiên nguồn khử vọng "Islet echo-cancel")
-  └─> cổng VAD Silero ──có tiếng nói──> KWS "hey neko" ──bắt được──> chế độ Listen
-                                                                     └─> VAD cắt câu ─> ASR tiếng Việt ─> Utterance
+  └─> cổng VAD Silero ──có tiếng nói──> KWS "hey neko" / mẫu giọng ──bắt được──> earcon Wake + chế độ Listen
+                                                                                 └─> VAD cắt câu ─> ASR tiếng Việt ─> Utterance
 
-câu cần đọc ─> libespeak-ng (âm vị IPA) ─> VITS vais1000 (22,05 kHz) ─> loa mặc định   (từng câu, nối tiếp)
+câu cần đọc ─> [Online: Edge Neural | ElevenLabs | Google Translate]
+                   └─(mất mạng / lỗi / hết quota / chế độ Offline)─> [Offline: VieNeu-TTS v3 Turbo (48 kHz) | Piper VITS (22,05 kHz)]
+             ─> loa mặc định (từng câu, nối tiếp)
 ```
 
 ## Model
@@ -54,11 +58,23 @@ hotwords_score = 1.5        # ưu tiên các cụm từ trong thư viện câu m
 unload_after_s = 300        # bỏ model khỏi RAM sau 5 phút không dùng; 0 là giữ luôn
 
 [audio.tts]
-model = "tts-vi-vais1000"   # thư mục giọng trong models_dir (giọng Piper/VITS bất kỳ của sherpa-onnx)
-speed = 1.0                 # lớn hơn là đọc nhanh hơn
-volume = 1.0                # nhân biên độ, 0..2
-device = "Built-in"         # một phần tên loa; bỏ trống là loa mặc định. Xem: islet doctor
-unload_after_s = 300        # bỏ giọng khỏi RAM sau 5 phút không đọc; 0 là giữ luôn
+mode = "auto"                        # auto (Online + Offline) | online | offline (Chỉ Offline)
+online_provider = "edge"             # edge (mặc định) | elevenlabs | google
+edge_voice = "vi-VN-HoaiMyNeural"    # vi-VN-HoaiMyNeural (Nữ) | vi-VN-NamMinhNeural (Nam)
+elevenlabs_model = "eleven_flash_v2_5"
+elevenlabs_voice = "21m00Tcm4TlvDq8ikWAM"
+# API key ElevenLabs chỉ lưu trong ~/.config/agent-secrets/elevenlabs.apikey (quyền 600), không ghi vào TOML.
+online_lang = "vi"                   # ngôn ngữ Google Translate TTS
+online_timeout_ms = 5000
+offline_provider = "vieneu"          # vieneu (mặc định) | piper (nhẹ cho laptop)
+vieneu_voice = "Trúc Ly"             # "Trúc Ly" (Nữ Bắc) | "Ngọc Huyền" (Nữ Bắc)
+# tts_python = "/data/ai/islet/venv-tts/bin/python"
+# tts_worker = "/home/<user>/.local/share/islet/tts_worker.py"
+model = "tts-vi-vais1000"            # thư mục giọng Piper trong models_dir
+speed = 1.0                          # tốc độ Piper (0.5..2.0)
+volume = 1.0                         # nhân biên độ, 0..2
+device = "Built-in"                  # một phần tên loa; bỏ trống là loa mặc định. Xem: islet doctor
+unload_after_s = 300                 # bỏ giọng/worker khỏi RAM sau 5 phút không đọc; 0 là giữ luôn
 ```
 
 **Từ đánh thức** ghi bằng chữ; Islet tự tách thành token của model KWS (SentencePiece cho model BPE, từ điển phát âm cho
@@ -192,11 +208,37 @@ Bảng này cho thấy vì sao mặc định phải có nhiều cách viết: c�
 `Speaker` chạy hai luồng: một luồng tổng hợp từng câu rồi đẩy vào bộ đệm của loa, một luồng theo dõi bộ đệm để báo mức
 âm (`Level`) và báo đọc xong (`Finished`) khi bộ đệm đã cạn thêm 350 ms. Khoảng chờ đó lớn hơn bộ đệm loa (60 ms) cộng
 phần 200 ms VAD lấy lùi lúc bắt đầu nghe, nên câu trả lời đầu tiên sau câu hỏi không lẫn đuôi giọng đọc. `stop()` bỏ câu
-đang chờ và xoá bộ đệm ngay, không báo `Finished`.
+đang chờ và xoá bộ đệm ngay, không báo `Finished`. `Speaker::reconfigure` đổi cấu hình TTS nóng khi người dùng sửa trong
+trang **Giọng đọc** mà không cần khởi động lại daemon.
 
-**Âm vị.** sherpa-onnx từ 2.0 không còn kèm espeak-ng, nên giọng Piper cần âm vị đưa từ ngoài vào. `islet-audio` nạp
+**Âm báo ngắn (earcon).** `Speaker` tổng hợp trực tiếp bằng sóng sin thuần Rust (`Earcon::{Wake, Confirm, Error}`) phát
+nhanh khi đánh thức, hỏi xác nhận hoặc báo lỗi mà không cần gọi TTS hay giữ file âm thanh ngoài.
+
+**Môi trường Edge Neural & VieNeu-TTS (`scripts/setup-tts.sh`).** Cài Python 3.12 venv dùng chung tại `/data/ai/islet/venv-tts`
+với `edge-tts`, `vieneu` và ghim `tokenizers<1` (vì `tokenizers 1.0.0` bỏ `Tokenizer.encode` làm lỗi `vieneu`), đồng thời
+tải sẵn model **VieNeu-TTS v3 Turbo** bản `int8` và hai giọng `Trúc Ly`, `Ngọc Huyền` vào `HF_HOME=/data/cache/huggingface`.
+Worker Python bền vững `data/tts_worker.py` giao tiếp theo dòng JSON-lines:
+
+- `--engine edge`: Microsoft Edge Neural (`vi-VN-HoaiMyNeural` mặc định, `vi-VN-NamMinhNeural`). Tự thử lại khi gặp lỗi
+  ngắt kết nối mã `1006`.
+- `--engine vieneu`: VieNeu-TTS v3 Turbo `int8` cục bộ, xuất WAV 48 kHz mono (chất lượng tự nhiên hơn Piper nhiều). Cả hai
+  worker và model Piper đều tự giải phóng khỏi RAM sau `unload_after_s` giây không đọc.
+
+**ElevenLabs & Google Translate.** Được gọi trực tiếp bằng Rust (`ureq` + `symphonia` giải mã MP3) trong `online_tts.rs`:
+
+- **ElevenLabs:** API key **chỉ** lưu ở `~/.config/agent-secrets/elevenlabs.apikey` (thư mục `700`, file `600`), không bao
+  giờ ghi vào `config.toml` hay SQLite. Có thể đổi `elevenlabs_model` (mặc định `eleven_flash_v2_5`) và `elevenlabs_voice`.
+  Gặp HTTP `401`/`402`/`429` (sai key / hết quota) hoặc lỗi mạng thì tự rơi về Offline ngay với thời gian chờ thử lại
+  (cooldown).
+- **Google Translate:** endpoint TTS miễn phí không cần key, dùng khi người dùng chọn `online_provider = "google"`.
+
+**Cơ chế dự phòng (`mode = "auto"`).** Khi bật **Online + Offline** (mặc định), Islet gọi nhà cung cấp online trước; nếu
+mất mạng, timeout, `401`/`402`/`429` hay lỗi kết nối thì rơi sang Offline (`vieneu` nếu môi trường sẵn sàng, không thì
+`piper`). Chọn `mode = "offline"` (**Chỉ Offline**) để không bao giờ gửi chữ ra ngoài.
+
+**Âm vị Piper.** sherpa-onnx từ 2.0 không còn kèm espeak-ng, nên giọng Piper cần âm vị đưa từ ngoài vào. `islet-audio` nạp
 `libespeak-ng.so.1` lúc chạy (gói `libespeak-ng1`, thường đã có cùng speech-dispatcher), lấy âm vị IPA theo từng câu
-giống Piper, kể cả đọc số ("20%" là "hai mươi phần trăm"). Thiếu thư viện thì bộ đọc tắt, phần còn lại vẫn chạy.
+giống Piper, kể cả đọc số ("20%" là "hai mươi phần trăm"). Thiếu thư viện thì Piper tắt, phần còn lại vẫn chạy.
 
 **Khử vọng.** Loa và micro cùng mở thì tiếng đọc lọt vào micro. Trong lúc đọc daemon chỉ dò từ đánh thức, nhưng để "hey
 neko" vẫn bắt được khi loa đang phát, nên cài module khử vọng WebRTC của PipeWire:

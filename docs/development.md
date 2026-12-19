@@ -30,9 +30,13 @@ cargo build --release -p islet   # bản release, như scripts/install.sh dùng
 ## Model
 
 ```sh
-scripts/fetch-models.sh          # KWS, VAD, ASR tiếng Việt, giọng đọc vais1000
+scripts/fetch-models.sh          # KWS, VAD, ASR tiếng Việt, giọng đọc Piper vais1000
 scripts/fetch-models.sh --dev    # thêm các giọng TTS khác để sinh tests/fixtures
+scripts/setup-tts.sh             # tạo venv /data/ai/islet/venv-tts cho Edge Neural & VieNeu-TTS v3 Turbo
 ```
+
+`data/tts_worker.py` là worker Python bền vững (giao tiếp JSON-lines) phục vụ Edge Neural và VieNeu-TTS v3 Turbo;
+`scripts/install.sh` tự chép file này vào `~/.local/share/islet/tts_worker.py`.
 
 Model về `$ISLET_MODELS`, mặc định `/data/ai/islet/models`. Muốn để chỗ khác thì đặt biến này:
 
@@ -145,7 +149,11 @@ tests/extension/run-headless.sh --demo                         # kịch bản te
 python3 -I scripts/make-readme-media.py target/extension-demo  # cắt, bo góc, đổ bóng, ghi docs/assets
 tests/extension/run-headless.sh --prefs                        # ảnh cửa sổ cài đặt, ra target/extension-prefs
 cp target/extension-prefs/prefs-agent.png docs/assets/prefs-agent.png
+cp target/extension-prefs/prefs-speech.png docs/assets/prefs-speech.png
 cp target/extension-prefs/prefs-wake-test.png docs/assets/prefs-wake.png
+cp target/extension-prefs/prefs-appearance.png docs/assets/prefs-appearance.png
+cp docs/assets/shot-answer.png docs/images/extension-answer.png
+cp docs/assets/shot-confirm.png docs/images/extension-confirm.png
 ```
 
 Ảnh hòn đảo phải thấy viền sáng. Giữ mỗi ảnh dưới 400 KB. Logo `docs/assets/logo.svg` vẽ tay, sửa trực tiếp.

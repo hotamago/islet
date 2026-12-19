@@ -5,7 +5,7 @@
 <h1 align="center">Islet</h1>
 
 <p align="center">
-  Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey neko" hoặc phím tắt, một hòn đảo nhỏ thả xuống từ mép trên màn hình.
+  Trợ lý giọng nói kiểu "dynamic island" cho GNOME 50 Wayland. Gọi bằng "hey neko" hoặc phím tắt, một hòn đảo nhỏ với mèo Neko thả xuống từ mép trên màn hình.
 </p>
 
 <p align="center">
@@ -21,34 +21,45 @@
 
 ## Tính năng
 
-- ⚡ **Lệnh nhanh cục bộ:** nhận dạng tiếng Việt, khớp câu mẫu và đọc thành tiếng chạy ngay trên máy, không cần mạng.
-- ⚙️ **Cửa sổ cài đặt:** chọn agent lớp 2 (Claude Code, omp hoặc Antigravity), model, effort và phiên; sửa từ đánh thức và nghe thử ngay trong đó.
-- 🤖 **Lớp 2 chọn được agent:** câu không khớp lớp 1 được chuyển cho phiên cố định của Claude Code, omp, Antigravity hoặc agent ACP khai trong cấu hình.
-- 🎙️ **Nghe thử từ đánh thức:** thấy chữ model đánh thức nghe được để chỉnh cách viết.
-- 🎤 **Từ đánh thức theo giọng bạn:** ghi vài lần trong cửa sổ cài đặt, như voice match của trợ lý điện thoại; dò theo cách chính bạn phát âm.
-- ✨ **Viền sáng theo giọng:** viền sáng chạy quanh viên thuốc, sáng và dày lên theo mức âm.
-- 🔊 **Đọc thành tiếng:** kết quả lớp 1, câu hỏi lại và đoạn đầu câu trả lời được đọc bằng giọng chạy cục bộ.
-- 🛑 **Huỷ mọi lúc:** nói "huỷ", bấm Esc hay nút đóng. Đang đọc thì nói "hey neko" để cắt lời.
-- 🔒 **Riêng tư:** âm thanh xử lý cục bộ, chỉ câu rơi xuống lớp 2 mới được gửi lên agent.
+- 🐱 **Biểu tượng mèo Neko & viền sáng theo giọng:** mặc định là mèo Neko vẽ bằng Cairo (có thể chuyển sang quả cầu Orb trong cài đặt), kết hợp viền sáng chạy quanh viên thuốc sáng và dày lên theo mức âm.
+- ⚡ **Lệnh nhanh cục bộ:** nhận dạng tiếng Việt, khớp câu mẫu và đọc dự phòng offline chạy ngay trên máy.
+- 🔊 **Giọng đọc đa nguồn (Online + Offline):** mặc định **Online + Offline** dùng **Microsoft Edge Neural** (`Hoài My` / `Nam Minh`), hỗ trợ **ElevenLabs** (nhập API key, model và voice ID riêng) và **Google Translate**; tự động rơi về **Offline** (**VieNeu-TTS v3 Turbo** `Trúc Ly` / `Ngọc Huyền` mặc định, hoặc **Piper** nhẹ cho laptop) khi mất mạng, lỗi hoặc hết quota. Có tuỳ chọn **Chỉ Offline** để giữ 100% dữ liệu trên máy.
+- ⚙️ **Cửa sổ cài đặt 4 trang:** **Trợ lý** (agent lớp 2, model, effort, phiên, chế độ **YOLO**), **Giọng đọc**, **Từ đánh thức** và **Giao diện** (chủ đề, mèo Neko / Orb, biểu tượng thanh trên cùng, vị trí, phím tắt).
+- 🤖 **Lớp 2 chọn được agent & chế độ YOLO:** câu không khớp lớp 1 được chuyển cho phiên cố định của Claude Code, omp, Antigravity (`agy`) hoặc agent ACP khai trong cấu hình; câu xin quyền gọn gàng, bật **YOLO** để agent tự chạy tool không hỏi lại.
+- 🧩 **Trải nghiệm dùng mượt mà:** thẻ bám sát hòn đảo (`10px`), thanh nút nhanh trên thẻ (chép, ghim, thu gọn, hỏi tiếp, tắt tiếng giữ thẻ), gõ chữ trực tiếp hoặc sửa nhanh câu vừa nghe, hội thoại nối tiếp tự mở micro sau câu hỏi, trạng thái công cụ đang chạy kèm đồng hồ, âm báo ngắn (earcon), Markdown phong phú và phím tắt nhanh (`Return` xác nhận, `Ctrl+C` chép khi rê chuột).
+- 🧭 **Biểu tượng thanh trên cùng:** menu nhanh để tạm dừng micro, bật/tắt YOLO, gọi hòn đảo, gõ lệnh hoặc mở Cài đặt.
+- 🎙️ **Nghe thử & mẫu giọng từ đánh thức:** thấy chữ model đánh thức nghe được để chỉnh cách viết, hoặc ghi vài lần giọng chính mình như voice match của trợ lý điện thoại.
+- 🛑 **Huỷ và cắt lời mọi lúc:** nói "huỷ", bấm Esc, nút đóng, hoặc bấm nút tắt tiếng; đang đọc thì nói "hey neko" để cắt lời.
+- 🔒 **Riêng tư:** thu âm, dò từ đánh thức, cắt câu và nhận dạng tiếng Việt luôn xử lý cục bộ. Khi dùng giọng đọc **Online + Offline**, chỉ phần chữ cần đọc gửi tới nhà cung cấp giọng online đã chọn; chọn **Chỉ Offline** để không gửi đi đâu.
 
 ## Ảnh chụp
 
+### Hòn đảo trên desktop
+
 <table>
   <tr>
-    <td align="center"><img src="docs/assets/shot-listening.png" width="420" alt="Đang nghe"><br><b>Đang nghe:</b> sóng âm theo giọng nói.</td>
+    <td align="center"><img src="docs/assets/shot-listening.png" width="420" alt="Đang nghe"><br><b>Đang nghe:</b> mèo Neko và viền sáng theo giọng nói.</td>
     <td align="center"><img src="docs/assets/shot-done.png" width="420" alt="Kết quả lớp 1"><br><b>Kết quả lớp 1:</b> "Đã chụp màn hình".</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/shot-answer.png" width="420" alt="Lớp 2 trả lời"><br><b>Lớp 2 trả lời:</b> chữ chảy dần vào hòn đảo.</td>
+    <td align="center"><img src="docs/assets/shot-answer.png" width="420" alt="Lớp 2 trả lời"><br><b>Lớp 2 trả lời:</b> thẻ sát đảo, đồng hồ và nút nhanh.</td>
     <td align="center"><img src="docs/assets/shot-confirm.png" width="420" alt="Hỏi lại"><br><b>Hỏi lại:</b> lệnh nguy hiểm hỏi trước khi làm.</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/shot-light.png" width="420" alt="Chủ đề sáng"><br><b>Chủ đề sáng:</b> giao diện theo màu hệ thống.</td>
-    <td align="center"><img src="docs/assets/prefs-agent.png" width="420" alt="Cài đặt Trợ lý"><br><b>Cài đặt Trợ lý:</b> chọn agent, model, effort và phiên.</td>
+    <td align="center" colspan="2"><img src="docs/assets/shot-light.png" width="420" alt="Chủ đề sáng"><br><b>Chủ đề sáng:</b> thẻ theo màu hệ thống, viên thuốc giữ màu tối.</td>
+  </tr>
+</table>
+
+### Cửa sổ cài đặt
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/assets/prefs-agent.png" width="420" alt="Cài đặt Trợ lý"><br><b>Trợ lý:</b> agent, chế độ YOLO, model, effort và phiên.</td>
+    <td align="center"><img src="docs/assets/prefs-speech.png" width="420" alt="Cài đặt Giọng đọc"><br><b>Giọng đọc:</b> Online + Offline, Edge, ElevenLabs, VieNeu, Piper.</td>
   </tr>
   <tr>
-    <td align="center"><img src="docs/assets/prefs-wake.png" width="420" alt="Cài đặt Từ đánh thức"><br><b>Cài đặt Từ đánh thức:</b> nghe thử, thấy chữ model nghe được.</td>
-    <td></td>
+    <td align="center"><img src="docs/assets/prefs-wake.png" width="420" alt="Cài đặt Từ đánh thức"><br><b>Từ đánh thức:</b> mẫu giọng, nghe thử và cách viết.</td>
+    <td align="center"><img src="docs/assets/prefs-appearance.png" width="420" alt="Cài đặt Giao diện"><br><b>Giao diện:</b> màu, mèo Neko / Orb, biểu tượng thanh trên cùng.</td>
   </tr>
 </table>
 
@@ -62,9 +73,9 @@ flowchart TD
     listen --> asr["Nhận dạng tiếng Việt, chạy cục bộ (ASR)"]
     asr --> match["Khớp câu mẫu (lớp 1)"]
     match -->|"khớp"| layer1["Chạy hành động, hiện và đọc kết quả ngắn"]
-    match -->|"không khớp"| grace["Hiện câu 1,2 s cho kịp huỷ"]
+    match -->|"không khớp"| grace["Hiện câu 1,2 s cho kịp huỷ hoặc sửa"]
     grace --> layer2["Gửi agent lớp 2"]
-    layer2 --> answer["Chữ trả về chảy dần vào hòn đảo, đoạn đầu được đọc lên"]
+    layer2 --> answer["Chữ trả về chảy dần vào thẻ, các đoạn đầu được đọc lên"]
     layer1 --> hide["Thu hòn đảo"]
     answer --> hide
     cancel["Huỷ: nói huỷ, Esc, nút đóng"] -.-> listen
@@ -81,7 +92,7 @@ shell làm được. Hai bên nói chuyện qua D-Bus.
 flowchart LR
     subgraph daemon["Daemon Rust (systemd --user)"]
         core["islet: máy trạng thái, D-Bus, hành động"]
-        audio["islet-audio: KWS, VAD, ASR, TTS"]
+        audio["islet-audio: KWS, VAD, ASR, earcon, TTS đa nguồn"]
         nlu["islet-nlu: khớp câu mẫu"]
         claude["islet-claude: phiên Claude Code"]
         acp["islet-acp: omp, agy (ACP)"]
@@ -91,8 +102,8 @@ flowchart LR
         core --- acp
     end
     mic["Micro (PipeWire)"] --> core
-    core <-->|"D-Bus"| ext["Extension GNOME Shell: hòn đảo, phím tắt, hành động"]
-    core --> speaker["Loa (giọng đọc cục bộ)"]
+    core <-->|"D-Bus"| ext["Extension GNOME Shell: hòn đảo, chỉ báo, phím tắt"]
+    core --> speaker["Loa (Edge / ElevenLabs / Google → VieNeu / Piper)"]
     core --> cli["claude CLI (stream-json)"]
     core --> acpcli["omp acp, agy acp (ACP)"]
 ```
@@ -102,21 +113,25 @@ flowchart LR
 - GNOME Shell 50 trên Wayland. Chỉ hỗ trợ cấu hình này.
 - Micro và loa (PipeWire).
 - Rust để build.
-- `libespeak-ng1` cho giọng đọc, cần espeak-ng 1.53 trở lên hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5
-  (Ubuntu 25.10 trở lên có bản vá; 24.04 có 1.51 nên không đọc được). Không có thì Islet chỉ không đọc.
+- Python 3.12 (cùng `uv` hoặc `venv`) để dùng **Edge Neural** và **VieNeu-TTS v3 Turbo** qua `scripts/setup-tts.sh` (bỏ qua nếu chỉ dùng Piper).
+- `libespeak-ng1` cho giọng dự phòng Piper, cần espeak-ng 1.53 trở lên hoặc gói Debian/Ubuntu có bản vá từ 1.52.0+dfsg-5 (Ubuntu 25.10 trở lên có bản vá; 24.04 có 1.51 nên không đọc được Piper).
 - Claude Code CLI, omp hoặc agy cho lớp 2 (chọn trong cửa sổ cài đặt). Không có thì lớp 1 vẫn chạy.
 
 ## Cài đặt
 
-1. Tải model. Script tải KWS, VAD, ASR tiếng Việt và giọng đọc về `/data/ai/islet/models`.
+1. Tải model cục bộ. Script tải KWS, VAD, ASR tiếng Việt và giọng đọc Piper về `/data/ai/islet/models`.
 
    ```sh
    scripts/fetch-models.sh
    ```
 
-2. Cài. Script build bản release, cài binary vào `~/.local/bin`, dữ liệu vào `~/.local/share/islet`, cấu hình mẫu vào
-   `~/.config/islet/config.toml`, module khử vọng PipeWire vào `~/.config/pipewire/pipewire.conf.d`, unit systemd
-   --user, rồi bật daemon.
+2. Cài môi trường giọng đọc mặc định (**Edge Neural** & **VieNeu-TTS v3 Turbo** với `Trúc Ly` và `Ngọc Huyền`) vào `/data/ai/islet/venv-tts`. Bỏ qua bước này nếu chỉ muốn dùng Piper nhẹ cho laptop.
+
+   ```sh
+   scripts/setup-tts.sh
+   ```
+
+3. Cài Islet. Script build bản release, cài binary vào `~/.local/bin`, dữ liệu (gồm `tts_worker.py`) vào `~/.local/share/islet`, cấu hình mẫu vào `~/.config/islet/config.toml`, module khử vọng PipeWire vào `~/.config/pipewire/pipewire.conf.d`, unit systemd --user, rồi bật daemon.
 
    ```sh
    scripts/install.sh
@@ -125,7 +140,7 @@ flowchart LR
    Thêm `--no-start` nếu chưa muốn bật daemon, `--no-aec` nếu không muốn cài module khử vọng. Module khử vọng giúp
    "hey neko" vẫn bắt được khi loa đang đọc; nó có hiệu lực sau khi đăng nhập lại.
 
-3. Bật extension. `install.sh` đã chép extension qua `scripts/install-extension.sh`.
+4. Bật extension. `install.sh` đã chép extension qua `scripts/install-extension.sh`.
 
    ```sh
    gnome-extensions enable islet@hotamago.github.io
@@ -133,17 +148,22 @@ flowchart LR
 
    Có thể phải đăng xuất rồi đăng nhập lại thì extension mới hiện.
 
-4. Kiểm lại: `islet doctor` in từng phần đã sẵn sàng hay còn thiếu gì.
+5. Kiểm lại: `islet doctor` in từng phần đã sẵn sàng hay còn thiếu gì.
 
 ## Dùng
 
-Mở cửa sổ cài đặt bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions: trang Trợ lý chọn
-agent lớp 2, model, effort và phiên; trang Từ đánh thức sửa cách viết, ngưỡng và nghe thử; trang Giao diện chỉnh màu,
-vị trí và phím tắt.
+Mở cửa sổ cài đặt bằng `gnome-extensions prefs islet@hotamago.github.io`, từ biểu tượng trên thanh trên cùng hoặc app
+Extensions:
 
-Gọi bằng "hey neko" (hay "hi neko", "ok neko") hoặc phím tắt. Phím tắt mặc định là Super+Alt+Space, đổi trong cài đặt extension.
+- **Trợ lý:** chọn agent lớp 2, chế độ YOLO, model, effort và phiên.
+- **Giọng đọc:** chọn `Online + Offline` hoặc `Chỉ Offline`, nhà cung cấp online (Edge Neural, ElevenLabs kèm API key/model/voice ID, Google Translate), nhà cung cấp offline (VieNeu-TTS v3 Turbo `Trúc Ly`/`Ngọc Huyền` hoặc Piper), và nút **Nghe thử**.
+- **Từ đánh thức:** ghi mẫu giọng, sửa cách viết, chỉnh ngưỡng và nghe thử.
+- **Giao diện:** chọn màu (tự động / tối / sáng), biểu tượng (mèo Neko / quả cầu Orb), bật/tắt biểu tượng thanh trên cùng, vị trí và phím tắt.
 
-Model KWS không bắt được giọng mình, hay bắt nhầm tiếng video thì ghi mẫu giọng: Cài đặt, trang Từ đánh thức, "Ghi mẫu giọng".
+Gọi bằng "hey neko" (hay "hi neko", "ok neko") hoặc phím tắt (mặc định Super+Alt+Space). Có thể bấm biểu tượng bàn
+phím trên viên thuốc hoặc chọn từ menu thanh trên cùng để gõ trực tiếp; bấm vào câu đang chờ để sửa lại trước khi gửi.
+
+Model KWS không bắt được giọng mình, hay bắt nhầm tiếng video thì ghi mẫu giọng: Cài đặt → Từ đánh thức → "Ghi mẫu giọng".
 
 Nói câu lệnh. Vài ví dụ lớp 1:
 
@@ -154,16 +174,15 @@ Nói câu lệnh. Vài ví dụ lớp 1:
 | "chuyển cửa sổ" | chuyển cửa sổ như Alt+Tab |
 | "khoá màn hình" | khoá màn hình |
 
-Lệnh nguy hiểm như tắt máy, khởi động lại, đăng xuất thì hòn đảo hỏi lại trước. Trả lời bằng giọng hoặc bấm.
+Lệnh nguy hiểm như tắt máy, khởi động lại, đăng xuất thì hòn đảo hỏi lại trước. Trả lời bằng giọng, bấm nút hoặc nhấn `Return`.
 
-Huỷ được: nói "huỷ", bấm Esc, hoặc bấm nút đóng. Lúc đang đọc thì "hey neko", Esc hay nút đóng cắt tiếng; nói "huỷ"
-dùng được khi không đọc.
+Trên thẻ trả lời có các nút nhanh: **chép** (`Ctrl+C` khi rê chuột), **ghim** để không tự thu, **thu gọn** về viên thuốc,
+**hỏi tiếp** bằng micro, và **tắt tiếng** (giữ nguyên thẻ). Lúc đang đọc có thể nói "hey neko", bấm Esc hay nút đóng để cắt lời.
 
 Câu không khớp lớp 1 thì sang lớp 2. Hòn đảo hiện câu sẽ gửi trong 1,2 s. Huỷ trong lúc đó thì câu không được gửi.
 
-Lượt gọi bằng giọng nói được đọc thành tiếng: kết quả lớp 1, câu hỏi lại, và đoạn đầu câu trả lời của agent lớp 2 (thẻ
-vẫn hiện đủ). Lượt gõ chữ thì không đọc. Nói "hey neko", bấm Esc hay nút đóng để cắt lời đọc. Tắt hẳn bằng
-`[speech] enabled = false` trong cấu hình.
+Lượt gọi bằng giọng nói được đọc thành tiếng: kết quả lớp 1, câu hỏi lại, và các đoạn đầu câu trả lời của agent lớp 2
+(mặc định tối đa 500 ký tự, thẻ vẫn hiện đủ). Lượt gõ chữ thì không đọc. Tắt hẳn bằng `[speech] enabled = false` trong cấu hình.
 
 ## Lệnh CLI
 
@@ -183,17 +202,19 @@ Binary `islet` có các lệnh sau. Mọi lệnh nhận `--config <file>` để 
 | `islet session pin <id> [--cwd <dir>] [--agent <id>]` | Ghim một phiên có sẵn cho agent |
 | `islet session new [--agent <id>]` | Bỏ ghim; lần gọi lớp 2 tiếp theo tạo phiên mới |
 | `islet log unmatched [--limit <n>]` | Các câu rơi xuống lớp 2, nhiều nhất trước: ứng viên để thêm câu mẫu |
-| `islet doctor` | Kiểm cấu hình, dữ liệu, model và kết nối |
+| `islet doctor` | Kiểm cấu hình, dữ liệu, model, TTS và kết nối |
 
 ## Cấu hình
 
 | Đường dẫn | Là gì |
 |---|---|
 | `~/.config/islet/config.toml` | Cấu hình người dùng. Mẫu ở `data/config.example.toml` |
-| `~/.local/share/islet/islet.db` | SQLite: phiên ghim theo agent, cài đặt chỉnh trong cửa sổ cài đặt, nhật ký các lần gọi |
-| `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc |
+| `~/.config/agent-secrets/elevenlabs.apikey` | API key ElevenLabs (nếu dùng; thư mục `700`, file `600`, không lưu trong TOML/SQLite) |
+| `~/.local/share/islet/islet.db` | SQLite: phiên ghim theo agent, cài đặt chỉnh trong cửa sổ cài đặt (gồm YOLO và giọng đọc), nhật ký các lần gọi |
+| `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc Piper |
+| `/data/ai/islet/venv-tts` | Môi trường Python dùng chung cho Edge Neural và VieNeu-TTS v3 Turbo |
 | `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng; xoá file này rồi đăng nhập lại để gỡ |
-| `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu |
+| `data/` trong repo | Thư viện câu, hành động, `tts_worker.py`, cấu hình mẫu |
 | `~/.config/islet/intents/*.yaml` | Câu mẫu riêng, nạp sau thư viện chính |
 | `~/.config/islet/actions.yaml` | Hành động riêng; intent trùng tên thì bản này thắng |
 
@@ -206,31 +227,36 @@ loại hành động mới. Chi tiết ở `docs/intents.md`.
 
 Islet giữ một phiên cố định cho agent lớp 2, chạy trong một thư mục làm việc. Câu lớp 2 gửi vào phiên đó. Agent chọn
 trong cửa sổ cài đặt (trang Trợ lý) hoặc bằng `[agent] default` trong cấu hình: Claude Code, omp, Antigravity (`agy`),
-hoặc agent ACP khai trong `[agent.acp.<id>]`. Model, effort và phiên đổi được lúc daemon đang chạy, không phải khởi
-động lại. Phiên ghim theo từng agent:
+hoặc agent ACP khai trong `[agent.acp.<id>]`. Model, effort, phiên và chế độ **YOLO** đổi được lúc daemon đang chạy,
+không phải khởi động lại. Phiên ghim theo từng agent:
 
 - `islet session show [--agent <id>]`: xem phiên đang ghim.
 - `islet session pin <id> [--cwd <dir>] [--agent <id>]`: ghim một phiên có sẵn.
 - `islet session new [--agent <id>]`: bỏ ghim, lần sau tạo phiên mới.
 
-Quyền: Claude xin quyền dùng tool qua hòn đảo. omp và agy tự quyết có xin quyền hay không theo cài đặt của chính
-chúng, nên Islet chỉ hiện câu xin quyền khi agent gửi lên. Hợp đồng chi tiết ở `docs/design.md`, mục "Lớp 2: chọn
-agent".
+Quyền: khi tắt YOLO, Claude xin quyền dùng tool qua hòn đảo; omp và agy chỉ hiện câu xin quyền khi agent gửi lên, và
+nội dung được rút gọn dễ đọc thay vì JSON thô. Khi bật **YOLO** (trong trang Trợ lý hoặc menu thanh trên cùng), Islet
+tự đồng ý yêu cầu gọi tool để agent làm liền mạch tới câu trả lời cuối (lệnh nguy hiểm ở lớp 1 như tắt máy vẫn luôn hỏi lại).
+Hợp đồng chi tiết ở `docs/design.md`, mục "Lớp 2: chọn agent".
 
 Đừng dùng cùng phiên trong terminal lúc Islet đang trả lời. Hai tiến trình cùng ghi một phiên thì lịch sử rẽ nhánh.
 Islet cảnh báo khi thấy tiến trình khác đang giữ phiên.
 
 ## Riêng tư
 
-Âm thanh xử lý cục bộ: dò từ đánh thức, cắt câu, nhận dạng, đọc thành tiếng đều chạy trên máy. Chỉ câu rơi xuống lớp 2
-mới được gửi lên agent lớp 2. Mẫu giọng chỉ lưu trên máy, ở `~/.local/share/islet/voice/`; xoá được trong cửa sổ cài
-đặt.
+- Thu âm, dò từ đánh thức, cắt câu và nhận dạng tiếng Việt luôn chạy cục bộ trên máy.
+- Mẫu giọng chỉ lưu trên máy, ở `~/.local/share/islet/voice/`; xoá được trong cửa sổ cài đặt.
+- Câu rơi xuống lớp 2 được gửi lên agent lớp 2 bạn chọn.
+- Ở chế độ giọng đọc **Online + Offline** (mặc định), phần chữ cần đọc được gửi tới nhà cung cấp online đang chọn
+  (Microsoft Edge Neural, ElevenLabs hoặc Google Translate). Chọn **Chỉ Offline** trong trang **Giọng đọc** để mọi thứ
+  (cả giọng đọc) chạy 100% cục bộ bằng VieNeu-TTS v3 Turbo hoặc Piper.
+- API key ElevenLabs chỉ lưu trong `~/.config/agent-secrets/elevenlabs.apikey` (quyền `600`).
 
 ## Gỡ lỗi
 
 | Việc | Lệnh |
 |---|---|
-| Kiểm cấu hình, dữ liệu, model, kết nối | `islet doctor` |
+| Kiểm cấu hình, dữ liệu, model, TTS, kết nối | `islet doctor` |
 | Xem log daemon | `journalctl --user -u islet -f` |
 | Xem câu rơi xuống lớp 2 | `islet log unmatched` |
 | Extension không hiện | `journalctl --user -b /usr/bin/gnome-shell \| grep -i islet` |
@@ -243,9 +269,10 @@ Daemon chạy dưới systemd --user. Khởi động lại bằng `systemctl --u
 | File | Nội dung |
 |---|---|
 | `docs/design.md` | Thiết kế và hợp đồng giữa các phần: trạng thái, D-Bus, định dạng YAML |
+| `docs/audio.md` | Lớp âm thanh: KWS, mẫu giọng, VAD, ASR, earcon và TTS đa nguồn |
 | `docs/intents.md` | Cú pháp câu mẫu, danh sách lệnh, cách thêm lệnh |
 | `docs/claude.md` | Cầu nối tới Claude Code và phiên ghim |
-| `docs/extension.md` | Extension GNOME Shell: giao diện, hành động, cách thử |
+| `docs/extension.md` | Extension GNOME Shell: giao diện, mèo Neko, chỉ báo, cài đặt, cách thử |
 | `docs/development.md` | Dựng từ mã nguồn, chạy thử, test, kiểm trước PR, phát hành |
 | `CONTRIBUTING.md` | Cách đóng góp, quy trình PR, cách thêm lệnh lớp 1 |
 | `SECURITY.md` | Báo lỗ hổng riêng, phạm vi bảo mật |
@@ -260,5 +287,5 @@ Báo lỗi, thêm câu lệnh tiếng Việt, sửa code: xem `CONTRIBUTING.md`.
 ## Giấy phép
 
 MIT, xem `LICENSE`. File âm thanh trong `tests/fixtures` sinh bằng giọng Piper `en_US-amy-low` (dữ liệu Mimic 3 của
-Mycroft) và `vi_VN-vais1000-medium` (bộ VAIS-1000, CC BY 4.0). Giọng đọc mặc định cũng là `vi_VN-vais1000-medium`, tải
-về lúc cài, không nằm trong repo.
+Mycroft) và `vi_VN-vais1000-medium` (bộ VAIS-1000, CC BY 4.0). Giọng đọc dự phòng Piper cũng là `vi_VN-vais1000-medium`,
+tải về lúc cài, không nằm trong repo.

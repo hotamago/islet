@@ -12,7 +12,11 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 - Module khử vọng PipeWire `packaging/pipewire/islet-echo-cancel.conf`, `scripts/install.sh` cài sẵn (`--no-aec` để bỏ); daemon tự dùng nguồn "Islet echo-cancel" khi có.
 - Lệnh `islet speak`, cờ `islet run --no-speech`, mục giọng đọc, loa và khử vọng trong `islet doctor`.
 - Mục cấu hình `[speech]`, `[audio.tts]`, `[audio.input] prefer_aec`.
-- Cửa sổ cài đặt của extension (GTK4/libadwaita) ba trang: Trợ lý (agent, model, effort, phiên), Từ đánh thức (cách viết, ngưỡng, nghe thử), Giao diện. Nói chuyện với daemon qua interface `io.github.hotamago.Islet1.Settings`; mở bằng `gnome-extensions prefs islet@hotamago.github.io` hoặc từ app Extensions.
+- Giọng đọc đa nguồn (`mode = "auto"` / `online` / `offline`): mặc định **Online + Offline** dùng Microsoft Edge Neural (`vi-VN-HoaiMyNeural`, `vi-VN-NamMinhNeural`), hỗ trợ **ElevenLabs** (API key lưu tại `~/.config/agent-secrets/elevenlabs.apikey`, tuỳ chọn model và voice ID) và **Google Translate**; tự rơi về Offline (**VieNeu-TTS v3 Turbo** `int8` 48 kHz với `Trúc Ly` / `Ngọc Huyền` mặc định, hoặc **Piper** nhẹ cho laptop) khi mất mạng, lỗi hoặc hết quota. Kèm `scripts/setup-tts.sh`, `data/tts_worker.py` và D-Bus `GetSpeech`/`SetSpeech`/`TestSpeech`.
+- Cửa sổ cài đặt thêm trang thứ tư **Giọng đọc** (`prefs/speechPage.js`), công tắc **Chế độ YOLO** trên trang **Trợ lý**, và lựa chọn **Mèo Neko / Quả cầu Orb** cùng **biểu tượng thanh trên cùng** trên trang **Giao diện**.
+- Giao diện & UX mới: biểu tượng mèo Neko mặc định vẽ bằng Cairo (`extension/lib/effects.js`), thẻ trả lời bám sát viên thuốc (`10px`, rộng `720px`), thanh nút nhanh (chép, ghim, thu gọn, hỏi tiếp), nút tắt tiếng giữ nguyên thẻ (`StopSpeaking()`), sửa câu vừa nghe và gõ trực tiếp (`SubmitText`), âm báo ngắn thuần Rust (`Earcon::{Wake, Confirm, Error}`), hội thoại nối tiếp (`[speech] followup`), đồng hồ thời gian & trạng thái công cụ, Markdown phong phú hơn (liên kết, mã inline/khối, tiêu đề, trích dẫn), phím tắt nhanh (`Return` xác nhận, `Ctrl+C` chép khi rê chuột) và menu thanh trên cùng (`lib/indicator.js` với tạm dừng micro `SetMicPaused`/`MicPaused` và bật/tắt YOLO).
+- Logo `docs/assets/logo.svg` cập nhật hình mèo Neko neon và bộ ảnh đại diện mới trong `docs/assets/` và `docs/images/`.
+- Cửa sổ cài đặt của extension (GTK4/libadwaita) bốn trang: Trợ lý (agent, YOLO, model, effort, phiên), Giọng đọc, Từ đánh thức (cách viết, ngưỡng, nghe thử), Giao diện. Nói chuyện với daemon qua interface `io.github.hotamago.Islet1.Settings`; mở bằng `gnome-extensions prefs islet@hotamago.github.io`, biểu tượng thanh trên cùng hoặc app Extensions.
 - Lớp 2 chọn được agent: Claude Code, omp, Antigravity (`agy`) hoặc agent ACP khai trong `[agent.acp.<id>]`; model, effort và phiên đổi lúc daemon đang chạy, không phải khởi động lại.
 - Agent ACP tự thử gọi model lại (omp gửi `_omp/retry/start`) thì hòn đảo hiện "omp thử lại 2/10: <lỗi>" thay vì đứng mãi ở "đang nghĩ".
 - Nghe thử từ đánh thức trong cửa sổ cài đặt: thấy chữ model đánh thức nghe được, bấm Thêm để ghi thành cách viết; ví dụ `wake_probe` thử trên file wav.
@@ -22,6 +26,8 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ### Đổi
 
+- Câu trả lời có nhiều đoạn được đọc đầy đủ thay vì dừng ở dòng trống đầu tiên; mặc định `max_chars` tăng từ 300 lên 500.
+- Yêu cầu xin quyền dùng tool của agent ACP rút gọn tiêu đề và chi tiết dễ đọc thay vì JSON thô; lời đọc TTS ngắn gọn tiếng Việt.
 - Từ đánh thức đổi từ "hey xbot" sang "hey neko" (cả "hi neko", "ok neko"). Model KWS tiếng Anh gần như không bắt được "hey xbot" đọc giọng Việt (0/14 đoạn giọng thật). Mặc định khai thêm các cách model nghe "nê cô" (NECK, NEGO, NICK, NECO, NAKO) ghép với HEY, HI, HIGH, OKAY, OK, ngưỡng 0,3: giọng thật bắt 14/15, không bắt nhầm trên các mẫu âm. Thư viện câu nhận "neko", "nê cô", "neco" làm lời gọi. Cấu hình cũ còn ghi `keywords` thì phải sửa tay (`data/config.example.toml`).
 - Trong lúc đọc, micro chỉ dò từ đánh thức; hòn đảo chờ đọc xong mới thu. "hey neko", huỷ, Esc hay câu gõ mới cắt lời đọc ngay.
 - `scripts/fetch-models.sh` tải cả giọng đọc trong bộ mặc định. Giọng đọc cần `libespeak-ng1` lúc chạy.
