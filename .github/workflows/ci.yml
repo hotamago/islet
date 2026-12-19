@@ -34,9 +34,14 @@ jobs:
         # chạy lại và tải về.
         shell: bash
         run: |
-          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+          # Kiểm đúng file thư viện, không chỉ thư mục: cache có thể còn thư mục mà mất file bên trong.
+          if compgen -G 'target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a' > /dev/null; then
+            echo "thư viện sherpa-onnx có sẵn trong cache"
+          else
+            echo "thiếu thư viện sherpa-onnx, build lại sherpa-onnx-sys"
+            ls -la target/sherpa-onnx-prebuilt 2>&1 || true
             # Bố cục cũ: build/sherpa-onnx-sys-<hash>, .fingerprint/; từ cargo 1.100: build/sherpa-onnx-sys/<hash>/.
-            rm -rf target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
+            rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
           fi
       - name: Kiểm
         run: CI=true scripts/check.sh
@@ -62,9 +67,14 @@ jobs:
         # chạy lại và tải về.
         shell: bash
         run: |
-          if [ ! -d target/sherpa-onnx-prebuilt ]; then
+          # Kiểm đúng file thư viện, không chỉ thư mục: cache có thể còn thư mục mà mất file bên trong.
+          if compgen -G 'target/sherpa-onnx-prebuilt/*/lib/libsherpa-onnx-c-api.a' > /dev/null; then
+            echo "thư viện sherpa-onnx có sẵn trong cache"
+          else
+            echo "thiếu thư viện sherpa-onnx, build lại sherpa-onnx-sys"
+            ls -la target/sherpa-onnx-prebuilt 2>&1 || true
             # Bố cục cũ: build/sherpa-onnx-sys-<hash>, .fingerprint/; từ cargo 1.100: build/sherpa-onnx-sys/<hash>/.
-            rm -rf target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
+            rm -rf target/sherpa-onnx-prebuilt target/*/build/sherpa-onnx-sys* target/*/.fingerprint/sherpa-onnx-sys*
           fi
       - uses: actions/cache@v6
         with:
