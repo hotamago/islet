@@ -33,6 +33,7 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 - Gọi lại vì chưa thấy hòn đảo ("hây nê cô" lần hai) không còn bị coi là câu lệnh và gửi Claude: câu chỉ gồm lời gọi (intent `Recall`, builtin `recall`) thì hòn đảo nghe tiếp.
 - Từ đánh thức báo trễ bất thường (quá 1,5 s sau cuối từ khoá) thì không đổ lại phần âm thanh cũ vào câu lệnh; log `warn` kèm độ trễ, log debug ghi mốc thời gian của KWS để tìm nguyên nhân.
 - Lâu không dùng (ASR đã bỏ khỏi RAM), lần gọi đầu nạp lại ASR ở luồng riêng: sóng âm và cắt câu không còn đứng khoảng 1,4 s.
+- Hòn đảo ghi đúng agent đang dùng ("Đang hỏi omp…", "omp đang trả lời…") thay vì luôn ghi Claude: daemon gửi `agent` kèm `thinking` và `answering`.
 
 ## [0.1.0] - 2026-12-19
 

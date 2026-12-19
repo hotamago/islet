@@ -301,15 +301,18 @@ def scenario(d: Daemon):
     d.check("thinking lần 1 hiện 'Gửi Claude…'", insp["pillText"] == "Gửi Claude…", insp["pillText"])
     d.check("thẻ hiện câu hỏi khi chờ Claude", insp["card"]["visible"] and insp["query"] == f"“{q}”", insp)
     d.snap("03-thinking-grace")
-    d.set_state("thinking", layer=2)
+    d.set_state("thinking", layer=2, agent="omp")
     yield 0.05
     insp = d.inspect()
-    d.check("thinking lần 2 cập nhật chữ, không thả lại",
-            insp["pillText"] == "Đang hỏi Claude…" and insp["pill"]["y"] == insp["panelBottom"] + 12
+    d.check("thinking lần 2 cập nhật chữ theo agent, không thả lại",
+            insp["pillText"] == "Đang hỏi omp…" and insp["pill"]["y"] == insp["panelBottom"] + 12
             and insp["pill"]["opacity"] == 255,
             insp["pill"])
     yield 0.6
-    d.set_state("answering", layer=2)
+    d.set_state("answering", layer=2, agent="omp")
+    yield 0.05
+    insp = d.inspect()
+    d.check("answering ghi tên agent", insp["pillText"] == "omp đang trả lời…", insp["pillText"])
     for i in range(0, len(REPLY), 6):
         d.reply(REPLY[i:i + 6])
         yield 0.03

@@ -19,7 +19,7 @@ import {markdownToPango} from './markdown.js';
 const LAYER2_STATES = new Set(['thinking', 'answering']);
 const RESULT_STATES = new Set(['done', 'error']);
 /** Khoá giữ nguyên khi daemon phát lại cùng trạng thái mà không kèm chúng. */
-const STICKY_KEYS = ['layer', 'intent', 'transcript', 'detail', 'request_id'];
+const STICKY_KEYS = ['layer', 'intent', 'transcript', 'detail', 'request_id', 'agent'];
 
 /** Lỗi cục bộ (không có daemon) tự thu sau chừng này ms. */
 const LOCAL_ERROR_MS = 4000;
@@ -32,12 +32,20 @@ const PILL_TEXT = {
     listening: 'Đang nghe…',
     transcribing: 'Đang nhận dạng…',
     executing: 'Đang thực hiện…',
-    thinking: 'Đang hỏi Claude…',
-    answering: 'Claude đang trả lời…',
     confirm: 'Xác nhận?',
     done: 'Xong',
     error: 'Có lỗi',
 };
+
+/** Chữ viên thuốc theo trạng thái. `thinking`, `answering` ghi tên agent lớp 2 daemon gửi trong `agent`. */
+function pillText(state, agent) {
+    const who = agent || 'trợ lý';
+    if (state === 'thinking')
+        return `Đang hỏi ${who}…`;
+    if (state === 'answering')
+        return `${who} đang trả lời…`;
+    return PILL_TEXT[state] || '';
+}
 
 const MODE_OF = {
     listening: Mode.LISTEN,
@@ -481,7 +489,7 @@ export class Overlay extends Signals.EventEmitter {
         const d = this._data;
 
         // Viên thuốc
-        let text = d.message || PILL_TEXT[s] || '';
+        let text = d.message || pillText(s, d.agent);
         let dim = false;
         if (s === 'listening') {
             text = this._transcript || 'Đang nghe…';

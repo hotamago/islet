@@ -765,6 +765,10 @@ impl Core {
             }
             _ => {}
         }
+        // Chữ "Đang hỏi …" / "… đang trả lời" trên hòn đảo theo agent đang dùng (Claude, omp, Antigravity…).
+        if matches!(st, St::Grace { .. } | St::Thinking | St::Answering) && !data.iter().any(|(k, _)| *k == "agent") {
+            data.push(("agent", UiVal::Str(self.p.agent.label())));
+        }
         self.st = st;
         let name = self.st.name();
         if let Ok(mut s) = self.p.state_name.lock() {
@@ -1531,6 +1535,26 @@ Recall: { builtin: recall }
             detail: String::new(),
         }));
         assert!(h.log.take().contains(&"agent:respond:t3:false".to_string()));
+    }
+
+    #[tokio::test]
+    async fn waiting_states_carry_agent_label() {
+        let mut h = H::build(true, false, "omp");
+        h.core.handle(Input::Activate);
+        h.say("dọn thư mục tải về");
+        h.pump(20).await;
+        h.core.handle(Input::Agent(AgentEvt::Delta("Đã dọn.".into())));
+        let agents: Vec<(&str, Option<UiVal>)> = std::iter::from_fn(|| h.ui.try_recv().ok())
+            .filter_map(|m| match m {
+                UiMsg::State { state, data } if matches!(state, "thinking" | "answering") => {
+                    Some((state, data.iter().find(|(k, _)| *k == "agent").map(|(_, v)| v.clone())))
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(agents.iter().any(|(s, _)| *s == "thinking"), "{agents:?}");
+        assert!(agents.iter().any(|(s, _)| *s == "answering"), "{agents:?}");
+        assert!(agents.iter().all(|(_, a)| *a == Some(UiVal::Str("omp".into()))), "{agents:?}");
     }
 
     #[tokio::test]
