@@ -39,26 +39,13 @@ fn main() {
     }
     for text in &args {
         let ranked = nlu.rank(text, None, 3);
-        println!(
-            "\"{text}\"  (chuẩn hoá: \"{}\")",
-            islet_nlu::normalize(text)
-        );
+        println!("\"{text}\"  (chuẩn hoá: \"{}\")", islet_nlu::normalize(text));
         if ranked.is_empty() {
             println!("  không khớp: rơi xuống lớp 2");
         }
         for m in ranked {
-            let slots: Vec<String> = m
-                .slots
-                .iter()
-                .map(|(k, v)| format!("{k}={}", v.value))
-                .collect();
-            println!(
-                "  {:.2} {} [{}] mẫu \"{}\"",
-                m.score,
-                m.intent,
-                slots.join(", "),
-                m.template
-            );
+            let slots: Vec<String> = m.slots.iter().map(|(k, v)| format!("{k}={}", v.value)).collect();
+            println!("  {:.2} {} [{}] mẫu \"{}\"", m.score, m.intent, slots.join(", "), m.template);
             match catalog.render(&m) {
                 Ok(r) => println!("       -> {:?}", r.kind),
                 Err(e) => println!("       -> lỗi: {e}"),
@@ -68,17 +55,11 @@ fn main() {
 }
 
 fn bench(nlu: &mut Nlu) {
-    let apps = (0..150).map(|i| ListValue {
-        text: format!("ứng dụng thử số {i}"),
-        value: format!("app{i}.desktop"),
-    });
+    let apps =
+        (0..150).map(|i| ListValue { text: format!("ứng dụng thử số {i}"), value: format!("app{i}.desktop") });
     let t = Instant::now();
     nlu.set_list_values("app", apps.collect()).expect("nạp app");
-    eprintln!(
-        "biên dịch lại với 150 app: {:?}, {} trạng thái",
-        t.elapsed(),
-        nlu.state_count()
-    );
+    eprintln!("biên dịch lại với 150 app: {:?}, {} trạng thái", t.elapsed(), nlu.state_count());
     let sentences = [
         "chụp màn hình",
         "làm ơn tăng âm lượng lên hai mươi phần trăm nhé",
@@ -94,9 +75,6 @@ fn bench(nlu: &mut Nlu) {
         for _ in 0..rounds {
             std::hint::black_box(nlu.recognize(s));
         }
-        println!(
-            "{:>8.1} µs  \"{s}\"",
-            t.elapsed().as_secs_f64() * 1e6 / rounds as f64
-        );
+        println!("{:>8.1} µs  \"{s}\"", t.elapsed().as_secs_f64() * 1e6 / rounds as f64);
     }
 }

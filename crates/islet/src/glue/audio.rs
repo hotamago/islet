@@ -31,13 +31,19 @@ pub fn audio_config(cfg: &Config) -> Result<AudioConfig> {
 }
 
 /// Mở engine. `wav`: đọc file thay micro (theo nhịp thật), để thử cả đường đi mà không cần nói.
-pub fn start(cfg: &Config, wav: Option<PathBuf>, nlu: &Arc<Nlu>, inputs: UnboundedSender<Input>) -> Result<Box<dyn AudioPort>> {
+pub fn start(
+    cfg: &Config,
+    wav: Option<PathBuf>,
+    nlu: &Arc<Nlu>,
+    inputs: UnboundedSender<Input>,
+) -> Result<Box<dyn AudioPort>> {
     let acfg = audio_config(cfg)?;
     let source = match wav {
         Some(path) => Source::File { path, realtime: true },
         None => Source::Microphone,
     };
-    let engine = Engine::start(acfg, source, move |ev| forward(&inputs, ev)).context("không khởi động được lớp âm thanh")?;
+    let engine =
+        Engine::start(acfg, source, move |ev| forward(&inputs, ev)).context("không khởi động được lớp âm thanh")?;
     let engine = Arc::new(engine);
     engine.set_hotwords(nlu.hotwords());
 

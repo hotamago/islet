@@ -2,10 +2,7 @@
 
 use std::path::Path;
 
-use sherpa_onnx::{
-    KeywordSpotter, KeywordSpotterConfig, OnlineModelConfig, OnlineStream,
-    OnlineTransducerModelConfig,
-};
+use sherpa_onnx::{KeywordSpotter, KeywordSpotterConfig, OnlineModelConfig, OnlineStream, OnlineTransducerModelConfig};
 
 use crate::config::WakeConfig;
 use crate::keywords::{Tokenizer, keywords_buf};
@@ -60,9 +57,8 @@ impl WakeDetector {
             keywords_buf: Some(buf),
             ..Default::default()
         };
-        let kws = KeywordSpotter::create(&config).ok_or_else(|| {
-            AudioError::Model(format!("không tạo được KWS từ {}", dir.display()))
-        })?;
+        let kws = KeywordSpotter::create(&config)
+            .ok_or_else(|| AudioError::Model(format!("không tạo được KWS từ {}", dir.display())))?;
         let stream = kws.create_stream();
         Ok(Self { kws, stream, origin: 0, fed: 0 })
     }

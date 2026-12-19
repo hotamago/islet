@@ -46,9 +46,13 @@ pub struct Utterance {
 #[derive(Clone, Debug, PartialEq)]
 pub enum AudioEvent {
     /// Đã mở nguồn âm thanh (tên thiết bị hoặc file).
-    Ready { input: String },
+    Ready {
+        input: String,
+    },
     /// Nghe thấy từ đánh thức (nhãn như `HEY_X_BOT`). Engine đã tự sang `Listen`.
-    Wake { keyword: String },
+    Wake {
+        keyword: String,
+    },
     /// Mức âm 0..1, chỉ khi `Listen`.
     Level(f32),
     /// VAD thấy bắt đầu nói (chỉ khi `Listen`).
@@ -85,12 +89,7 @@ impl Engine {
     }
 
     /// Như [`Engine::start`] nhưng chọn chế độ ban đầu (chạy file ở `Listen` để thử ASR không cần từ đánh thức).
-    pub fn start_with<F>(
-        config: AudioConfig,
-        input: Input,
-        mode: Mode,
-        on_event: F,
-    ) -> Result<Self, AudioError>
+    pub fn start_with<F>(config: AudioConfig, input: Input, mode: Mode, on_event: F) -> Result<Self, AudioError>
     where
         F: FnMut(AudioEvent) + Send + 'static,
     {
@@ -162,11 +161,7 @@ impl Core {
     fn new(cfg: &AudioConfig, sink: Sink) -> Result<Self, AudioError> {
         let t0 = Instant::now();
         let wake = WakeDetector::new(&cfg.wake, &cfg.models_dir)?;
-        let gate = if cfg.wake.vad_gate {
-            Some(SpeechGate::new(&cfg.vad, &cfg.models_dir)?)
-        } else {
-            None
-        };
+        let gate = if cfg.wake.vad_gate { Some(SpeechGate::new(&cfg.vad, &cfg.models_dir)?) } else { None };
         let vad = Endpointer::new(&cfg.vad, &cfg.models_dir)?;
         let asr = LazyAsr::new(&cfg.asr, &cfg.models_dir)?;
         tracing::info!(ms = t0.elapsed().as_millis() as u64, "đã nạp model âm thanh");
@@ -463,8 +458,7 @@ impl LazyAsr {
             inner: None,
             hotwords: Vec::new(),
             last_use: 0,
-            unload_after: (cfg.unload_after_s > 0)
-                .then(|| u64::from(cfg.unload_after_s) * u64::from(SAMPLE_RATE)),
+            unload_after: (cfg.unload_after_s > 0).then(|| u64::from(cfg.unload_after_s) * u64::from(SAMPLE_RATE)),
         };
         if me.unload_after.is_none() {
             me.inner = Some(Transcriber::new(cfg, models_dir)?);
@@ -493,7 +487,6 @@ impl LazyAsr {
         }
         self.hotwords = phrases;
     }
-
 
     fn maybe_unload(&mut self, pos: u64) {
         if let Some(after) = self.unload_after

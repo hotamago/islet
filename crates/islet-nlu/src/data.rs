@@ -90,9 +90,7 @@ impl<'de> Deserialize<'de> for Scalar {
             Value::String(s) => Ok(Scalar(s)),
             Value::Number(n) => Ok(Scalar(n.to_string())),
             Value::Bool(b) => Ok(Scalar(b.to_string())),
-            other => Err(serde::de::Error::custom(format!(
-                "cần chuỗi, số hoặc bool, gặp {other:?}"
-            ))),
+            other => Err(serde::de::Error::custom(format!("cần chuỗi, số hoặc bool, gặp {other:?}"))),
         }
     }
 }
@@ -132,10 +130,8 @@ impl Library {
     }
 
     pub fn merge_yaml(&mut self, source: &str, yaml: &str) -> Result<(), Error> {
-        let file: IntentsFile = serde_yaml_ng::from_str(yaml).map_err(|e| Error::Yaml {
-            source_name: source.to_owned(),
-            message: e.to_string(),
-        })?;
+        let file: IntentsFile = serde_yaml_ng::from_str(yaml)
+            .map_err(|e| Error::Yaml { source_name: source.to_owned(), message: e.to_string() })?;
         self.merge(file);
         Ok(())
     }
@@ -143,10 +139,7 @@ impl Library {
     /// Nạp mọi file `*.yaml`/`*.yml` trong thư mục, theo thứ tự tên file.
     pub fn merge_dir(&mut self, dir: &Path) -> Result<(), Error> {
         for path in yaml_files(dir)? {
-            let text = std::fs::read_to_string(&path).map_err(|e| Error::Io {
-                path: path.clone(),
-                source: e,
-            })?;
+            let text = std::fs::read_to_string(&path).map_err(|e| Error::Io { path: path.clone(), source: e })?;
             self.merge_yaml(&path.display().to_string(), &text)?;
         }
         Ok(())
@@ -155,22 +148,11 @@ impl Library {
 
 /// Liệt kê file YAML trong thư mục, sắp theo tên.
 pub(crate) fn yaml_files(dir: &Path) -> Result<Vec<PathBuf>, Error> {
-    let entries = std::fs::read_dir(dir).map_err(|e| Error::Io {
-        path: dir.to_owned(),
-        source: e,
-    })?;
+    let entries = std::fs::read_dir(dir).map_err(|e| Error::Io { path: dir.to_owned(), source: e })?;
     let mut files = Vec::new();
     for entry in entries {
-        let path = entry
-            .map_err(|e| Error::Io {
-                path: dir.to_owned(),
-                source: e,
-            })?
-            .path();
-        let is_yaml = matches!(
-            path.extension().and_then(|e| e.to_str()),
-            Some("yaml" | "yml")
-        );
+        let path = entry.map_err(|e| Error::Io { path: dir.to_owned(), source: e })?.path();
+        let is_yaml = matches!(path.extension().and_then(|e| e.to_str()), Some("yaml" | "yml"));
         if is_yaml && path.is_file() {
             files.push(path);
         }

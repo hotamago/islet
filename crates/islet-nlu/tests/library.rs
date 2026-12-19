@@ -21,11 +21,7 @@ fn catalog() -> ActionCatalog {
 }
 
 /// (câu, intent, các slot cần có: (tên, giá trị)).
-type Case = (
-    &'static str,
-    &'static str,
-    &'static [(&'static str, &'static str)],
-);
+type Case = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
 
 const MATCHES: &[Case] = &[
     // Huỷ, đồng ý, từ chối
@@ -75,20 +71,12 @@ const MATCHES: &[Case] = &[
     // Chụp màn hình
     ("chụp màn hình", "Screenshot", &[("mode", "screen")]),
     ("chụp màn hình đi", "Screenshot", &[("mode", "screen")]),
-    (
-        "làm ơn chụp lại toàn bộ màn hình nhé",
-        "Screenshot",
-        &[("mode", "screen")],
-    ),
+    ("làm ơn chụp lại toàn bộ màn hình nhé", "Screenshot", &[("mode", "screen")]),
     ("chụp ảnh màn hình", "Screenshot", &[("mode", "screen")]),
     ("chụp", "Screenshot", &[("mode", "screen")]),
     ("screenshot", "Screenshot", &[("mode", "screen")]),
     ("chụp cửa sổ này", "Screenshot", &[("mode", "window")]),
-    (
-        "chụp ảnh cửa sổ hiện tại",
-        "Screenshot",
-        &[("mode", "window")],
-    ),
+    ("chụp ảnh cửa sổ hiện tại", "Screenshot", &[("mode", "window")]),
     ("chụp một vùng màn hình", "Screenshot", &[("mode", "area")]),
     ("chọn vùng để chụp", "Screenshot", &[("mode", "area")]),
     ("chụp màn hình toàn bộ", "Screenshot", &[("mode", "screen")]),
@@ -101,48 +89,16 @@ const MATCHES: &[Case] = &[
     ("chụp góc màn hình", "Screenshot", &[("mode", "area")]),
     // Cửa sổ, app
     ("chuyển cửa sổ", "SwitchWindow", &[("target", "next")]),
-    (
-        "chuyển sang cửa sổ khác",
-        "SwitchWindow",
-        &[("target", "next")],
-    ),
+    ("chuyển sang cửa sổ khác", "SwitchWindow", &[("target", "next")]),
     ("alt tab", "SwitchWindow", &[("target", "next")]),
-    (
-        "quay lại cửa sổ trước",
-        "SwitchWindow",
-        &[("target", "previous")],
-    ),
-    (
-        "chuyển sang chrome",
-        "FocusApp",
-        &[("app", "google-chrome.desktop")],
-    ),
-    (
-        "qua trình duyệt",
-        "FocusApp",
-        &[("app", "google-chrome.desktop")],
-    ),
+    ("quay lại cửa sổ trước", "SwitchWindow", &[("target", "previous")]),
+    ("chuyển sang chrome", "FocusApp", &[("app", "google-chrome.desktop")]),
+    ("qua trình duyệt", "FocusApp", &[("app", "google-chrome.desktop")]),
     ("quay lại zalo", "FocusApp", &[("app", "ctdozlite.desktop")]),
-    (
-        "mở trình duyệt",
-        "LaunchApp",
-        &[("app", "google-chrome.desktop")],
-    ),
-    (
-        "bật terminal lên",
-        "LaunchApp",
-        &[("app", "org.gnome.Ptyxis.desktop")],
-    ),
-    (
-        "mở cài đặt",
-        "LaunchApp",
-        &[("app", "org.gnome.Settings.desktop")],
-    ),
-    (
-        "mở máy tính bỏ túi",
-        "LaunchApp",
-        &[("app", "org.gnome.Calculator.desktop")],
-    ),
+    ("mở trình duyệt", "LaunchApp", &[("app", "google-chrome.desktop")]),
+    ("bật terminal lên", "LaunchApp", &[("app", "org.gnome.Ptyxis.desktop")]),
+    ("mở cài đặt", "LaunchApp", &[("app", "org.gnome.Settings.desktop")]),
+    ("mở máy tính bỏ túi", "LaunchApp", &[("app", "org.gnome.Calculator.desktop")]),
     ("đóng cửa sổ này", "CloseWindow", &[]),
     ("tắt ứng dụng này đi", "CloseWindow", &[]),
     ("thu nhỏ cửa sổ", "MinimizeWindow", &[]),
@@ -151,21 +107,9 @@ const MATCHES: &[Case] = &[
     ("bỏ phóng to cửa sổ", "RestoreWindow", &[]),
     ("toàn màn hình", "FullscreenWindow", &[]),
     ("thoát chế độ toàn màn hình", "FullscreenWindow", &[]),
-    (
-        "chuyển sang workspace tiếp theo",
-        "SwitchWorkspace",
-        &[("target", "next")],
-    ),
-    (
-        "về không gian làm việc trước",
-        "SwitchWorkspace",
-        &[("target", "previous")],
-    ),
-    (
-        "chuyển sang workspace số hai",
-        "SwitchWorkspace",
-        &[("target", "2")],
-    ),
+    ("chuyển sang workspace tiếp theo", "SwitchWorkspace", &[("target", "next")]),
+    ("về không gian làm việc trước", "SwitchWorkspace", &[("target", "previous")]),
+    ("chuyển sang workspace số hai", "SwitchWorkspace", &[("target", "2")]),
     ("workspace 3", "SwitchWorkspace", &[("target", "3")]),
     ("mở tổng quan", "ShowOverview", &[]),
     ("hiện tất cả cửa sổ", "ShowOverview", &[]),
@@ -185,50 +129,22 @@ const MATCHES: &[Case] = &[
     ("tăng âm lượng", "VolumeUp", &[]),
     ("tăng âm lượng lên một chút", "VolumeUp", &[]),
     ("to lên", "VolumeUp", &[]),
-    (
-        "tăng âm lượng thêm hai mươi phần trăm",
-        "VolumeUp",
-        &[("step", "20")],
-    ),
+    ("tăng âm lượng thêm hai mươi phần trăm", "VolumeUp", &[("step", "20")]),
     ("tăng âm lượng 15%", "VolumeUp", &[("step", "15")]),
-    (
-        "tăng âm lượng lên hai mươi phần trăm",
-        "VolumeSet",
-        &[("percent", "20")],
-    ),
+    ("tăng âm lượng lên hai mươi phần trăm", "VolumeSet", &[("percent", "20")]),
     ("tăng âm lượng lên mười", "VolumeSet", &[("percent", "10")]),
     ("âm lượng tối đa", "VolumeSet", &[("percent", "100")]),
-    (
-        "tăng âm lượng lên tối đa",
-        "VolumeSet",
-        &[("percent", "100")],
-    ),
+    ("tăng âm lượng lên tối đa", "VolumeSet", &[("percent", "100")]),
     ("vặn nhỏ loa lại", "VolumeDown", &[]),
     ("nhỏ tiếng thôi", "VolumeDown", &[]),
     ("giảm âm lượng bớt 5%", "VolumeDown", &[("step", "5")]),
     ("giảm âm lượng", "VolumeDown", &[]),
     ("nhỏ lại chút", "VolumeDown", &[]),
-    (
-        "giảm âm lượng xuống mười lăm phần trăm",
-        "VolumeSet",
-        &[("percent", "15")],
-    ),
-    (
-        "đặt âm lượng năm mươi phần trăm",
-        "VolumeSet",
-        &[("percent", "50")],
-    ),
-    (
-        "chỉnh âm lượng về ba mươi",
-        "VolumeSet",
-        &[("percent", "30")],
-    ),
+    ("giảm âm lượng xuống mười lăm phần trăm", "VolumeSet", &[("percent", "15")]),
+    ("đặt âm lượng năm mươi phần trăm", "VolumeSet", &[("percent", "50")]),
+    ("chỉnh âm lượng về ba mươi", "VolumeSet", &[("percent", "30")]),
     ("âm lượng 75%", "VolumeSet", &[("percent", "75")]),
-    (
-        "để âm lượng ở mức một trăm phần trăm",
-        "VolumeSet",
-        &[("percent", "100")],
-    ),
+    ("để âm lượng ở mức một trăm phần trăm", "VolumeSet", &[("percent", "100")]),
     ("phát nhạc", "MediaControl", &[("op", "play")]),
     ("tạm dừng", "MediaControl", &[("op", "pause")]),
     ("dừng nhạc", "MediaControl", &[("op", "pause")]),
@@ -256,42 +172,14 @@ const MATCHES: &[Case] = &[
     ("khởi động lại máy", "Reboot", &[]),
     ("đăng xuất", "Logout", &[]),
     ("bật chế độ tối", "DarkMode", &[("scheme", "prefer-dark")]),
-    (
-        "chuyển sang giao diện sáng",
-        "DarkMode",
-        &[("scheme", "default")],
-    ),
-    (
-        "bật không làm phiền",
-        "DoNotDisturb",
-        &[("banners", "false")],
-    ),
-    (
-        "tắt chế độ không làm phiền",
-        "DoNotDisturb",
-        &[("banners", "true")],
-    ),
+    ("chuyển sang giao diện sáng", "DarkMode", &[("scheme", "default")]),
+    ("bật không làm phiền", "DoNotDisturb", &[("banners", "false")]),
+    ("tắt chế độ không làm phiền", "DoNotDisturb", &[("banners", "true")]),
     ("bật ánh sáng đêm", "NightLight", &[("enabled", "true")]),
-    (
-        "mở thư mục tải về",
-        "OpenFolder",
-        &[("folder", "~/Downloads")],
-    ),
-    (
-        "mở thư mục ảnh chụp màn hình",
-        "OpenFolder",
-        &[("folder", "~/Pictures/Screenshots")],
-    ),
-    (
-        "mở youtube",
-        "OpenWebsite",
-        &[("website", "https://www.youtube.com")],
-    ),
-    (
-        "vào trang gmail",
-        "OpenWebsite",
-        &[("website", "https://mail.google.com")],
-    ),
+    ("mở thư mục tải về", "OpenFolder", &[("folder", "~/Downloads")]),
+    ("mở thư mục ảnh chụp màn hình", "OpenFolder", &[("folder", "~/Pictures/Screenshots")]),
+    ("mở youtube", "OpenWebsite", &[("website", "https://www.youtube.com")]),
+    ("vào trang gmail", "OpenWebsite", &[("website", "https://mail.google.com")]),
     ("khởi động lại", "Reboot", &[]),
     ("tắt wifi", "Wifi", &[("state", "off")]),
     ("bật bluetooth", "Bluetooth", &[("state", "on")]),
@@ -309,11 +197,7 @@ const MATCHES: &[Case] = &[
     ("thôi được rồi cảm ơn", "Cancel", &[]),
     ("cảm ơn nhé", "Cancel", &[]),
     // Lời lịch sự, từ đệm, từ đánh thức còn sót
-    (
-        "xbot ơi chụp màn hình giúp tôi",
-        "Screenshot",
-        &[("mode", "screen")],
-    ),
+    ("xbot ơi chụp màn hình giúp tôi", "Screenshot", &[("mode", "screen")]),
     ("hey xbot tắt tiếng", "Mute", &[("mute", "1")]),
     ("làm ơn tăng âm lượng lên nhé", "VolumeUp", &[]),
 ];
@@ -393,14 +277,9 @@ const UNMATCHED: &[&str] = &[
 ];
 
 fn check(nlu: &Nlu, (text, intent, slots): &Case) -> Result<f32, String> {
-    let m = nlu
-        .recognize(text)
-        .ok_or_else(|| format!("\"{text}\": không khớp gì"))?;
+    let m = nlu.recognize(text).ok_or_else(|| format!("\"{text}\": không khớp gì"))?;
     if m.intent != *intent {
-        return Err(format!(
-            "\"{text}\": khớp nhầm {} ({:.2}) mẫu \"{}\"",
-            m.intent, m.score, m.template
-        ));
+        return Err(format!("\"{text}\": khớp nhầm {} ({:.2}) mẫu \"{}\"", m.intent, m.score, m.template));
     }
     if m.score < MIN_SCORE {
         return Err(format!("\"{text}\": điểm {:.2} dưới ngưỡng", m.score));
@@ -423,12 +302,7 @@ fn check_all(nlu: &Nlu, cases: &[Case], extra: impl Fn(&Case, f32) -> Option<Str
             Err(e) => Some(e),
         })
         .collect();
-    assert!(
-        failures.is_empty(),
-        "{} ca hỏng:\n{}",
-        failures.len(),
-        failures.join("\n")
-    );
+    assert!(failures.is_empty(), "{} ca hỏng:\n{}", failures.len(), failures.join("\n"));
 }
 
 #[test]
@@ -440,9 +314,7 @@ fn exact_sentences_match() {
 
 #[test]
 fn slightly_misheard_sentences_match_with_penalty() {
-    check_all(&nlu(), FUZZY_CASES, |c, score| {
-        (score >= 1.0).then(|| format!("\"{}\": khớp mờ phải bị trừ điểm", c.0))
-    });
+    check_all(&nlu(), FUZZY_CASES, |c, score| (score >= 1.0).then(|| format!("\"{}\": khớp mờ phải bị trừ điểm", c.0)));
 }
 
 #[test]
@@ -450,86 +322,44 @@ fn free_questions_fall_through() {
     let nlu = nlu();
     let wrong: Vec<String> = UNMATCHED
         .iter()
-        .filter_map(|text| {
-            nlu.recognize(text)
-                .filter(|m| m.score >= MIN_SCORE)
-                .map(|m| (text, m))
-        })
-        .map(|(text, m)| {
-            format!(
-                "\"{text}\": khớp {} ({:.2}) mẫu \"{}\"",
-                m.intent, m.score, m.template
-            )
-        })
+        .filter_map(|text| nlu.recognize(text).filter(|m| m.score >= MIN_SCORE).map(|m| (text, m)))
+        .map(|(text, m)| format!("\"{text}\": khớp {} ({:.2}) mẫu \"{}\"", m.intent, m.score, m.template))
         .collect();
-    assert!(
-        wrong.is_empty(),
-        "câu lẽ ra rơi xuống lớp 2:\n{}",
-        wrong.join("\n")
-    );
+    assert!(wrong.is_empty(), "câu lẽ ra rơi xuống lớp 2:\n{}", wrong.join("\n"));
 }
 
 #[test]
 fn restricted_matching() {
     let nlu = nlu();
     // Chế độ chen ngang: chỉ bắt câu huỷ.
-    assert_eq!(
-        nlu.recognize_among("thôi dừng lại", &["Cancel"])
-            .unwrap()
-            .intent,
-        "Cancel"
-    );
+    assert_eq!(nlu.recognize_among("thôi dừng lại", &["Cancel"]).unwrap().intent, "Cancel");
     assert!(nlu.recognize_among("chụp màn hình", &["Cancel"]).is_none());
     // Chờ xác nhận.
     let confirm = ["Confirm", "Deny", "Cancel"];
-    assert_eq!(
-        nlu.recognize_among("ok", &confirm).unwrap().intent,
-        "Confirm"
-    );
-    assert_eq!(
-        nlu.recognize_among("không", &confirm).unwrap().intent,
-        "Deny"
-    );
+    assert_eq!(nlu.recognize_among("ok", &confirm).unwrap().intent, "Confirm");
+    assert_eq!(nlu.recognize_among("không", &confirm).unwrap().intent, "Deny");
     assert!(nlu.recognize_among("tắt máy", &confirm).is_none());
 }
 
 #[test]
 fn runtime_app_list() {
     let mut nlu = nlu();
-    assert!(
-        nlu.recognize("mở visual studio code")
-            .is_none_or(|m| m.score < MIN_SCORE)
-    );
+    assert!(nlu.recognize("mở visual studio code").is_none_or(|m| m.score < MIN_SCORE));
     nlu.set_list_values(
         "app",
         vec![
-            ListValue {
-                text: "Visual Studio Code".into(),
-                value: "code.desktop".into(),
-            },
-            ListValue {
-                text: "Text Editor (Beta)".into(),
-                value: "te.desktop".into(),
-            },
+            ListValue { text: "Visual Studio Code".into(), value: "code.desktop".into() },
+            ListValue { text: "Text Editor (Beta)".into(), value: "te.desktop".into() },
         ],
     )
     .unwrap();
     let m = nlu.recognize("mở visual studio code").unwrap();
-    assert_eq!(
-        (m.intent.as_str(), m.slots["app"].value.as_str()),
-        ("LaunchApp", "code.desktop")
-    );
+    assert_eq!((m.intent.as_str(), m.slots["app"].value.as_str()), ("LaunchApp", "code.desktop"));
     assert_eq!(m.slots["app"].text, "visual studio code");
     // Giá trị tĩnh trong YAML vẫn còn.
-    assert_eq!(
-        nlu.recognize("mở trình duyệt").unwrap().slots["app"].value,
-        "google-chrome.desktop"
-    );
+    assert_eq!(nlu.recognize("mở trình duyệt").unwrap().slots["app"].value, "google-chrome.desktop");
     // Dấu ngoặc trong tên app không bị hiểu là cú pháp mẫu câu.
-    assert_eq!(
-        nlu.recognize("mở text editor beta").unwrap().slots["app"].value,
-        "te.desktop"
-    );
+    assert_eq!(nlu.recognize("mở text editor beta").unwrap().slots["app"].value, "te.desktop");
 }
 
 #[test]
@@ -548,10 +378,7 @@ fn every_match_renders() {
         let m = nlu.recognize(text).unwrap();
         let r = cat.render(&m).unwrap_or_else(|e| panic!("\"{text}\": {e}"));
         if let RenderedKind::Exec { argv } = &r.kind {
-            assert!(
-                argv.iter().all(|a| !a.contains('{') && !a.starts_with('~')),
-                "\"{text}\": {argv:?}"
-            );
+            assert!(argv.iter().all(|a| !a.contains('{') && !a.starts_with('~')), "\"{text}\": {argv:?}");
         }
     }
 }
@@ -582,16 +409,10 @@ fn hotwords_and_vocabulary() {
 fn matching_is_fast() {
     let mut nlu = nlu();
     // Giả lập khoảng 150 app nạp lúc chạy, như máy thật.
-    let apps = (0..150).map(|i| ListValue {
-        text: format!("ứng dụng thử số {i}"),
-        value: format!("app{i}.desktop"),
-    });
+    let apps =
+        (0..150).map(|i| ListValue { text: format!("ứng dụng thử số {i}"), value: format!("app{i}.desktop") });
     nlu.set_list_values("app", apps.collect()).unwrap();
-    let sentences: Vec<&str> = MATCHES
-        .iter()
-        .map(|c| c.0)
-        .chain(UNMATCHED.iter().copied())
-        .collect();
+    let sentences: Vec<&str> = MATCHES.iter().map(|c| c.0).chain(UNMATCHED.iter().copied()).collect();
     // Làm nóng.
     for s in &sentences {
         let _ = nlu.recognize(s);
@@ -604,12 +425,7 @@ fn matching_is_fast() {
         }
     }
     let per = start.elapsed() / (rounds * sentences.len() as u32);
-    eprintln!(
-        "{} mẫu câu, {} trạng thái NFA, trung bình {:?} mỗi câu",
-        nlu.template_count(),
-        nlu.state_count(),
-        per
-    );
+    eprintln!("{} mẫu câu, {} trạng thái NFA, trung bình {:?} mỗi câu", nlu.template_count(), nlu.state_count(), per);
     // Build debug chậm hơn release nhiều lần; ngưỡng ở đây là chặn hồi quy lớn, số thật xem ví dụ bench.
     assert!(per.as_millis() < 20, "khớp chậm: {per:?} mỗi câu");
 }

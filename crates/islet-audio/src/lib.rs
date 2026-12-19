@@ -17,7 +17,7 @@ mod spm;
 mod vad;
 mod wake;
 
-pub use asr::{Transcript, Transcriber};
+pub use asr::{Transcriber, Transcript};
 pub use config::{AsrConfig, AudioConfig, HostChoice, InputConfig, Keyword, VadConfig, WakeConfig};
 pub use engine::{AudioEvent, Engine, Mode, Utterance};
 pub use error::AudioError;

@@ -7,15 +7,24 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
-use islet_audio::{
-    AudioConfig, AudioEvent, Engine, Input, Mode, SpmModel, Transcriber, WakeDetector, read_wav,
-};
+use islet_audio::{AudioConfig, AudioEvent, Engine, Input, Mode, SpmModel, Transcriber, WakeDetector, read_wav};
 
 /// Câu lệnh dùng làm hotword, giống từ vựng daemon nạp từ thư viện câu mẫu.
 const HOTWORDS: &[&str] = &[
-    "chụp màn hình", "tắt âm thanh", "bật âm thanh", "hủy", "hủy bỏ", "dừng lại", "thôi",
-    "chuyển cửa sổ", "đóng cửa sổ", "mở trình duyệt", "tăng âm lượng", "giảm âm lượng",
-    "khóa màn hình", "đồng ý",
+    "chụp màn hình",
+    "tắt âm thanh",
+    "bật âm thanh",
+    "hủy",
+    "hủy bỏ",
+    "dừng lại",
+    "thôi",
+    "chuyển cửa sổ",
+    "đóng cửa sổ",
+    "mở trình duyệt",
+    "tăng âm lượng",
+    "giảm âm lượng",
+    "khóa màn hình",
+    "đồng ý",
 ];
 
 fn config() -> Option<AudioConfig> {
@@ -54,11 +63,9 @@ fn spm_matches_reference_sentencepiece() {
     let Some(cfg) = config() else { return };
     // Kết quả tham chiếu lấy từ thư viện sentencepiece gốc (Python).
     let kws = SpmModel::load(&cfg.models_dir.join(&cfg.wake.model).join("bpe.model")).unwrap();
-    for (text, want) in [
-        ("HEY X BOT", "▁HE Y ▁ X ▁BO T"),
-        ("HEY EX BOT", "▁HE Y ▁EX ▁BO T"),
-        ("HEY XBOT", "▁HE Y ▁ X B O T"),
-    ] {
+    for (text, want) in
+        [("HEY X BOT", "▁HE Y ▁ X ▁BO T"), ("HEY EX BOT", "▁HE Y ▁EX ▁BO T"), ("HEY XBOT", "▁HE Y ▁ X B O T")]
+    {
         assert_eq!(kws.encode(text).join(" "), want, "{text}");
     }
     let asr = SpmModel::load(&cfg.models_dir.join(&cfg.asr.model).join("bpe.model")).unwrap();

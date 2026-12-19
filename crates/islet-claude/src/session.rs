@@ -25,10 +25,7 @@ pub struct SessionRef {
 
 impl SessionRef {
     pub fn new(id: impl Into<String>, cwd: impl Into<PathBuf>) -> Self {
-        Self {
-            id: id.into(),
-            cwd: cwd.into(),
-        }
+        Self { id: id.into(), cwd: cwd.into() }
     }
 
     /// Phiên mới với UUID ngẫu nhiên.
@@ -77,12 +74,7 @@ pub fn project_dir(projects_dir: &Path, cwd: &Path) -> Option<PathBuf> {
         .ok()?
         .flatten()
         .map(|e| e.path())
-        .find(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with(&prefix))
-        })
+        .find(|p| p.is_dir() && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix)))
 }
 
 /// File phiên `<id>.jsonl` của `session` trong đúng thư mục dự án của cwd.
@@ -119,11 +111,7 @@ pub fn find_session(projects_dir: &Path, id: &str) -> Option<FoundSession> {
         return None;
     }
     let name = format!("{id}.jsonl");
-    let file = fs::read_dir(projects_dir)
-        .ok()?
-        .flatten()
-        .map(|e| e.path().join(&name))
-        .find(|p| p.is_file())?;
+    let file = fs::read_dir(projects_dir).ok()?.flatten().map(|e| e.path().join(&name)).find(|p| p.is_file())?;
     let cwd = read_session_cwd(&file);
     Some(FoundSession { file, cwd })
 }
@@ -191,11 +179,7 @@ pub fn session_holders(sessions_dir: &Path, id: &str, exclude: &[u32]) -> Vec<Ho
         if !pid_alive(reg.pid, reg.proc_start.as_deref()) {
             continue;
         }
-        out.push(Holder {
-            pid: reg.pid,
-            kind: reg.kind,
-            entrypoint: reg.entrypoint,
-        });
+        out.push(Holder { pid: reg.pid, kind: reg.kind, entrypoint: reg.entrypoint });
     }
     out.sort_by_key(|h| h.pid);
     out
@@ -256,18 +240,9 @@ mod tests {
     #[test]
     fn dir_name_matches_claude_code() {
         // Các cặp dưới đây đã quan sát trên Claude Code 2.1.352.
-        assert_eq!(
-            project_dir_name(Path::new("/home/hotamago/work/personal")),
-            "-home-hotamago-work-personal"
-        );
-        assert_eq!(
-            project_dir_name(Path::new("/tmp/x/pt/a.b_c d")),
-            "-tmp-x-pt-a-b-c-d"
-        );
-        assert_eq!(
-            project_dir_name(Path::new("/tmp/x/pt/việt~x")),
-            "-tmp-x-pt-vi-t-x"
-        );
+        assert_eq!(project_dir_name(Path::new("/home/hotamago/work/personal")), "-home-hotamago-work-personal");
+        assert_eq!(project_dir_name(Path::new("/tmp/x/pt/a.b_c d")), "-tmp-x-pt-a-b-c-d");
+        assert_eq!(project_dir_name(Path::new("/tmp/x/pt/việt~x")), "-tmp-x-pt-vi-t-x");
         // Ký tự ngoài BMP là hai đơn vị UTF-16.
         assert_eq!(project_dir_name(Path::new("/a/😀")), "-a---");
     }
@@ -306,14 +281,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let me = std::process::id();
         let stat = fs::read_to_string(format!("/proc/{me}/stat")).unwrap();
-        let start = stat
-            .rsplit_once(')')
-            .unwrap()
-            .1
-            .split_whitespace()
-            .nth(19)
-            .unwrap()
-            .to_string();
+        let start = stat.rsplit_once(')').unwrap().1.split_whitespace().nth(19).unwrap().to_string();
         let write = |name: &str, pid: u32, sid: &str, start: &str| {
             fs::write(
                 tmp.path().join(name),

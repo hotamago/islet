@@ -31,41 +31,25 @@ pub(crate) fn pick_onnx(
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| {
             let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            name.starts_with(stem)
-                && name.ends_with(".onnx")
-                && variant.is_none_or(|v| name.contains(v))
+            name.starts_with(stem) && name.ends_with(".onnx") && variant.is_none_or(|v| name.contains(v))
         })
         .collect();
     cands.sort();
     let is_int8 = |p: &PathBuf| p.to_string_lossy().contains(".int8.");
-    let chosen = cands
-        .iter()
-        .find(|p| is_int8(p) == prefer_int8)
-        .or_else(|| cands.first())
-        .cloned();
-    chosen.ok_or_else(|| {
-        AudioError::Model(format!("không thấy {stem}*.onnx trong {}", dir.display()))
-    })
+    let chosen = cands.iter().find(|p| is_int8(p) == prefer_int8).or_else(|| cands.first()).cloned();
+    chosen.ok_or_else(|| AudioError::Model(format!("không thấy {stem}*.onnx trong {}", dir.display())))
 }
 
 /// File phải có trong thư mục model.
 pub(crate) fn require(dir: &Path, name: &str) -> Result<PathBuf, AudioError> {
     let p = dir.join(name);
-    if p.is_file() {
-        Ok(p)
-    } else {
-        Err(AudioError::Model(format!("thiếu {}", p.display())))
-    }
+    if p.is_file() { Ok(p) } else { Err(AudioError::Model(format!("thiếu {}", p.display()))) }
 }
 
 /// Tập token của model (cột đầu `tokens.txt`).
 pub(crate) fn token_set(tokens_txt: &Path) -> Result<HashSet<String>, AudioError> {
     let text = std::fs::read_to_string(tokens_txt).map_err(|e| AudioError::io(tokens_txt, e))?;
-    Ok(text
-        .lines()
-        .filter_map(|l| l.split_whitespace().next())
-        .map(str::to_owned)
-        .collect())
+    Ok(text.lines().filter_map(|l| l.split_whitespace().next()).map(str::to_owned).collect())
 }
 
 pub(crate) fn path_str(p: &Path) -> Option<String> {

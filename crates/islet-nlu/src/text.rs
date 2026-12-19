@@ -95,24 +95,14 @@ impl WordKey {
         }
         let notone: String = notone.nfc().collect();
         let bare_len = bare.chars().count();
-        WordKey {
-            full,
-            notone,
-            tone,
-            bare,
-            bare_len,
-        }
+        WordKey { full, notone, tone, bare, bare_len }
     }
 }
 
 /// Phạt khi coi từ nghe được `heard` là từ mẫu `expected`. `None` nghĩa là không khớp.
 pub(crate) fn word_penalty(heard: &WordKey, expected: &WordKey) -> Option<f32> {
     if heard.notone == expected.notone {
-        return Some(if heard.tone == expected.tone {
-            0.0
-        } else {
-            PENALTY_TONE
-        });
+        return Some(if heard.tone == expected.tone { 0.0 } else { PENALTY_TONE });
     }
     if heard.bare == expected.bare {
         return Some(PENALTY_MARKS);
@@ -129,22 +119,14 @@ pub(crate) fn word_penalty(heard: &WordKey, expected: &WordKey) -> Option<f32> {
 
 /// Chữ cái đầu để so phụ âm đầu: bỏ dấu nhưng giữ đ khác d ("động" và "dừng" khác phụ âm đầu).
 fn initial(k: &WordKey) -> Option<char> {
-    if k.notone.starts_with('đ') {
-        Some('đ')
-    } else {
-        k.bare.chars().next()
-    }
+    if k.notone.starts_with('đ') { Some('đ') } else { k.bare.chars().next() }
 }
 
 /// Hai chuỗi lệch nhau đúng một phép thêm, bớt hoặc thay một ký tự (hoặc bằng nhau).
 fn within_one_edit(a: &str, b: &str) -> bool {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let (short, long) = if a.len() <= b.len() {
-        (&a, &b)
-    } else {
-        (&b, &a)
-    };
+    let (short, long) = if a.len() <= b.len() { (&a, &b) } else { (&b, &a) };
     if long.len() - short.len() > 1 {
         return false;
     }
@@ -175,14 +157,8 @@ mod tests {
 
     #[test]
     fn tokenize_basic() {
-        assert_eq!(
-            tokenize("Chụp  màn hình, NHÉ!"),
-            vec!["chụp", "màn", "hình", "nhé"]
-        );
-        assert_eq!(
-            tokenize("âm lượng 50%"),
-            vec!["âm", "lượng", "50", "phần", "trăm"]
-        );
+        assert_eq!(tokenize("Chụp  màn hình, NHÉ!"), vec!["chụp", "màn", "hình", "nhé"]);
+        assert_eq!(tokenize("âm lượng 50%"), vec!["âm", "lượng", "50", "phần", "trăm"]);
         assert_eq!(tokenize("workspace2"), vec!["workspace", "2"]);
     }
 
@@ -194,14 +170,8 @@ mod tests {
 
     #[test]
     fn tone_placement_variants_are_equal() {
-        assert_eq!(
-            word_penalty(&WordKey::new("huỷ"), &WordKey::new("hủy")),
-            Some(0.0)
-        );
-        assert_eq!(
-            word_penalty(&WordKey::new("hoà"), &WordKey::new("hòa")),
-            Some(0.0)
-        );
+        assert_eq!(word_penalty(&WordKey::new("huỷ"), &WordKey::new("hủy")), Some(0.0));
+        assert_eq!(word_penalty(&WordKey::new("hoà"), &WordKey::new("hòa")), Some(0.0));
     }
 
     #[test]

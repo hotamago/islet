@@ -161,7 +161,9 @@ fn nlu_try(cfg: &Config, text: &str) -> Result<()> {
     }
     if layer1 {
         match actions.render(best) {
-            Ok(a) => println!("lớp 1: {:?}{}", a.kind, a.confirm.map(|c| format!("  (hỏi lại: {c})")).unwrap_or_default()),
+            Ok(a) => {
+                println!("lớp 1: {:?}{}", a.kind, a.confirm.map(|c| format!("  (hỏi lại: {c})")).unwrap_or_default())
+            }
             Err(e) => println!("lớp 1 nhưng không điền được hành động: {e:#}"),
         }
     } else {
@@ -177,7 +179,13 @@ fn session(cfg: &Config, cmd: SessionCmd) -> Result<()> {
         SessionCmd::Show => match store.pinned_session()? {
             Some(p) => {
                 let exists = glue::claude::exists(cfg, &p.id, &p.cwd);
-                println!("id:     {}\ncwd:    {}\nghim:   {}\ncòn:    {}", p.id, p.cwd.display(), p.pinned_at, if exists { "có" } else { "không (lần sau sẽ tạo phiên mới)" });
+                println!(
+                    "id:     {}\ncwd:    {}\nghim:   {}\ncòn:    {}",
+                    p.id,
+                    p.cwd.display(),
+                    p.pinned_at,
+                    if exists { "có" } else { "không (lần sau sẽ tạo phiên mới)" }
+                );
             }
             None => match &cfg.claude.initial_session {
                 Some(s) => println!("chưa ghim; lần đầu sẽ ghim phiên trong cấu hình: {} ({})", s.id, s.cwd.display()),
@@ -226,11 +234,7 @@ async fn run(cfg: Config, no_audio: bool, wav: Option<PathBuf>, no_claude: bool)
     let shell = ShellProxy::builder(&conn).cache_properties(zbus::proxy::CacheProperties::No).build().await.ok();
     glue::watch_shell_apps(conn.clone(), nlu.clone());
 
-    let audio = if no_audio {
-        glue::no_audio()
-    } else {
-        glue::start_audio(&cfg, wav, &nlu, in_tx.clone())
-    };
+    let audio = if no_audio { glue::no_audio() } else { glue::start_audio(&cfg, wav, &nlu, in_tx.clone()) };
     let claude = if no_claude || !cfg.claude.enabled {
         glue::no_claude()
     } else {

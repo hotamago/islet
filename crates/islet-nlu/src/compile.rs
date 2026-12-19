@@ -99,10 +99,7 @@ struct Builder<'a> {
     hotwords: HashSet<String>,
 }
 
-pub(crate) fn compile(
-    lib: &Library,
-    runtime: &BTreeMap<String, Vec<ListValue>>,
-) -> Result<Compiled, Error> {
+pub(crate) fn compile(lib: &Library, runtime: &BTreeMap<String, Vec<ListValue>>) -> Result<Compiled, Error> {
     let mut b = Builder {
         lib,
         runtime,
@@ -117,11 +114,7 @@ pub(crate) fn compile(
     for (intent_idx, (name, def)) in lib.intents.iter().enumerate() {
         b.out.intents.push(name.clone());
         for data in &def.data {
-            let fixed: Vec<(u16, String)> = data
-                .slots
-                .iter()
-                .map(|(k, v)| (b.slot_id(k), v.0.clone()))
-                .collect();
+            let fixed: Vec<(u16, String)> = data.slots.iter().map(|(k, v)| (b.slot_id(k), v.0.clone())).collect();
             for sentence in &data.sentences {
                 let node = parse(sentence).map_err(|message| Error::Template {
                     intent: name.clone(),
@@ -135,11 +128,7 @@ pub(crate) fn compile(
                     fixed: fixed.clone(),
                 });
                 let start = b.new_state();
-                let mut ctx = Ctx {
-                    intent: name,
-                    local_rules: &data.expansion_rules,
-                    rule_stack: Vec::new(),
-                };
+                let mut ctx = Ctx { intent: name, local_rules: &data.expansion_rules, rule_stack: Vec::new() };
                 let end = b.build(&node, start, &mut ctx)?;
                 b.out.states[end as usize].push(Trans::Accept(template_idx));
                 b.out.starts.push((start, template_idx));
@@ -200,10 +189,7 @@ impl Builder<'_> {
     }
 
     fn rule_text(&self, name: &str, ctx: &Ctx) -> Option<String> {
-        ctx.local_rules
-            .get(name)
-            .or_else(|| self.lib.expansion_rules.get(name))
-            .cloned()
+        ctx.local_rules.get(name).or_else(|| self.lib.expansion_rules.get(name)).cloned()
     }
 
     fn parse_cached(&mut self, key: String, text: &str, ctx: &Ctx) -> Result<Node, Error> {
@@ -253,17 +239,12 @@ impl Builder<'_> {
                 Ok(e)
             }
             Node::Rule(name) => {
-                if ctx.rule_stack.iter().any(|r| r == name)
-                    || ctx.rule_stack.len() >= MAX_RULE_DEPTH
-                {
+                if ctx.rule_stack.iter().any(|r| r == name) || ctx.rule_stack.len() >= MAX_RULE_DEPTH {
                     return Err(Error::RuleCycle { rule: name.clone() });
                 }
                 let text = self
                     .rule_text(name, ctx)
-                    .ok_or_else(|| Error::UnknownRule {
-                        intent: ctx.intent.to_owned(),
-                        rule: name.clone(),
-                    })?;
+                    .ok_or_else(|| Error::UnknownRule { intent: ctx.intent.to_owned(), rule: name.clone() })?;
                 let key = if ctx.local_rules.contains_key(name) {
                     format!("local:{}:{name}:{text}", ctx.intent)
                 } else {
@@ -279,55 +260,31 @@ impl Builder<'_> {
         }
     }
 
-    fn build_slot(
-        &mut self,
-        list: &str,
-        slot: &str,
-        from: StateId,
-        ctx: &mut Ctx,
-    ) -> Result<StateId, Error> {
+    fn build_slot(&mut self, list: &str, slot: &str, from: StateId, ctx: &mut Ctx) -> Result<StateId, Error> {
         let runtime = self.runtime.get(list);
         let def: ListDef = match (self.lib.lists.get(list), runtime) {
             (Some(d), _) => d.clone(),
             (None, Some(_)) => ListDef::default(),
             (None, None) => {
-                return Err(Error::UnknownList {
-                    intent: ctx.intent.to_owned(),
-                    list: list.to_owned(),
-                });
+                return Err(Error::UnknownList { intent: ctx.intent.to_owned(), list: list.to_owned() });
             }
         };
         let slot_id = self.slot_id(slot);
         let end = self.new_state();
         let open = self.new_state();
-        self.edge(
-            from,
-            Trans::Open {
-                slot: slot_id,
-                to: open,
-            },
-        );
+        self.edge(from, Trans::Open { slot: slot_id, to: open });
 
         for value in &def.values {
             let (key, text, out) = match value {
                 ValueDef::Plain(s) => (format!("value:{s}"), s.clone(), s.clone()),
-                ValueDef::Mapped { input, out } => {
-                    (format!("value:{input}"), input.clone(), out.0.clone())
-                }
+                ValueDef::Mapped { input, out } => (format!("value:{input}"), input.clone(), out.0.clone()),
             };
             let node = self.parse_cached(key, &text, ctx)?;
             let value_id = self.value_id(&out);
             let s = self.new_state();
             self.edge(open, Trans::Eps(s));
             let e = self.build(&node, s, ctx)?;
-            self.edge(
-                e,
-                Trans::Close {
-                    slot: slot_id,
-                    value: value_id,
-                    to: end,
-                },
-            );
+            self.edge(e, Trans::Close { slot: slot_id, value: value_id, to: end });
         }
         if let Some(values) = runtime {
             for v in values {
@@ -344,34 +301,17 @@ impl Builder<'_> {
                     self.edge(cur, Trans::Word { word, to });
                     cur = to;
                 }
-                self.edge(
-                    cur,
-                    Trans::Close {
-                        slot: slot_id,
-                        value: value_id,
-                        to: end,
-                    },
-                );
+                self.edge(cur, Trans::Close { slot: slot_id, value: value_id, to: end });
             }
         }
         if let Some(r) = &def.range {
             if r.step < 1 || r.from > r.to {
                 return Err(Error::List {
-                    list: list.to_owned(),
-                    message: "range cần from <= to và step >= 1".into(),
+                    list: list.to_owned(), message: "range cần from <= to và step >= 1".into()
                 });
             }
             // Số không cần dấu mở slot: cạnh Number tự ghi slot.
-            self.edge(
-                from,
-                Trans::Number {
-                    slot: slot_id,
-                    min: r.from,
-                    max: r.to,
-                    step: r.step,
-                    to: end,
-                },
-            );
+            self.edge(from, Trans::Number { slot: slot_id, min: r.from, max: r.to, step: r.step, to: end });
         }
         if def.wildcard {
             let first = self.new_state();
@@ -379,13 +319,7 @@ impl Builder<'_> {
             self.edge(open, Trans::Any { to: first });
             self.edge(first, Trans::Eps(more));
             self.edge(more, Trans::Any { to: more });
-            self.edge(
-                more,
-                Trans::CloseWildcard {
-                    slot: slot_id,
-                    to: end,
-                },
-            );
+            self.edge(more, Trans::CloseWildcard { slot: slot_id, to: end });
         }
         Ok(end)
     }
@@ -401,14 +335,7 @@ impl Builder<'_> {
         self.hotwords.extend(runs);
     }
 
-    fn runs(
-        &self,
-        node: &Node,
-        ctx: &Ctx,
-        cur: &mut Vec<String>,
-        runs: &mut Vec<String>,
-        depth: usize,
-    ) {
+    fn runs(&self, node: &Node, ctx: &Ctx, cur: &mut Vec<String>, runs: &mut Vec<String>, depth: usize) {
         let cut = |cur: &mut Vec<String>, runs: &mut Vec<String>| {
             if !cur.is_empty() {
                 runs.push(cur.join(" "));
@@ -432,9 +359,7 @@ impl Builder<'_> {
                     }
                 }
             }
-            Node::Opt(inner) => {
-                self.runs(&Node::Alt(vec![(**inner).clone()]), ctx, cur, runs, depth)
-            }
+            Node::Opt(inner) => self.runs(&Node::Alt(vec![(**inner).clone()]), ctx, cur, runs, depth),
             Node::Rule(name) => {
                 cut(cur, runs);
                 if depth < MAX_RULE_DEPTH {
@@ -471,12 +396,7 @@ impl Builder<'_> {
                     }
                 }
                 if let Some(values) = self.runtime.get(list) {
-                    runs.extend(
-                        values
-                            .iter()
-                            .map(|v| tokenize(&v.text).join(" "))
-                            .filter(|s| !s.is_empty()),
-                    );
+                    runs.extend(values.iter().map(|v| tokenize(&v.text).join(" ")).filter(|s| !s.is_empty()));
                 }
             }
         }

@@ -50,7 +50,9 @@ impl IsletIface {
         let allow = match choice.as_str() {
             "allow" => true,
             "deny" => false,
-            other => return Err(fdo::Error::InvalidArgs(format!("choice phải là allow hoặc deny, không phải {other}"))),
+            other => {
+                return Err(fdo::Error::InvalidArgs(format!("choice phải là allow hoặc deny, không phải {other}")));
+            }
         };
         self.push(Input::Respond { request_id, allow })
     }

@@ -33,9 +33,7 @@ pub enum Decision {
 impl Decision {
     /// Từ chối với câu mặc định.
     pub fn deny() -> Self {
-        Decision::Deny {
-            message: "Người dùng từ chối qua Islet".into(),
-        }
+        Decision::Deny { message: "Người dùng từ chối qua Islet".into() }
     }
 }
 
@@ -133,14 +131,11 @@ impl Client {
         session: SessionRef,
         mode: OpenMode,
     ) -> Result<(Client, mpsc::UnboundedReceiver<Event>), Error> {
-        let program = cfg.resolve_program().ok_or_else(|| {
-            Error::ProgramNotFound(cfg.bin.clone().unwrap_or_else(|| "claude".into()))
-        })?;
+        let program = cfg
+            .resolve_program()
+            .ok_or_else(|| Error::ProgramNotFound(cfg.bin.clone().unwrap_or_else(|| "claude".into())))?;
         if !session::is_session_id(&session.id) {
-            return Err(Error::Startup(format!(
-                "id phiên không hợp lệ: {}",
-                session.id
-            )));
+            return Err(Error::Startup(format!("id phiên không hợp lệ: {}", session.id)));
         }
         let create = match mode {
             OpenMode::Resume => false,
@@ -172,15 +167,7 @@ impl Client {
             idle_since: Instant::now(),
         };
         tokio::spawn(actor.run(rx));
-        Ok((
-            Client {
-                tx,
-                info,
-                pid,
-                busy,
-            },
-            ev_rx,
-        ))
+        Ok((Client { tx, info, pid, busy }, ev_rx))
     }
 
     pub fn info(&self) -> &SessionInfo {
@@ -208,8 +195,7 @@ impl Client {
     /// Trả lời lần xin quyền `request_id`.
     pub async fn respond(&self, request_id: &str, decision: Decision) -> Result<(), Error> {
         let (tx, rx) = oneshot::channel();
-        self.call(Cmd::Respond(request_id.to_owned(), decision, tx))
-            .await?;
+        self.call(Cmd::Respond(request_id.to_owned(), decision, tx)).await?;
         rx.await.map_err(|_| Error::Closed)?
     }
 
@@ -256,10 +242,7 @@ impl Proc {
         create: bool,
     ) -> Result<(Proc, InitInfo), Error> {
         if !session.cwd.is_dir() {
-            return Err(Error::Startup(format!(
-                "thư mục {} không tồn tại",
-                session.cwd.display()
-            )));
+            return Err(Error::Startup(format!("thư mục {} không tồn tại", session.cwd.display())));
         }
         let mut cmd = Command::new(program);
         cmd.args(build_args(cfg, session, create))
@@ -296,22 +279,13 @@ impl Proc {
                 t.push('\n');
                 if t.len() > STDERR_TAIL {
                     let cut = t.len() - STDERR_TAIL;
-                    let cut = (cut..t.len())
-                        .find(|&i| t.is_char_boundary(i))
-                        .unwrap_or(t.len());
+                    let cut = (cut..t.len()).find(|&i| t.is_char_boundary(i)).unwrap_or(t.len());
                     t.drain(..cut);
                 }
             }
         });
 
-        let mut proc = Proc {
-            child,
-            pid,
-            stdin,
-            lines,
-            stderr_tail,
-            stderr_task: Some(stderr_task),
-        };
+        let mut proc = Proc { child, pid, stdin, lines, stderr_tail, stderr_task: Some(stderr_task) };
         match timeout(cfg.startup_timeout, proc.handshake(&session.id)).await {
             Ok(Ok(info)) => Ok((proc, info)),
             Ok(Err(e)) => {
@@ -343,42 +317,25 @@ impl Proc {
                 });
             };
             match protocol::parse_line(&line) {
-                Incoming::ControlResponse {
-                    request_id,
-                    ok,
-                    body,
-                    error,
-                } if request_id == req_id => {
+                Incoming::ControlResponse { request_id, ok, body, error } if request_id == req_id => {
                     if !ok {
-                        return Err(Error::Startup(
-                            error.unwrap_or_else(|| "initialize bị từ chối".into()),
-                        ));
+                        return Err(Error::Startup(error.unwrap_or_else(|| "initialize bị từ chối".into())));
                     }
                     return Ok(InitInfo {
                         version: body["claude_code_version"].as_str().map(str::to_owned),
-                        permission_mode: body["current_permission_mode"]
-                            .as_str()
-                            .map(str::to_owned),
+                        permission_mode: body["current_permission_mode"].as_str().map(str::to_owned),
                     });
                 }
                 Incoming::Result(r) => {
-                    return Err(
-                        if r.startup_failure_reason.as_deref() == Some("resume_target_not_found") {
-                            Error::SessionNotFound(session_id.to_owned())
-                        } else {
-                            Error::Startup(describe_failure(&r))
-                        },
-                    );
+                    return Err(if r.startup_failure_reason.as_deref() == Some("resume_target_not_found") {
+                        Error::SessionNotFound(session_id.to_owned())
+                    } else {
+                        Error::Startup(describe_failure(&r))
+                    });
                 }
-                Incoming::OtherControlRequest {
-                    request_id,
-                    subtype,
-                } => {
-                    self.write(&protocol::error_response(
-                        &request_id,
-                        &format!("islet không hỗ trợ {subtype}"),
-                    ))
-                    .await?;
+                Incoming::OtherControlRequest { request_id, subtype } => {
+                    self.write(&protocol::error_response(&request_id, &format!("islet không hỗ trợ {subtype}")))
+                        .await?;
                 }
                 _ => {}
             }
@@ -396,10 +353,7 @@ impl Proc {
     }
 
     fn stderr(&self) -> String {
-        self.stderr_tail
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
+        self.stderr_tail.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     fn signal_group(&self, sig: libc::c_int) {
@@ -469,11 +423,7 @@ fn build_args(cfg: &ClaudeConfig, session: &SessionRef, create: bool) -> Vec<Str
 }
 
 fn describe_failure(r: &ResultMsg) -> String {
-    if r.errors.is_empty() {
-        r.subtype.clone()
-    } else {
-        r.errors.join("; ")
-    }
+    if r.errors.is_empty() { r.subtype.clone() } else { r.errors.join("; ") }
 }
 
 struct Turn {
@@ -501,9 +451,7 @@ impl Actor {
         loop {
             let interrupt_deadline = self.turn.as_ref().and_then(|t| t.interrupt_deadline);
             let idle_deadline = match (&self.proc, &self.turn, self.cfg.idle_timeout) {
-                (Some(_), None, Some(idle)) if self.pending.is_empty() => {
-                    Some(self.idle_since + idle)
-                }
+                (Some(_), None, Some(idle)) if self.pending.is_empty() => Some(self.idle_since + idle),
                 _ => None,
             };
             tokio::select! {
@@ -556,10 +504,7 @@ impl Actor {
                 let r = match self.pending.remove(&id) {
                     None => Err(Error::UnknownRequest(id)),
                     Some(input) => match self.proc.as_mut() {
-                        Some(p) => {
-                            p.write(&protocol::permission_response(&id, &decision, &input))
-                                .await
-                        }
+                        Some(p) => p.write(&protocol::permission_response(&id, &decision, &input)).await,
                         None => Err(Error::Closed),
                     },
                 };
@@ -586,10 +531,7 @@ impl Actor {
         }
         let proc = self.proc.as_mut().ok_or(Error::Closed)?;
         proc.write(&protocol::user_message(text)).await?;
-        self.turn = Some(Turn {
-            text: String::new(),
-            interrupt_deadline: None,
-        });
+        self.turn = Some(Turn { text: String::new(), interrupt_deadline: None });
         self.busy.store(true, Ordering::Relaxed);
         self.emit(Event::TurnStarted);
         Ok(())
@@ -629,12 +571,7 @@ impl Actor {
             }
             Incoming::ToolResult { id, is_error } => self.emit(Event::ToolResult { id, is_error }),
             Incoming::PermissionRequest(p) => {
-                let summary = match p
-                    .description
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|d| !d.is_empty())
-                {
+                let summary = match p.description.as_deref().map(str::trim).filter(|d| !d.is_empty()) {
                     Some(d) => {
                         format!("{}: {d}", p.display_name.as_deref().unwrap_or(&p.tool_name))
                     }
@@ -648,10 +585,7 @@ impl Actor {
                     input: p.input,
                 });
             }
-            Incoming::OtherControlRequest {
-                request_id,
-                subtype,
-            } => {
+            Incoming::OtherControlRequest { request_id, subtype } => {
                 if let Some(p) = self.proc.as_mut() {
                     let msg = format!("islet không hỗ trợ {subtype}");
                     let _ = p.write(&protocol::error_response(&request_id, &msg)).await;
@@ -671,10 +605,8 @@ impl Actor {
         let Some(turn) = self.turn.as_ref() else {
             return;
         };
-        let interrupted = turn.interrupt_deadline.is_some()
-            || r.terminal_reason
-                .as_deref()
-                .is_some_and(|t| t.starts_with("aborted"));
+        let interrupted =
+            turn.interrupt_deadline.is_some() || r.terminal_reason.as_deref().is_some_and(|t| t.starts_with("aborted"));
         let outcome = if interrupted {
             TurnOutcome::Interrupted
         } else if r.subtype == "success" && !r.is_error {
@@ -682,18 +614,12 @@ impl Actor {
         } else {
             TurnOutcome::Failed(describe_failure(&r))
         };
-        let cost_usd = r.turn_cost_usd.or_else(|| {
-            r.total_cost_usd
-                .map(|total| (total - self.last_total_cost).max(0.0))
-        });
+        let cost_usd =
+            r.turn_cost_usd.or_else(|| r.total_cost_usd.map(|total| (total - self.last_total_cost).max(0.0)));
         if let Some(total) = r.total_cost_usd {
             self.last_total_cost = total;
         }
-        let text = r
-            .result
-            .clone()
-            .filter(|t| !t.is_empty())
-            .unwrap_or_else(|| turn.text.clone());
+        let text = r.result.clone().filter(|t| !t.is_empty()).unwrap_or_else(|| turn.text.clone());
         self.end_turn(TurnSummary {
             outcome,
             text,
@@ -708,11 +634,8 @@ impl Actor {
         let Some(mut p) = self.proc.take() else {
             return;
         };
-        let code = timeout(Duration::from_secs(2), p.child.wait())
-            .await
-            .ok()
-            .and_then(|s| s.ok())
-            .and_then(|s| s.code());
+        let code =
+            timeout(Duration::from_secs(2), p.child.wait()).await.ok().and_then(|s| s.ok()).and_then(|s| s.code());
         p.signal_group(libc::SIGKILL);
         let stderr = p.stderr();
         self.set_proc_pid(0);

@@ -107,10 +107,7 @@ fn below_thousand(t: &[&str]) -> Vec<(usize, i64)> {
             Some(_) => {
                 for (l, v) in below_hundred(rest) {
                     // "hai trăm năm" (250) là cách nói tắt hàng chục; "hai trăm năm mươi" là 250.
-                    let v = if l == 1
-                        && (1..=9).contains(&v)
-                        && !rest[0].chars().all(|c| c.is_ascii_digit())
-                    {
+                    let v = if l == 1 && (1..=9).contains(&v) && !rest[0].chars().all(|c| c.is_ascii_digit()) {
                         v * 10
                     } else {
                         v
@@ -150,11 +147,7 @@ mod tests {
 
     fn longest(s: &str) -> Option<i64> {
         let words: Vec<&str> = s.split_whitespace().collect();
-        parse_prefixes(&words)
-            .into_iter()
-            .filter(|(l, _)| *l == words.len())
-            .map(|(_, v)| v)
-            .next()
+        parse_prefixes(&words).into_iter().filter(|(l, _)| *l == words.len()).map(|(_, v)| v).next()
     }
 
     #[test]

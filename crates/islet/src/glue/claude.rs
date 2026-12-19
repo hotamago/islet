@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use islet_claude::session::{find_session, last_message_uuid, locate_session_file, session_holders, session_known};
-use islet_claude::{Client, ClaudeConfig as ProcConfig, Decision, Event, OpenMode, SessionRef, TurnOutcome};
+use islet_claude::{ClaudeConfig as ProcConfig, Client, Decision, Event, OpenMode, SessionRef, TurnOutcome};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 
 use crate::config::{Config, expand_tilde};
@@ -131,7 +131,8 @@ impl Worker {
                 }
                 let Some(client) = self.client.as_ref() else { return };
                 let id = client.info().session.id.clone();
-                let holders = session_holders(&self.pc.sessions_dir(), &id, &client.pid().into_iter().collect::<Vec<_>>());
+                let holders =
+                    session_holders(&self.pc.sessions_dir(), &id, &client.pid().into_iter().collect::<Vec<_>>());
                 if let Some(h) = holders.first() {
                     let where_ = match h.entrypoint.as_deref() {
                         Some("cli") => "một terminal",
@@ -166,9 +167,10 @@ impl Worker {
             }
             Cmd::Interrupt => {
                 if let Some(c) = &self.client
-                    && let Err(e) = c.interrupt().await {
-                        tracing::warn!("ngắt Claude lỗi: {e}");
-                    }
+                    && let Err(e) = c.interrupt().await
+                {
+                    tracing::warn!("ngắt Claude lỗi: {e}");
+                }
             }
         }
     }
@@ -238,7 +240,9 @@ impl Worker {
         let pinned = self.store.pinned_session().map_err(|e| e.to_string())?;
         let candidate = match pinned {
             Some(p) => Some(SessionRef::new(p.id, p.cwd)),
-            None => self.cfg.claude.initial_session.as_ref().map(|s| SessionRef::new(s.id.clone(), expand_tilde(&s.cwd))),
+            None => {
+                self.cfg.claude.initial_session.as_ref().map(|s| SessionRef::new(s.id.clone(), expand_tilde(&s.cwd)))
+            }
         };
         let (session, mode) = match candidate {
             Some(s) if session_known(&projects, &s) => (s, OpenMode::Resume),

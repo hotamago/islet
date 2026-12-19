@@ -54,11 +54,7 @@ impl ClaudeConfig {
     pub fn resolve_program(&self) -> Option<PathBuf> {
         if let Some(p) = &self.bin {
             let p = expand_tilde(p);
-            return if p.components().count() > 1 {
-                is_executable(&p).then_some(p)
-            } else {
-                find_in_path(&p)
-            };
+            return if p.components().count() > 1 { is_executable(&p).then_some(p) } else { find_in_path(&p) };
         }
         find_in_path(Path::new("claude")).or_else(|| {
             let p = home_dir()?.join(".local/bin/claude");
@@ -79,18 +75,12 @@ impl ClaudeConfig {
 
     /// `~/.claude/projects` hoặc giá trị đã cấu hình.
     pub fn projects_dir(&self) -> PathBuf {
-        self.projects_dir
-            .as_deref()
-            .map(expand_tilde)
-            .unwrap_or_else(|| claude_home().join("projects"))
+        self.projects_dir.as_deref().map(expand_tilde).unwrap_or_else(|| claude_home().join("projects"))
     }
 
     /// `~/.claude/sessions` hoặc giá trị đã cấu hình.
     pub fn sessions_dir(&self) -> PathBuf {
-        self.sessions_dir
-            .as_deref()
-            .map(expand_tilde)
-            .unwrap_or_else(|| claude_home().join("sessions"))
+        self.sessions_dir.as_deref().map(expand_tilde).unwrap_or_else(|| claude_home().join("sessions"))
     }
 }
 
@@ -106,32 +96,24 @@ pub fn expand_tilde(p: &Path) -> PathBuf {
 }
 
 pub(crate) fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|h| !h.is_empty())
-        .map(PathBuf::from)
+    std::env::var_os("HOME").filter(|h| !h.is_empty()).map(PathBuf::from)
 }
 
 fn claude_home() -> PathBuf {
     if let Some(dir) = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return PathBuf::from(dir);
     }
-    home_dir()
-        .unwrap_or_else(|| PathBuf::from("/"))
-        .join(".claude")
+    home_dir().unwrap_or_else(|| PathBuf::from("/")).join(".claude")
 }
 
 fn find_in_path(name: &Path) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|p| is_executable(p))
+    std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| is_executable(p))
 }
 
 fn is_executable(p: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    p.metadata()
-        .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
+    p.metadata().map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0).unwrap_or(false)
 }
 
 mod millis {
@@ -172,15 +154,9 @@ mod tests {
         let cfg: ClaudeConfig = toml_like(
             r#"{"bin":"~/.local/bin/claude","extra_args":["--system-prompt-file","~/.claude/system-prompt.md","~x"],"idle_timeout_ms":0}"#,
         );
-        assert_eq!(
-            expand_tilde(cfg.bin.as_deref().unwrap()),
-            home.join(".local/bin/claude")
-        );
+        assert_eq!(expand_tilde(cfg.bin.as_deref().unwrap()), home.join(".local/bin/claude"));
         let args = cfg.expanded_extra_args();
-        assert_eq!(
-            args[1],
-            home.join(".claude/system-prompt.md").to_string_lossy()
-        );
+        assert_eq!(args[1], home.join(".claude/system-prompt.md").to_string_lossy());
         assert_eq!(args[2], "~x");
         assert_eq!(cfg.idle_timeout, None);
         assert_eq!(cfg.permission_mode, "default");

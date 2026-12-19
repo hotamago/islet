@@ -83,9 +83,7 @@ impl Mic {
             };
             (c, 1u16, SAMPLE_RATE)
         } else {
-            let d = device
-                .default_input_config()
-                .map_err(|e| AudioError::Input(format!("{name}: {e}")))?;
+            let d = device.default_input_config().map_err(|e| AudioError::Input(format!("{name}: {e}")))?;
             let c = d.config();
             (c, c.channels, c.sample_rate)
         };
@@ -134,9 +132,10 @@ impl Converter {
         let resampler = if rate == SAMPLE_RATE {
             None
         } else {
-            Some(LinearResampler::create(rate as i32, SAMPLE_RATE as i32).ok_or_else(|| {
-                AudioError::Input(format!("không đổi được {rate} Hz sang {SAMPLE_RATE} Hz"))
-            })?)
+            Some(
+                LinearResampler::create(rate as i32, SAMPLE_RATE as i32)
+                    .ok_or_else(|| AudioError::Input(format!("không đổi được {rate} Hz sang {SAMPLE_RATE} Hz")))?,
+            )
         };
         Ok(Self { channels: usize::from(channels.max(1)), resampler })
     }

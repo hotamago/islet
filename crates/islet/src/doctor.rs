@@ -252,7 +252,9 @@ fn check_programs(actions: &crate::actions::Actions, r: &mut Report) {
         let users: Vec<&str> = actions
             .catalog()
             .intents()
-            .filter(|i| actions.catalog().get(i).and_then(|s| s.exec.as_ref()).and_then(|e| e.first()).is_some_and(|f| f == p))
+            .filter(|i| {
+                actions.catalog().get(i).and_then(|s| s.exec.as_ref()).and_then(|e| e.first()).is_some_and(|f| f == p)
+            })
             .collect();
         r.warn("thiếu", format!("{p} (lệnh {} sẽ báo lỗi)", users.join(", ")));
     }

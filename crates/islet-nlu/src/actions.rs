@@ -10,9 +10,7 @@ use serde::Deserialize;
 use crate::{Match, Nlu};
 
 /// Các builtin daemon phải cài. Thêm builtin mới thì thêm tên vào đây và cài trong daemon.
-pub const BUILTINS: &[&str] = &[
-    "cancel", "allow", "deny", "help", "time", "date", "media", "repeat",
-];
+pub const BUILTINS: &[&str] = &["cancel", "allow", "deny", "help", "time", "date", "media", "repeat"];
 
 #[derive(Debug, thiserror::Error)]
 pub enum ActionError {
@@ -23,17 +21,12 @@ pub enum ActionError {
         source: std::io::Error,
     },
     #[error("YAML sai trong {source_name}: {message}")]
-    Yaml {
-        source_name: String,
-        message: String,
-    },
+    Yaml { source_name: String, message: String },
     #[error("hành động của {intent} sai: {message}")]
     Invalid { intent: String, message: String },
     #[error("intent {intent} chưa có hành động")]
     NoAction { intent: String },
-    #[error(
-        "hành động của {intent} cần slot `{slot}` mà câu không có và không có giá trị mặc định"
-    )]
+    #[error("hành động của {intent} cần slot `{slot}` mà câu không có và không có giá trị mặc định")]
     MissingSlot { intent: String, slot: String },
 }
 
@@ -96,18 +89,8 @@ impl ActionSpec {
     }
 
     fn validate(&self, intent: &str) -> Result<(), ActionError> {
-        let invalid = |message: String| ActionError::Invalid {
-            intent: intent.to_owned(),
-            message,
-        };
-        let count = [
-            self.shell.is_some(),
-            self.exec.is_some(),
-            self.builtin.is_some(),
-        ]
-        .iter()
-        .filter(|b| **b)
-        .count();
+        let invalid = |message: String| ActionError::Invalid { intent: intent.to_owned(), message };
+        let count = [self.shell.is_some(), self.exec.is_some(), self.builtin.is_some()].iter().filter(|b| **b).count();
         if count != 1 {
             return Err(invalid("cần đúng một trong shell, exec, builtin".into()));
         }
@@ -116,9 +99,7 @@ impl ActionSpec {
                 return Err(invalid("exec rỗng".into()));
             }
             if !self.args.is_empty() {
-                return Err(invalid(
-                    "exec không dùng args; điền slot thẳng vào argv".into(),
-                ));
+                return Err(invalid("exec không dùng args; điền slot thẳng vào argv".into()));
             }
             for a in argv {
                 placeholders(a).map_err(invalid)?;
@@ -127,10 +108,7 @@ impl ActionSpec {
         if let Some(b) = &self.builtin
             && !BUILTINS.contains(&b.as_str())
         {
-            return Err(invalid(format!(
-                "builtin `{b}` không có; có: {}",
-                BUILTINS.join(", ")
-            )));
+            return Err(invalid(format!("builtin `{b}` không có; có: {}", BUILTINS.join(", "))));
         }
         for v in self.args.values() {
             if let ArgValue::Str(s) = v {
@@ -186,7 +164,9 @@ pub enum RenderedKind {
         args: BTreeMap<String, ArgValue>,
     },
     /// `~/` ở đầu một phần tử đã được đổi thành thư mục home.
-    Exec { argv: Vec<String> },
+    Exec {
+        argv: Vec<String>,
+    },
     Builtin {
         name: String,
         args: BTreeMap<String, ArgValue>,
@@ -201,11 +181,8 @@ pub struct ActionCatalog {
 
 impl ActionCatalog {
     pub fn from_yaml(source_name: &str, yaml: &str) -> Result<Self, ActionError> {
-        let actions: BTreeMap<String, ActionSpec> =
-            serde_yaml_ng::from_str(yaml).map_err(|e| ActionError::Yaml {
-                source_name: source_name.to_owned(),
-                message: e.to_string(),
-            })?;
+        let actions: BTreeMap<String, ActionSpec> = serde_yaml_ng::from_str(yaml)
+            .map_err(|e| ActionError::Yaml { source_name: source_name.to_owned(), message: e.to_string() })?;
         for (intent, spec) in &actions {
             spec.validate(intent)?;
         }
@@ -213,10 +190,7 @@ impl ActionCatalog {
     }
 
     pub fn from_file(path: &Path) -> Result<Self, ActionError> {
-        let text = std::fs::read_to_string(path).map_err(|e| ActionError::Io {
-            path: path.to_owned(),
-            source: e,
-        })?;
+        let text = std::fs::read_to_string(path).map_err(|e| ActionError::Io { path: path.to_owned(), source: e })?;
         Self::from_yaml(&path.display().to_string(), &text)
     }
 
@@ -235,39 +209,26 @@ impl ActionCatalog {
 
     /// Điền slot của `m` vào hành động của intent đó.
     pub fn render(&self, m: &Match) -> Result<RenderedAction, ActionError> {
-        let spec = self
-            .actions
-            .get(&m.intent)
-            .ok_or_else(|| ActionError::NoAction {
-                intent: m.intent.clone(),
-            })?;
+        let spec = self.actions.get(&m.intent).ok_or_else(|| ActionError::NoAction { intent: m.intent.clone() })?;
         let fill = |s: &str| fill(s, m, &spec.defaults);
-        let fill_args =
-            |args: &BTreeMap<String, ArgValue>| -> Result<BTreeMap<String, ArgValue>, ActionError> {
-                args.iter()
-                    .map(|(k, v)| {
-                        let v = match v {
-                            ArgValue::Str(s) => ArgValue::Str(fill(s)?),
-                            other => other.clone(),
-                        };
-                        Ok((k.clone(), v))
-                    })
-                    .collect()
-            };
+        let fill_args = |args: &BTreeMap<String, ArgValue>| -> Result<BTreeMap<String, ArgValue>, ActionError> {
+            args.iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        ArgValue::Str(s) => ArgValue::Str(fill(s)?),
+                        other => other.clone(),
+                    };
+                    Ok((k.clone(), v))
+                })
+                .collect()
+        };
         let kind = match spec.kind() {
-            ActionKind::Shell(action) => RenderedKind::Shell {
-                action: action.to_owned(),
-                args: fill_args(&spec.args)?,
-            },
-            ActionKind::Builtin(name) => RenderedKind::Builtin {
-                name: name.to_owned(),
-                args: fill_args(&spec.args)?,
-            },
+            ActionKind::Shell(action) => {
+                RenderedKind::Shell { action: action.to_owned(), args: fill_args(&spec.args)? }
+            }
+            ActionKind::Builtin(name) => RenderedKind::Builtin { name: name.to_owned(), args: fill_args(&spec.args)? },
             ActionKind::Exec(argv) => {
-                let argv = argv
-                    .iter()
-                    .map(|a| fill(a).map(|s| expand_home(&s)))
-                    .collect::<Result<Vec<_>, _>>()?;
+                let argv = argv.iter().map(|a| fill(a).map(|s| expand_home(&s))).collect::<Result<Vec<_>, _>>()?;
                 RenderedKind::Exec { argv }
             }
         };
@@ -291,9 +252,7 @@ impl ActionCatalog {
         }
         for intent in self.actions.keys() {
             if !nlu.has_intent(intent) {
-                problems.push(format!(
-                    "hành động {intent} không có intent nào trong thư viện câu"
-                ));
+                problems.push(format!("hành động {intent} không có intent nào trong thư viện câu"));
             }
         }
         problems
@@ -357,15 +316,10 @@ fn fill(s: &str, m: &Match, defaults: &BTreeMap<String, String>) -> Result<Strin
                 let value = match m.slots.get(slot) {
                     Some(v) if want_text && !v.text.is_empty() => v.text.clone(),
                     Some(v) => v.value.clone(),
-                    None => {
-                        defaults
-                            .get(slot)
-                            .cloned()
-                            .ok_or_else(|| ActionError::MissingSlot {
-                                intent: m.intent.clone(),
-                                slot: slot.to_owned(),
-                            })?
-                    }
+                    None => defaults
+                        .get(slot)
+                        .cloned()
+                        .ok_or_else(|| ActionError::MissingSlot { intent: m.intent.clone(), slot: slot.to_owned() })?,
                 };
                 out.push_str(&value);
             }
@@ -396,15 +350,7 @@ mod tests {
             template: String::new(),
             slots: slots
                 .iter()
-                .map(|(k, v, t)| {
-                    (
-                        k.to_string(),
-                        SlotValue {
-                            value: v.to_string(),
-                            text: t.to_string(),
-                        },
-                    )
-                })
+                .map(|(k, v, t)| (k.to_string(), SlotValue { value: v.to_string(), text: t.to_string() }))
                 .collect(),
         }
     }
@@ -427,34 +373,19 @@ Cancel:
     #[test]
     fn render_kinds() {
         let cat = ActionCatalog::from_yaml("t", YAML).unwrap();
-        let r = cat
-            .render(&m("VolumeUp", &[("step", "20", "hai mươi")]))
-            .unwrap();
+        let r = cat.render(&m("VolumeUp", &[("step", "20", "hai mươi")])).unwrap();
         assert_eq!(
             r.kind,
             RenderedKind::Exec {
-                argv: [
-                    "wpctl",
-                    "set-volume",
-                    "-l",
-                    "1.0",
-                    "@DEFAULT_AUDIO_SINK@",
-                    "20%+"
-                ]
-                .map(String::from)
-                .to_vec()
+                argv: ["wpctl", "set-volume", "-l", "1.0", "@DEFAULT_AUDIO_SINK@", "20%+"].map(String::from).to_vec()
             }
         );
         assert_eq!(r.reply.as_deref(), Some("Tăng 20%"));
         let r = cat.render(&m("VolumeUp", &[])).unwrap();
         assert_eq!(r.reply.as_deref(), Some("Tăng 10%"));
 
-        let r = cat
-            .render(&m("Screenshot", &[("mode", "window", "")]))
-            .unwrap();
-        let RenderedKind::Shell { action, args } = r.kind else {
-            panic!()
-        };
+        let r = cat.render(&m("Screenshot", &[("mode", "window", "")])).unwrap();
+        let RenderedKind::Shell { action, args } = r.kind else { panic!() };
         assert_eq!(action, "screenshot");
         assert_eq!(args["mode"], ArgValue::Str("window".into()));
         assert_eq!(args["interactive"], ArgValue::Bool(false));
@@ -463,12 +394,8 @@ Cancel:
     #[test]
     fn render_text_and_home() {
         let cat = ActionCatalog::from_yaml("t", YAML).unwrap();
-        let r = cat
-            .render(&m("OpenFolder", &[("folder", "~/Downloads", "tải về")]))
-            .unwrap();
-        let RenderedKind::Exec { argv } = r.kind else {
-            panic!()
-        };
+        let r = cat.render(&m("OpenFolder", &[("folder", "~/Downloads", "tải về")])).unwrap();
+        let RenderedKind::Exec { argv } = r.kind else { panic!() };
         assert!(!argv[1].starts_with('~') && argv[1].ends_with("/Downloads"));
         assert_eq!(r.reply.as_deref(), Some("Mở tải về"));
     }
@@ -476,14 +403,8 @@ Cancel:
     #[test]
     fn missing_slot_is_an_error() {
         let cat = ActionCatalog::from_yaml("t", YAML).unwrap();
-        assert!(matches!(
-            cat.render(&m("Screenshot", &[])),
-            Err(ActionError::MissingSlot { .. })
-        ));
-        assert!(matches!(
-            cat.render(&m("Nope", &[])),
-            Err(ActionError::NoAction { .. })
-        ));
+        assert!(matches!(cat.render(&m("Screenshot", &[])), Err(ActionError::MissingSlot { .. })));
+        assert!(matches!(cat.render(&m("Nope", &[])), Err(ActionError::NoAction { .. })));
     }
 
     #[test]
@@ -499,9 +420,6 @@ Cancel:
     fn required_slots() {
         let cat = ActionCatalog::from_yaml("t", YAML).unwrap();
         assert!(cat.get("VolumeUp").unwrap().required_slots().is_empty());
-        assert_eq!(
-            cat.get("OpenFolder").unwrap().required_slots(),
-            vec!["folder"]
-        );
+        assert_eq!(cat.get("OpenFolder").unwrap().required_slots(), vec!["folder"]);
     }
 }

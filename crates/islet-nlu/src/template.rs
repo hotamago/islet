@@ -26,10 +26,7 @@ const MAX_PERMUTATION_ITEMS: usize = 4;
 
 pub(crate) fn parse(template: &str) -> Result<Node, String> {
     let chars: Vec<char> = template.chars().collect();
-    let mut p = Parser {
-        chars: &chars,
-        pos: 0,
-    };
+    let mut p = Parser { chars: &chars, pos: 0 };
     let seq = p.seq()?;
     if p.pos < chars.len() {
         return Err(format!("ký tự `{}` thừa ở vị trí {}", chars[p.pos], p.pos));
@@ -98,27 +95,16 @@ impl Parser<'_> {
                 }
                 Some(c) => return Err(format!("gặp `{c}` ở vị trí {}, cần `{close}`", self.pos)),
                 None => {
-                    return Err(format!(
-                        "thiếu `{close}` cho nhóm mở ở vị trí {}",
-                        start.saturating_sub(1)
-                    ));
+                    return Err(format!("thiếu `{close}` cho nhóm mở ở vị trí {}", start.saturating_sub(1)));
                 }
             }
         }
         if perm {
             if alts.len() > MAX_PERMUTATION_ITEMS {
-                return Err(format!(
-                    "nhóm hoán vị có {} phần, tối đa {MAX_PERMUTATION_ITEMS}",
-                    alts.len()
-                ));
+                return Err(format!("nhóm hoán vị có {} phần, tối đa {MAX_PERMUTATION_ITEMS}", alts.len()));
             }
             let mut out = Vec::new();
-            permutations(
-                &alts,
-                &mut Vec::new(),
-                &mut vec![false; alts.len()],
-                &mut out,
-            );
+            permutations(&alts, &mut Vec::new(), &mut vec![false; alts.len()], &mut out);
             return Ok(Node::Alt(out));
         }
         Ok(Node::Alt(alts))
@@ -195,10 +181,7 @@ mod tests {
             Node::Seq(vec![
                 Node::Opt(Box::new(Node::Alt(vec![Node::Seq(vec![w("xin")])]))),
                 w("chào"),
-                Node::Slot {
-                    list: "name".into(),
-                    slot: "name".into()
-                },
+                Node::Slot { list: "name".into(), slot: "name".into() },
             ])
         );
     }
@@ -207,25 +190,14 @@ mod tests {
     fn parse_alt_rule_and_named_slot() {
         let n = parse("(Tắt|bật) <tiếng> {number:target}").unwrap();
         let Node::Seq(items) = n else { panic!() };
-        assert_eq!(
-            items[0],
-            Node::Alt(vec![Node::Seq(vec![w("tắt")]), Node::Seq(vec![w("bật")])])
-        );
+        assert_eq!(items[0], Node::Alt(vec![Node::Seq(vec![w("tắt")]), Node::Seq(vec![w("bật")])]));
         assert_eq!(items[1], Node::Rule("tiếng".into()));
-        assert_eq!(
-            items[2],
-            Node::Slot {
-                list: "number".into(),
-                slot: "target".into()
-            }
-        );
+        assert_eq!(items[2], Node::Slot { list: "number".into(), slot: "target".into() });
     }
 
     #[test]
     fn parse_permutation() {
-        let Node::Seq(items) = parse("(a;b)").unwrap() else {
-            panic!()
-        };
+        let Node::Seq(items) = parse("(a;b)").unwrap() else { panic!() };
         let Node::Alt(alts) = &items[0] else { panic!() };
         assert_eq!(alts.len(), 2);
     }

@@ -116,10 +116,7 @@ pub(crate) fn parse_line(line: &str) -> Incoming {
         "stream_event" if is_main_agent(&v) => parse_stream_event(&v["event"]),
         "assistant" if is_main_agent(&v) => {
             // Lấy tool_use đầy đủ (đã có input) từ tin assistant hoàn chỉnh.
-            let blocks = v["message"]["content"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
+            let blocks = v["message"]["content"].as_array().cloned().unwrap_or_default();
             blocks
                 .into_iter()
                 .find(|b| b["type"] == "tool_use")
@@ -152,15 +149,10 @@ pub(crate) fn parse_line(line: &str) -> Incoming {
                     tool_use_id: s(req, "tool_use_id"),
                 })
             } else {
-                Incoming::OtherControlRequest {
-                    request_id,
-                    subtype,
-                }
+                Incoming::OtherControlRequest { request_id, subtype }
             }
         }
-        "control_cancel_request" => Incoming::ControlCancel {
-            request_id: s(&v, "request_id").unwrap_or_default(),
-        },
+        "control_cancel_request" => Incoming::ControlCancel { request_id: s(&v, "request_id").unwrap_or_default() },
         "control_response" => {
             let r = &v["response"];
             Incoming::ControlResponse {
@@ -182,9 +174,7 @@ fn parse_stream_event(e: &Value) -> Incoming {
             .filter(|t| !t.is_empty())
             .map(|t| Incoming::TextDelta(t.to_owned()))
             .unwrap_or(Incoming::Ignored),
-        "content_block_start" if e["content_block"]["type"] == "thinking" => {
-            Incoming::ThinkingStarted
-        }
+        "content_block_start" if e["content_block"]["type"] == "thinking" => Incoming::ThinkingStarted,
         _ => Incoming::Ignored,
     }
 }
@@ -192,12 +182,7 @@ fn parse_stream_event(e: &Value) -> Incoming {
 fn parse_result(v: &Value) -> ResultMsg {
     let turn_cost_usd = v["model_usage_since_last_result"]
         .as_object()
-        .map(|models| {
-            models
-                .values()
-                .filter_map(|m| m["costUSD"].as_f64())
-                .sum::<f64>()
-        });
+        .map(|models| models.values().filter_map(|m| m["costUSD"].as_f64()).sum::<f64>());
     ResultMsg {
         subtype: s(v, "subtype").unwrap_or_default(),
         is_error: v["is_error"].as_bool().unwrap_or(false),
@@ -205,11 +190,7 @@ fn parse_result(v: &Value) -> ResultMsg {
         terminal_reason: s(v, "terminal_reason"),
         errors: v["errors"]
             .as_array()
-            .map(|a| {
-                a.iter()
-                    .filter_map(|e| e.as_str().map(str::to_owned))
-                    .collect()
-            })
+            .map(|a| a.iter().filter_map(|e| e.as_str().map(str::to_owned)).collect())
             .unwrap_or_default(),
         startup_failure_reason: s(v, "startup_failure_reason"),
         total_cost_usd: v["total_cost_usd"].as_f64(),
@@ -241,9 +222,7 @@ mod tests {
     #[test]
     fn permission_request() {
         let l = r#"{"type":"control_request","request_id":"4e47","request":{"subtype":"can_use_tool","tool_name":"Bash","display_name":"Bash","input":{"command":"echo hello > made.txt","description":"Write hello into made.txt"},"description":"Write hello into made.txt","permission_suggestions":[],"blocked_path":"/w/made.txt","tool_use_id":"toolu_01"}}"#;
-        let Incoming::PermissionRequest(p) = parse_line(l) else {
-            panic!()
-        };
+        let Incoming::PermissionRequest(p) = parse_line(l) else { panic!() };
         assert_eq!(p.request_id, "4e47");
         assert_eq!(p.tool_name, "Bash");
         assert_eq!(p.description.as_deref(), Some("Write hello into made.txt"));
@@ -253,27 +232,18 @@ mod tests {
     #[test]
     fn result_interrupted_and_missing_session() {
         let l = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_streaming","total_cost_usd":0.0067,"num_turns":2,"duration_ms":1675,"permission_denials":[],"errors":["[ede_diagnostic] x"],"session_id":"s"}"#;
-        let Incoming::Result(r) = parse_line(l) else {
-            panic!()
-        };
+        let Incoming::Result(r) = parse_line(l) else { panic!() };
         assert_eq!(r.terminal_reason.as_deref(), Some("aborted_streaming"));
         assert!(r.is_error);
         let l = r#"{"type":"result","subtype":"error_during_execution","is_error":true,"num_turns":0,"session_id":"2e07","total_cost_usd":0,"errors":["No conversation found with session ID: 2e07"],"startup_failure_reason":"resume_target_not_found"}"#;
-        let Incoming::Result(r) = parse_line(l) else {
-            panic!()
-        };
-        assert_eq!(
-            r.startup_failure_reason.as_deref(),
-            Some("resume_target_not_found")
-        );
+        let Incoming::Result(r) = parse_line(l) else { panic!() };
+        assert_eq!(r.startup_failure_reason.as_deref(), Some("resume_target_not_found"));
     }
 
     #[test]
     fn result_turn_cost() {
         let l = r#"{"type":"result","subtype":"success","is_error":false,"result":"PING2","total_cost_usd":0.0039,"model_usage_since_last_result":{"claude-haiku-5-5":{"costUSD":0.00068}}}"#;
-        let Incoming::Result(r) = parse_line(l) else {
-            panic!()
-        };
+        let Incoming::Result(r) = parse_line(l) else { panic!() };
         assert_eq!(r.result.as_deref(), Some("PING2"));
         assert!((r.turn_cost_usd.unwrap() - 0.00068).abs() < 1e-9);
     }
@@ -282,23 +252,13 @@ mod tests {
     fn cancel_and_unknown() {
         assert_eq!(
             parse_line(r#"{"type":"control_cancel_request","request_id":"6ff3"}"#),
-            Incoming::ControlCancel {
-                request_id: "6ff3".into()
-            }
+            Incoming::ControlCancel { request_id: "6ff3".into() }
         );
-        assert_eq!(
-            parse_line(r#"{"type":"rate_limit_event"}"#),
-            Incoming::Ignored
-        );
+        assert_eq!(parse_line(r#"{"type":"rate_limit_event"}"#), Incoming::Ignored);
         assert_eq!(parse_line("not json"), Incoming::Ignored);
         assert_eq!(
-            parse_line(
-                r#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback"}}"#
-            ),
-            Incoming::OtherControlRequest {
-                request_id: "h1".into(),
-                subtype: "hook_callback".into()
-            }
+            parse_line(r#"{"type":"control_request","request_id":"h1","request":{"subtype":"hook_callback"}}"#),
+            Incoming::OtherControlRequest { request_id: "h1".into(), subtype: "hook_callback".into() }
         );
     }
 }

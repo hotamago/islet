@@ -97,7 +97,6 @@ fn eval_kws(cfg: &AudioConfig, dir: &Path, rows: &[Vec<&str>]) -> Result<()> {
 }
 
 fn eval_asr(cfg: &AudioConfig, dir: &Path, rows: &[Vec<&str>], hotwords: &[String]) -> Result<()> {
-
     println!("== ASR {} hotword {}", cfg.asr.model, if cfg.asr.hotwords_score > 0.0 { hotwords.len() } else { 0 });
     let t0 = Instant::now();
     let mut asr = Transcriber::new(&cfg.asr, &cfg.models_dir)?;

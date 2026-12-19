@@ -3,9 +3,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use sherpa_onnx::{
-    OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig,
-};
+use sherpa_onnx::{OfflineModelConfig, OfflineRecognizer, OfflineRecognizerConfig, OfflineTransducerModelConfig};
 
 use crate::config::AsrConfig;
 use crate::keywords::hotwords_buf;
@@ -84,9 +82,8 @@ impl Transcriber {
             hotwords_score: cfg.hotwords_score,
             ..Default::default()
         };
-        let rec = OfflineRecognizer::create(&config).ok_or_else(|| {
-            AudioError::Model(format!("không tạo được bộ nhận dạng từ {}", dir.display()))
-        })?;
+        let rec = OfflineRecognizer::create(&config)
+            .ok_or_else(|| AudioError::Model(format!("không tạo được bộ nhận dạng từ {}", dir.display())))?;
         Ok(Self { rec, spm, hotwords: String::new(), hotwords_score: cfg.hotwords_score })
     }
 
@@ -113,10 +110,7 @@ impl Transcriber {
         stream.accept_waveform(SAMPLE_RATE as i32, samples);
         self.rec.decode(&stream);
         let raw = stream.get_result().map(|r| r.text).unwrap_or_default();
-        Transcript {
-            text: normalize(&raw),
-            decode_ms: u32::try_from(t0.elapsed().as_millis()).unwrap_or(u32::MAX),
-        }
+        Transcript { text: normalize(&raw), decode_ms: u32::try_from(t0.elapsed().as_millis()).unwrap_or(u32::MAX) }
     }
 }
 

@@ -114,8 +114,7 @@ impl Config {
         if !path.exists() {
             return Ok(Self::default());
         }
-        let text = std::fs::read_to_string(&path)
-            .with_context(|| format!("đọc {}", path.display()))?;
+        let text = std::fs::read_to_string(&path).with_context(|| format!("đọc {}", path.display()))?;
         toml::from_str(&text).with_context(|| format!("phân tích {}", path.display()))
     }
 
@@ -138,15 +137,11 @@ impl Config {
 }
 
 pub fn home() -> PathBuf {
-    directories::BaseDirs::new()
-        .map(|b| b.home_dir().to_path_buf())
-        .unwrap_or_else(|| PathBuf::from("/"))
+    directories::BaseDirs::new().map(|b| b.home_dir().to_path_buf()).unwrap_or_else(|| PathBuf::from("/"))
 }
 
 pub fn config_home() -> PathBuf {
-    directories::BaseDirs::new()
-        .map(|b| b.config_dir().join("islet"))
-        .unwrap_or_else(|| home().join(".config/islet"))
+    directories::BaseDirs::new().map(|b| b.config_dir().join("islet")).unwrap_or_else(|| home().join(".config/islet"))
 }
 
 pub fn data_home() -> PathBuf {

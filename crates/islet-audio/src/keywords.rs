@@ -6,9 +6,9 @@
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+use crate::AudioError;
 use crate::config::Keyword;
 use crate::spm::SpmModel;
-use crate::AudioError;
 
 /// Giới hạn số tổ hợp phát âm cho một từ khoá.
 const MAX_VARIANTS: usize = 8;
@@ -43,10 +43,7 @@ impl Tokenizer {
         if bpe.is_file() {
             return Ok(Self::Spm(SpmModel::load(&bpe)?));
         }
-        Err(AudioError::Model(format!(
-            "{}: không có *.phone hay bpe.model để tách từ khoá",
-            dir.display()
-        )))
+        Err(AudioError::Model(format!("{}: không có *.phone hay bpe.model để tách từ khoá", dir.display())))
     }
 
     /// Các cách viết token của `phrase` (ít nhất một).
@@ -78,10 +75,7 @@ impl Tokenizer {
                     out = next;
                 }
                 if out.iter().all(Vec::is_empty) {
-                    return Err(AudioError::Keyword {
-                        phrase: phrase.to_owned(),
-                        reason: "rỗng".into(),
-                    });
+                    return Err(AudioError::Keyword { phrase: phrase.to_owned(), reason: "rỗng".into() });
                 }
                 Ok(out)
             }
@@ -111,9 +105,7 @@ pub(crate) fn keywords_buf(
             Keyword::Detailed { tokens: Some(t), threshold, boost, .. } => {
                 (vec![t.split_whitespace().map(str::to_owned).collect()], *threshold, *boost)
             }
-            Keyword::Detailed { phrase, tokens: None, threshold, boost } => {
-                (tok.tokenize(phrase)?, *threshold, *boost)
-            }
+            Keyword::Detailed { phrase, tokens: None, threshold, boost } => (tok.tokenize(phrase)?, *threshold, *boost),
         };
         for v in variants {
             if let Some(bad) = v.iter().find(|t| !tokens.contains(*t)) {
@@ -185,14 +177,9 @@ mod tests {
 
     #[test]
     fn keyword_lines_carry_label_threshold_and_boost() {
-        let tokens: HashSet<String> =
-            ["HH", "EY1", "B", "AO1", "AA1", "T"].iter().map(|s| s.to_string()).collect();
-        let kws = vec![Keyword::Detailed {
-            phrase: "hey bot".into(),
-            tokens: None,
-            threshold: Some(0.2),
-            boost: Some(1.5),
-        }];
+        let tokens: HashSet<String> = ["HH", "EY1", "B", "AO1", "AA1", "T"].iter().map(|s| s.to_string()).collect();
+        let kws =
+            vec![Keyword::Detailed { phrase: "hey bot".into(), tokens: None, threshold: Some(0.2), boost: Some(1.5) }];
         let buf = keywords_buf(&lex(), &tokens, &kws).unwrap();
         assert_eq!(buf, "HH EY1 B AO1 T :1.5 #0.2 @HEY_BOT\nHH EY1 B AA1 T :1.5 #0.2 @HEY_BOT");
     }

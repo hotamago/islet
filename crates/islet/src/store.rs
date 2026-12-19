@@ -98,11 +98,7 @@ impl Store {
         Ok(self
             .conn()
             .query_row("SELECT id, cwd, pinned_at FROM claude_session WHERE slot = 1", [], |r| {
-                Ok(PinnedSession {
-                    id: r.get(0)?,
-                    cwd: PathBuf::from(r.get::<_, String>(1)?),
-                    pinned_at: r.get(2)?,
-                })
+                Ok(PinnedSession { id: r.get(0)?, cwd: PathBuf::from(r.get::<_, String>(1)?), pinned_at: r.get(2)? })
             })
             .optional()?)
     }

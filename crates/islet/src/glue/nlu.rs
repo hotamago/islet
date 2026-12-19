@@ -91,7 +91,8 @@ pub fn load_nlu(cfg: &Config) -> Result<Nlu> {
     if user.is_dir() {
         dirs.push(user);
     }
-    let nlu = islet_nlu::Nlu::from_dirs(&dirs).with_context(|| format!("không nạp được thư viện câu {}", main.display()))?;
+    let nlu =
+        islet_nlu::Nlu::from_dirs(&dirs).with_context(|| format!("không nạp được thư viện câu {}", main.display()))?;
     Ok(Nlu { inner: RwLock::new(nlu), version: tokio::sync::watch::Sender::new(0) })
 }
 

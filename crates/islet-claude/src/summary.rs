@@ -5,18 +5,10 @@ const MAX_SUMMARY: usize = 80;
 
 /// Tóm tắt ngắn một lần gọi tool để hiện cho người dùng, ví dụ `Bash: Xoá file tạm` hay `Read: src/main.rs`.
 pub fn summarize_tool(name: &str, input: &Value) -> String {
-    let field = |k: &str| {
-        input
-            .get(k)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-    };
+    let field = |k: &str| input.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
     let detail = match name {
         "Bash" => field("description").or_else(|| field("command")),
-        "Read" | "Write" | "Edit" | "NotebookEdit" => {
-            field("file_path").or_else(|| field("notebook_path"))
-        }
+        "Read" | "Write" | "Edit" | "NotebookEdit" => field("file_path").or_else(|| field("notebook_path")),
         "Grep" | "Glob" => field("pattern"),
         "WebSearch" => field("query"),
         "WebFetch" => field("url"),
@@ -54,20 +46,11 @@ mod tests {
     #[test]
     fn summaries() {
         assert_eq!(
-            summarize_tool(
-                "Bash",
-                &json!({"command": "rm x", "description": "Xoá file tạm"})
-            ),
+            summarize_tool("Bash", &json!({"command": "rm x", "description": "Xoá file tạm"})),
             "Bash: Xoá file tạm"
         );
-        assert_eq!(
-            summarize_tool("Bash", &json!({"command": "ls\npwd"})),
-            "Bash: ls"
-        );
-        assert_eq!(
-            summarize_tool("Read", &json!({"file_path": "/a/b.rs"})),
-            "Read: /a/b.rs"
-        );
+        assert_eq!(summarize_tool("Bash", &json!({"command": "ls\npwd"})), "Bash: ls");
+        assert_eq!(summarize_tool("Read", &json!({"file_path": "/a/b.rs"})), "Read: /a/b.rs");
         assert_eq!(summarize_tool("mcp__x__y", &json!({})), "mcp__x__y");
         let long = "a".repeat(200);
         let s = summarize_tool("WebFetch", &json!({ "url": long }));

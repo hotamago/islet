@@ -178,9 +178,7 @@ fn parse_piece(bytes: &[u8]) -> Result<(String, f32, PieceType), String> {
     let mut r = Reader::new(bytes);
     while let Some((field, value)) = r.next_field()? {
         match (field, value) {
-            (1, Value::Bytes(b)) => {
-                piece = String::from_utf8(b.to_vec()).map_err(|_| "piece không phải UTF-8")?
-            }
+            (1, Value::Bytes(b)) => piece = String::from_utf8(b.to_vec()).map_err(|_| "piece không phải UTF-8")?,
             (2, Value::Fixed32(v)) => score = f32::from_bits(v),
             (3, Value::Varint(v)) => kind = PieceType::from_raw(v),
             _ => {}

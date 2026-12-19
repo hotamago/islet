@@ -34,9 +34,7 @@ mod text;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-pub use actions::{
-    ActionCatalog, ActionError, ActionKind, ActionSpec, ArgValue, RenderedAction, RenderedKind,
-};
+pub use actions::{ActionCatalog, ActionError, ActionKind, ActionSpec, ArgValue, RenderedAction, RenderedKind};
 pub use compile::ListValue;
 pub use data::Scalar;
 pub use text::normalize;
@@ -54,16 +52,9 @@ pub enum Error {
         source: std::io::Error,
     },
     #[error("YAML sai trong {source_name}: {message}")]
-    Yaml {
-        source_name: String,
-        message: String,
-    },
+    Yaml { source_name: String, message: String },
     #[error("mẫu câu sai (intent {intent}): \"{template}\": {message}")]
-    Template {
-        intent: String,
-        template: String,
-        message: String,
-    },
+    Template { intent: String, template: String, message: String },
     #[error("intent {intent} dùng list `{{{list}}}` chưa khai báo")]
     UnknownList { intent: String, list: String },
     #[error("intent {intent} dùng luật `<{rule}>` chưa khai báo")]
@@ -125,11 +116,7 @@ impl Nlu {
     fn build(library: Library) -> Result<Self, Error> {
         let runtime = BTreeMap::new();
         let compiled = compile::compile(&library, &runtime)?;
-        Ok(Nlu {
-            library,
-            runtime,
-            compiled,
-        })
+        Ok(Nlu { library, runtime, compiled })
     }
 
     /// Thay các giá trị nạp lúc chạy của list `list` (ví dụ tên app lấy từ extension) rồi biên dịch lại.
@@ -165,13 +152,8 @@ impl Nlu {
 
     /// Tối đa `limit` intent khớp, mỗi intent một kết quả tốt nhất, xếp từ tốt tới kém.
     pub fn rank(&self, text: &str, intents: Option<&[&str]>, limit: usize) -> Vec<Match> {
-        let allowed: Option<Vec<bool>> = intents.map(|names| {
-            self.compiled
-                .intents
-                .iter()
-                .map(|i| names.contains(&i.as_str()))
-                .collect()
-        });
+        let allowed: Option<Vec<bool>> =
+            intents.map(|names| self.compiled.intents.iter().map(|i| names.contains(&i.as_str())).collect());
         let cands = matcher::run(&self.compiled, text, allowed.as_deref());
         matcher::rank(&self.compiled, cands, limit)
     }

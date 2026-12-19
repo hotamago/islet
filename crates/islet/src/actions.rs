@@ -107,7 +107,8 @@ impl Executor for RealExecutor {
         let conn = self.conn.clone();
         let help = self.help.clone();
         Box::pin(async move {
-            match tokio::time::timeout(ACTION_TIMEOUT, run_action(&action, shell.as_ref(), conn.as_ref(), &help)).await {
+            match tokio::time::timeout(ACTION_TIMEOUT, run_action(&action, shell.as_ref(), conn.as_ref(), &help)).await
+            {
                 Ok(Ok(o)) => o,
                 Ok(Err(e)) => Outcome::err(format!("{e:#}")),
                 Err(_) => Outcome::err(format!("Quá {} giây chưa xong", ACTION_TIMEOUT.as_secs())),

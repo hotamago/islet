@@ -109,10 +109,7 @@ impl Default for WakeConfig {
         // Ba cách viết của "hey xbot" tách ra ba chuỗi token khác nhau, bắt được nhiều cách đọc hơn.
         Self {
             model: "kws-gigaspeech-3.3M".into(),
-            keywords: ["HEY X BOT", "HEY EX BOT", "HEY XBOT"]
-                .into_iter()
-                .map(|p| Keyword::Phrase(p.into()))
-                .collect(),
+            keywords: ["HEY X BOT", "HEY EX BOT", "HEY XBOT"].into_iter().map(|p| Keyword::Phrase(p.into())).collect(),
             threshold: 0.25,
             boost: 1.0,
             num_threads: 1,
@@ -170,12 +167,7 @@ pub struct AsrConfig {
 
 impl Default for AsrConfig {
     fn default() -> Self {
-        Self {
-            model: "asr-vi-int8-2025-04-20".into(),
-            num_threads: 2,
-            hotwords_score: 1.5,
-            unload_after_s: 300,
-        }
+        Self { model: "asr-vi-int8-2025-04-20".into(), num_threads: 2, hotwords_score: 1.5, unload_after_s: 300 }
     }
 }
 

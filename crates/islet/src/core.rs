@@ -36,13 +36,22 @@ pub enum AudioEvt {
 #[derive(Debug, Clone, PartialEq)]
 pub enum ClaudeEvt {
     Delta(String),
-    Tool { name: String, summary: String },
-    Permission { id: String, tool: String, detail: String },
+    Tool {
+        name: String,
+        summary: String,
+    },
+    Permission {
+        id: String,
+        tool: String,
+        detail: String,
+    },
     /// Claude rút lại một lần xin quyền (ví dụ lượt bị ngắt).
     PermissionCancelled(String),
     /// Thông báo ngắn hiện trên hòn đảo, không đổi trạng thái (cảnh báo, "đang suy nghĩ").
     Notice(String),
-    Done { text: String },
+    Done {
+        text: String,
+    },
     Error(String),
 }
 
@@ -131,10 +140,17 @@ enum St {
     Listening,
     Executing,
     /// Đang hiện câu sắp gửi Claude, còn kịp huỷ.
-    Grace { text: String },
+    Grace {
+        text: String,
+    },
     Thinking,
     Answering,
-    Confirm { request_id: String, pending: Pending, message: String, detail: String },
+    Confirm {
+        request_id: String,
+        pending: Pending,
+        message: String,
+        detail: String,
+    },
     Done,
     Error,
 }
@@ -290,7 +306,8 @@ impl Core {
         }
         self.epoch += 1;
         self.reply_chars = 0;
-        self.turn = Some(Turn { started: Instant::now(), source, transcript: None, layer: None, intent: None, score: None });
+        self.turn =
+            Some(Turn { started: Instant::now(), source, transcript: None, layer: None, intent: None, score: None });
     }
 
     fn start_listening(&mut self, source: &'static str) {
@@ -329,7 +346,8 @@ impl Core {
             self.finish("empty");
             return self.show_done("Không nghe rõ".into(), 1, self.cfg.done_hide);
         }
-        let m = self.p.nlu.recognize(&text, None).filter(|m| m.score >= self.cfg.min_score && self.actions.has(&m.intent));
+        let m =
+            self.p.nlu.recognize(&text, None).filter(|m| m.score >= self.cfg.min_score && self.actions.has(&m.intent));
         let Some(m) = m else {
             return self.send_to_claude(text);
         };
@@ -363,7 +381,12 @@ impl Core {
             }
         };
         if let Some(q) = action.confirm.clone() {
-            let st = St::Confirm { request_id: format!("c{}", self.epoch), pending: Pending::Action { action }, message: q, detail: text };
+            let st = St::Confirm {
+                request_id: format!("c{}", self.epoch),
+                pending: Pending::Action { action },
+                message: q,
+                detail: text,
+            };
             self.set_state(st, vec![]);
             self.arm(TimerKind::ConfirmTimeout, self.cfg.confirm_timeout);
             return;
@@ -399,7 +422,11 @@ impl Core {
         }
         self.set_state(
             St::Grace { text: text.clone() },
-            vec![("transcript", UiVal::Str(text)), ("layer", UiVal::U32(2)), ("message", UiVal::Str("Gửi Claude…".into()))],
+            vec![
+                ("transcript", UiVal::Str(text)),
+                ("layer", UiVal::U32(2)),
+                ("message", UiVal::Str("Gửi Claude…".into())),
+            ],
         );
         self.arm(TimerKind::ClaudeGrace, self.cfg.grace);
     }
@@ -436,7 +463,8 @@ impl Core {
                 self.arm(TimerKind::ConfirmTimeout, self.cfg.permission_timeout);
             }
             ClaudeEvt::PermissionCancelled(id) => {
-                if matches!(&self.st, St::Confirm { pending: Pending::Permission { claude_id }, .. } if *claude_id == id) {
+                if matches!(&self.st, St::Confirm { pending: Pending::Permission { claude_id }, .. } if *claude_id == id)
+                {
                     let next = if self.reply_chars > 0 { St::Answering } else { St::Thinking };
                     self.set_state(next, vec![("layer", UiVal::U32(2))]);
                 }
@@ -578,7 +606,10 @@ impl Core {
     }
 
     fn show_error(&mut self, message: String) {
-        self.set_state(St::Error, vec![("message", UiVal::Str(message)), ("icon", UiVal::Str("dialog-error-symbolic".into()))]);
+        self.set_state(
+            St::Error,
+            vec![("message", UiVal::Str(message)), ("icon", UiVal::Str("dialog-error-symbolic".into()))],
+        );
         self.arm(TimerKind::Hide, self.cfg.done_hide * 2);
     }
 
@@ -612,9 +643,10 @@ impl Core {
             }
             St::Listening | St::Executing | St::Thinking | St::Answering => {
                 if let Some(t) = self.turn.as_ref().and_then(|t| t.transcript.clone())
-                    && !data.iter().any(|(k, _)| *k == "transcript") {
-                        data.push(("transcript", UiVal::Str(t)));
-                    }
+                    && !data.iter().any(|(k, _)| *k == "transcript")
+                {
+                    data.push(("transcript", UiVal::Str(t)));
+                }
             }
             _ => {}
         }
@@ -739,18 +771,19 @@ pub(crate) mod fakes {
     pub struct TableNlu(pub Vec<Row>);
     impl NluPort for TableNlu {
         fn recognize(&self, text: &str, only: Option<&[String]>) -> Option<Match> {
-            self.0
-                .iter()
-                .find(|(t, intent, _)| *t == text && only.is_none_or(|o| o.iter().any(|i| i == intent)))
-                .map(|(_, intent, slots)| Match {
+            self.0.iter().find(|(t, intent, _)| *t == text && only.is_none_or(|o| o.iter().any(|i| i == intent))).map(
+                |(_, intent, slots)| Match {
                     intent: intent.to_string(),
                     score: 1.0,
                     slots: slots
                         .iter()
-                        .map(|(k, v)| (k.to_string(), islet_nlu::SlotValue { value: v.to_string(), text: v.to_string() }))
+                        .map(|(k, v)| {
+                            (k.to_string(), islet_nlu::SlotValue { value: v.to_string(), text: v.to_string() })
+                        })
                         .collect(),
                     template: String::new(),
-                })
+                },
+            )
         }
     }
 
@@ -1019,17 +1052,29 @@ Again: { builtin: repeat }
         h.core.handle(Input::Activate);
         h.say("dọn thư mục tải về");
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: "rm".into() }));
+        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+            id: "t1".into(),
+            tool: "Bash".into(),
+            detail: "rm".into(),
+        }));
         assert_eq!(h.core.state(), "confirm");
         h.say("đồng ý");
         assert!(h.log.take().contains(&"claude:respond:t1:true".to_string()));
         assert_eq!(h.core.state(), "thinking");
-        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t2".into(), tool: "Bash".into(), detail: "rm".into() }));
+        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+            id: "t2".into(),
+            tool: "Bash".into(),
+            detail: "rm".into(),
+        }));
         h.core.handle(Input::Cancel);
         let log = h.log.take();
         assert!(log.contains(&"claude:respond:t2:false".to_string()) && log.contains(&"claude:interrupt".to_string()));
         // Quyền đến khi lượt đã huỷ thì tự từ chối.
-        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t3".into(), tool: "Bash".into(), detail: String::new() }));
+        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+            id: "t3".into(),
+            tool: "Bash".into(),
+            detail: String::new(),
+        }));
         assert!(h.log.take().contains(&"claude:respond:t3:false".to_string()));
     }
 
@@ -1038,11 +1083,18 @@ Again: { builtin: repeat }
         let mut h = H::new(true);
         h.core.handle(Input::SubmitText("xoá file tạm".into()));
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: String::new() }));
+        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+            id: "t1".into(),
+            tool: "Bash".into(),
+            detail: String::new(),
+        }));
         h.log.take();
         h.pump(120).await;
         let log = h.log.take();
-        assert!(log.contains(&"claude:respond:t1:false".to_string()) && log.contains(&"claude:interrupt".to_string()), "{log:?}");
+        assert!(
+            log.contains(&"claude:respond:t1:false".to_string()) && log.contains(&"claude:interrupt".to_string()),
+            "{log:?}"
+        );
         assert_eq!(h.core.state(), "idle");
     }
 
@@ -1051,7 +1103,11 @@ Again: { builtin: repeat }
         let mut h = H::new(true);
         h.core.handle(Input::SubmitText("xoá file tạm".into()));
         h.pump(20).await;
-        h.core.handle(Input::Claude(ClaudeEvt::Permission { id: "t1".into(), tool: "Bash".into(), detail: String::new() }));
+        h.core.handle(Input::Claude(ClaudeEvt::Permission {
+            id: "t1".into(),
+            tool: "Bash".into(),
+            detail: String::new(),
+        }));
         h.core.handle(Input::Claude(ClaudeEvt::PermissionCancelled("t1".into())));
         assert_eq!(h.core.state(), "thinking");
     }

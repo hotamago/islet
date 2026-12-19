@@ -44,8 +44,7 @@ impl Path {
         if self.cost > other.cost + EPS {
             return false;
         }
-        (self.literals, std::cmp::Reverse(self.wild))
-            > (other.literals, std::cmp::Reverse(other.wild))
+        (self.literals, std::cmp::Reverse(self.wild)) > (other.literals, std::cmp::Reverse(other.wild))
     }
 }
 
@@ -94,8 +93,7 @@ pub(crate) fn run(c: &Compiled, text: &str, allowed: Option<&[bool]>) -> Vec<Can
         return Vec::new();
     }
     let token_refs: Vec<&str> = tokens.iter().map(String::as_str).collect();
-    let numbers: Vec<Vec<(usize, i64)>> =
-        (0..n).map(|i| parse_prefixes(&token_refs[i..])).collect();
+    let numbers: Vec<Vec<(usize, i64)>> = (0..n).map(|i| parse_prefixes(&token_refs[i..])).collect();
     let skip: Vec<bool> = tokens.iter().map(|t| c.skip_words.contains(t)).collect();
     let mut pen = PenaltyCache {
         heard: tokens.iter().map(|t| WordKey::new(t)).collect(),
@@ -148,9 +146,7 @@ pub(crate) fn run(c: &Compiled, text: &str, allowed: Option<&[bool]>) -> Vec<Can
                         }
                     }
                     Trans::Accept(template) if p == n => {
-                        let better = accepted
-                            .get(&template)
-                            .is_none_or(|old| path.better_than(old));
+                        let better = accepted.get(&template).is_none_or(|old| path.better_than(old));
                         if better {
                             accepted.insert(template, path.clone());
                         }
@@ -187,13 +183,7 @@ pub(crate) fn run(c: &Compiled, text: &str, allowed: Option<&[bool]>) -> Vec<Can
                         np.wild += 1;
                         relax(&mut tail[0], to, np);
                     }
-                    Trans::Number {
-                        slot,
-                        min,
-                        max,
-                        step,
-                        to,
-                    } => {
+                    Trans::Number { slot, min, max, step, to } => {
                         for &(len, value) in &numbers[p] {
                             if value < min || value > max || (value - min) % step != 0 {
                                 continue;
@@ -220,13 +210,7 @@ pub(crate) fn run(c: &Compiled, text: &str, allowed: Option<&[bool]>) -> Vec<Can
             let info = &c.templates[template as usize];
             let mut slots = BTreeMap::new();
             for (slot, value) in &info.fixed {
-                slots.insert(
-                    c.slots[*slot as usize].clone(),
-                    SlotValue {
-                        value: value.clone(),
-                        text: String::new(),
-                    },
-                );
+                slots.insert(c.slots[*slot as usize].clone(), SlotValue { value: value.clone(), text: String::new() });
             }
             for cap in &path.caps {
                 let text = tokens[cap.start as usize..cap.end as usize].join(" ");
@@ -235,10 +219,7 @@ pub(crate) fn run(c: &Compiled, text: &str, allowed: Option<&[bool]>) -> Vec<Can
                     CapValue::Number(n) => n.to_string(),
                     CapValue::Wildcard => text.clone(),
                 };
-                slots.insert(
-                    c.slots[cap.slot as usize].clone(),
-                    SlotValue { value, text },
-                );
+                slots.insert(c.slots[cap.slot as usize].clone(), SlotValue { value, text });
             }
             Candidate {
                 template,
@@ -258,12 +239,7 @@ fn close(path: &Path, slot: u16, p: usize, value: CapValue) -> Option<Path> {
     }
     let mut np = path.clone();
     np.open = None;
-    np.caps.push(Cap {
-        slot,
-        start,
-        end: p as u16,
-        value,
-    });
+    np.caps.push(Cap { slot, start, end: p as u16, value });
     Some(np)
 }
 
