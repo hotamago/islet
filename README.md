@@ -147,12 +147,13 @@ islet doctor
 <summary><b>Gỡ cài đặt</b></summary>
 
 ```sh
-systemctl --user disable --now islet
-scripts/install-extension.sh --uninstall
-rm -f ~/.local/bin/islet ~/.config/systemd/user/islet.service \
-      ~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf
-rm -rf ~/.local/share/islet ~/.config/islet   # xoá cả cấu hình, phiên ghim và mẫu giọng
+scripts/uninstall.sh            # dừng dịch vụ, tắt extension; xoá binary, unit, khử vọng, extension và dữ liệu
+scripts/uninstall.sh --purge    # xoá thêm ~/.config/islet và toàn bộ ~/.local/share/islet
 ```
+
+Gói .deb: chạy `islet-setup --uninstall [--purge]` trước khi gỡ gói — nó gọi `scripts/uninstall.sh` đã cài trong
+`/usr/share/islet` để dọn phần của user. Cấu hình, phiên ghim, mẫu giọng, model (ở `/data/ai/islet/models`, không bao giờ
+bị xoá) và môi trường giọng đọc được giữ lại để cài lại vẫn còn.
 
 </details>
 
@@ -322,7 +323,7 @@ Mọi lệnh đều nhận `--config <file>` để chỉ định file cấu hìn
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim theo agent, cài đặt giao diện & nhật ký |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR và Piper (hoặc `~/.local/share/islet/models`) |
 | `/data/ai/islet/venv-tts` | Môi trường Python cho Edge Neural & VieNeu-TTS v3 Turbo |
-| `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng PipeWire |
+| `~/.local/share/islet/pipewire/islet-echo-cancel.conf` | Cấu hình module khử vọng PipeWire, chạy trong `islet-echo-cancel.service` |
 | `~/.config/islet/intents/*.yaml` | Câu mẫu lớp 1 riêng, nạp sau thư viện chính |
 | `~/.config/islet/actions.yaml` | Hành động riêng (intent trùng tên sẽ thắng bản mặc định) |
 

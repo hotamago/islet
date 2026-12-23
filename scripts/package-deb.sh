@@ -47,30 +47,47 @@ mkdir -p "$PKG/usr/share/islet/data" "$PKG/usr/share/islet/packaging" "$PKG/usr/
 cp -a "$ROOT/data/." "$PKG/usr/share/islet/data/"
 cp -a "$ROOT/packaging/." "$PKG/usr/share/islet/packaging/"
 install -m755 "$ROOT/scripts/fetch-models.sh" "$ROOT/scripts/setup-tts.sh" "$ROOT/scripts/install-all.sh" \
-    "$PKG/usr/share/islet/scripts/"
+    "$ROOT/scripts/uninstall.sh" "$PKG/usr/share/islet/scripts/"
 
 # Script cấu hình cho user thường sau khi cài .deb
 cat > "$PKG/usr/bin/islet-setup" <<'EOF'
 #!/usr/bin/env bash
 # Hoàn tất cài đặt Islet cho user hiện tại sau khi cài gói .deb.
 # Tuỳ chọn: --no-tts-venv, --no-aec, --no-start
+#          --uninstall [--purge]   gỡ phần của user (gọi /usr/share/islet/scripts/uninstall.sh)
 set -euo pipefail
 
 WITH_TTS_VENV=1
 AEC=1
 START=1
+UNINSTALL=0
+PURGE=0
 for a in "$@"; do
     case "$a" in
         --no-tts-venv) WITH_TTS_VENV=0 ;;
         --no-aec) AEC=0 ;;
         --no-start) START=0 ;;
+        --uninstall) UNINSTALL=1 ;;
+        --purge) PURGE=1 ;;
         -h|--help)
             echo "Dùng: islet-setup [--no-tts-venv] [--no-aec] [--no-start]"
+            echo "      islet-setup --uninstall [--purge]"
             exit 0
             ;;
         *) echo "đối số lạ: $a" >&2; exit 2 ;;
     esac
 done
+
+if [[ "$UNINSTALL" == 1 ]]; then
+    if [[ "$PURGE" == 1 ]]; then
+        exec /usr/share/islet/scripts/uninstall.sh --purge
+    fi
+    exec /usr/share/islet/scripts/uninstall.sh
+fi
+if [[ "$PURGE" == 1 ]]; then
+    echo "lỗi: --purge chỉ dùng cùng --uninstall" >&2
+    exit 2
+fi
 
 if [[ -n "${ISLET_MODELS:-}" ]]; then
     MODELS_DIR=$ISLET_MODELS
@@ -99,13 +116,24 @@ if [[ "$MODELS_DIR" != "/data/ai/islet/models" ]] && grep -q '^models_dir = "/da
     sed -i "s|^models_dir = \"/data/ai/islet/models\"$|models_dir = \"$MODELS_DIR\"|" "$CONF_DIR/config.toml"
 fi
 
-if [[ "$AEC" == 1 ]]; then
-    PW_DIR=${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d
-    install -Dm644 /usr/share/islet/packaging/pipewire/islet-echo-cancel.conf "$PW_DIR/islet-echo-cancel.conf"
+# Bản cũ chép module khử vọng vào pipewire.conf.d nên nó nằm trong tiến trình pipewire chung và sống mãi trong đó.
+PW_OLD=${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d/islet-echo-cancel.conf
+if [[ -f "$PW_OLD" ]]; then
+    rm -f "$PW_OLD"
+    echo "== đã xoá $PW_OLD (bản cài cũ)"
+    echo "   bản cũ còn chạy trong pipewire tới lần đăng nhập sau; muốn tắt ngay thì systemctl --user restart pipewire"
 fi
 
 systemctl --user daemon-reload || true
+if [[ "$AEC" == 1 ]]; then
+    systemctl --user enable islet-echo-cancel.service || true
+else
+    systemctl --user disable --now islet-echo-cancel.service >/dev/null 2>&1 || true
+fi
 if [[ "$START" == 1 ]]; then
+    if [[ "$AEC" == 1 ]]; then
+        systemctl --user restart islet-echo-cancel.service || true
+    fi
     systemctl --user enable --now islet.service || true
 fi
 if command -v gnome-extensions >/dev/null 2>&1; then
@@ -134,6 +162,9 @@ chmod 755 "$PKG/usr/bin/islet-setup"
 mkdir -p "$PKG/usr/lib/systemd/user"
 sed 's|ExecStart=%h/.local/bin/islet run|ExecStart=/usr/bin/islet run|' \
     "$ROOT/packaging/systemd/islet.service" > "$PKG/usr/lib/systemd/user/islet.service"
+# Module khử vọng chạy trong tiến trình pipewire riêng, đọc thẳng cấu hình trong /usr/share của gói.
+sed 's|ExecStart=/usr/bin/pipewire -c %h/.local/share/islet/pipewire/islet-echo-cancel.conf|ExecStart=/usr/bin/pipewire -c /usr/share/islet/packaging/pipewire/islet-echo-cancel.conf|' \
+    "$ROOT/packaging/systemd/islet-echo-cancel.service" > "$PKG/usr/lib/systemd/user/islet-echo-cancel.service"
 
 # Extension GNOME Shell (kèm prefs và schema đã biên dịch)
 mkdir -p "$EXT_DIR"
@@ -185,6 +216,30 @@ fi
 exit 0
 EOF
 chmod 755 "$PKG/DEBIAN/postinst"
+
+# Dừng dịch vụ của mọi user đang đăng nhập khi gỡ; nâng cấp thì để user tự khởi động lại (islet-setup).
+cat > "$PKG/DEBIAN/prerm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ] || [ "$1" = "deconfigure" ]; then
+    if command -v deb-systemd-invoke >/dev/null 2>&1; then
+        deb-systemd-invoke --user stop islet.service islet-echo-cancel.service >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
+EOF
+chmod 755 "$PKG/DEBIAN/prerm"
+
+# Nhắc phần còn lại trong home: gói đã gỡ thì uninstall.sh trong /usr/share cũng mất, nên phải dọn trước.
+cat > "$PKG/DEBIAN/postrm" <<'EOF'
+#!/bin/sh
+set -e
+if [ "$1" = "remove" ]; then
+    echo "Phần Islet còn trong home (~/.local/bin/islet, ~/.config/systemd/user/islet*.service, ~/.local/share/islet, ~/.config/islet, extension GNOME Shell, file khử vọng cũ): dọn bằng 'islet-setup --uninstall [--purge]' TRƯỚC khi gỡ gói, hoặc scripts/uninstall.sh trong repo."
+fi
+exit 0
+EOF
+chmod 755 "$PKG/DEBIAN/postrm"
 
 OUT="$DIST/islet_${VERSION}_amd64.deb"
 rm -f "$OUT"

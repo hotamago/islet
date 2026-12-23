@@ -60,7 +60,7 @@ cp -a data "$STAGE/data"
 cp -a extension "$STAGE/extension"
 rm -f "$STAGE/extension/schemas/gschemas.compiled"
 cp -a packaging "$STAGE/packaging"
-install -m755 scripts/install.sh scripts/install-extension.sh scripts/fetch-models.sh \
+install -m755 scripts/install.sh scripts/uninstall.sh scripts/install-extension.sh scripts/fetch-models.sh \
     scripts/setup-tts.sh scripts/install-all.sh "$STAGE/scripts/"
 install -m644 LICENSE README.md "$STAGE/"
 

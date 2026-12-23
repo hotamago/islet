@@ -104,9 +104,10 @@ voice_prompt`: mở đầu bằng một hai câu ngắn trả lời thẳng, vi�
 mới về chế độ của trạng thái: `confirm` bắt đầu nghe câu trả lời từ đó. Câu hỏi đọc lên vì thế tránh chứa từ đồng ý.
 Bộ đọc báo xong kèm số thứ tự của lần đưa câu cuối cùng, và lõi chỉ coi là đọc xong khi đó là lần đưa câu mới nhất:
 báo xong của câu trước không cắt ngang câu sau vừa đưa vào.
-Từ đánh thức vẫn bắt được khi loa đang phát nhờ module khử vọng của PipeWire (`packaging/pipewire`): daemon tự dùng
-nguồn "Islet echo-cancel" khi có (`[audio.input] prefer_aec`). Thiếu module thì tiếng loa to có thể làm trượt từ đánh
-thức, khi đó dùng phím tắt hay Esc để ngắt.
+Từ đánh thức vẫn bắt được khi loa đang phát nhờ module khử vọng của PipeWire (`packaging/pipewire`, chạy trong
+`islet-echo-cancel.service` sống chết theo daemon): daemon tự dùng nguồn "Islet echo-cancel" khi có
+(`[audio.input] prefer_aec`). Thiếu module thì tiếng loa to có thể làm trượt từ đánh thức, khi đó dùng phím tắt hay Esc
+để ngắt.
 
 **Ngắt.** "hey neko", "huỷ" (gõ hoặc bấm), Esc, nút đóng, hay một câu gõ mới cắt tiếng ngay, bỏ các câu đang chờ.
 
@@ -429,7 +430,7 @@ dùng giá trị từ `config.toml`, không dừng.
 | `~/.local/share/islet/islet.db` | SQLite: phiên ghim, nhật ký các lần gọi (câu nghe được, intent, điểm, lớp, độ trễ) |
 | `~/.local/share/islet/voice/sample-N.wav` | Các lần ghi mẫu giọng (16 kHz mono), thư mục 0700, file 0600. Giữ âm thanh chứ không chỉ đặc trưng, để đổi thuật toán không phải ghi lại |
 | `/data/ai/islet/models` | Model KWS, VAD, ASR và giọng đọc; tải bằng `scripts/fetch-models.sh` (đồ nặng để trên /data) |
-| `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | Module khử vọng của PipeWire, `scripts/install.sh` chép từ `packaging/pipewire` |
+| `~/.local/share/islet/pipewire/islet-echo-cancel.conf` | Cấu hình module khử vọng của PipeWire, chạy trong tiến trình `pipewire -c` riêng do `islet-echo-cancel.service` quản; `scripts/install.sh` chép từ `packaging/pipewire` |
 | `data/` trong repo | Thư viện câu, hành động, cấu hình mẫu. Người dùng thêm câu bằng `~/.config/islet/intents/*.yaml` và ghi đè hành động bằng `~/.config/islet/actions.yaml` (intent trùng tên thì bản người dùng thắng) |
 
 Nhật ký các câu rơi xuống lớp 2 là nguồn để bổ sung câu mẫu: `islet log unmatched` liệt kê chúng.

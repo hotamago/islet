@@ -4,6 +4,16 @@ Mọi thay đổi đáng chú ý ghi ở đây. Định dạng theo [Keep a Chan
 
 ## [Unreleased]
 
+### Thêm
+
+- `scripts/uninstall.sh` (gói .deb: `islet-setup --uninstall`) gỡ Islet cho user, giữ cấu hình, phiên ghim, mẫu giọng và model. `--purge` xoá cả cấu hình và `~/.local/share/islet`.
+- `islet doctor` cảnh báo khi còn file khử vọng của bản cài cũ trong `pipewire.conf.d`.
+
+### Sửa
+
+- Module khử vọng không còn chạy mãi trong tiến trình `pipewire` chung sau khi tắt hay gỡ Islet. Nó chạy trong `islet-echo-cancel.service`, tắt theo daemon. Cài lại bằng bất kỳ đường nào cũng tự xoá file cũ; module cũ dừng hẳn sau lần đăng nhập kế tiếp hoặc `systemctl --user restart pipewire`.
+- Gỡ gói .deb thì dừng daemon và module khử vọng của mọi user đang đăng nhập.
+
 ## [0.2.0] - 2026-12-19
 
 ### Thêm

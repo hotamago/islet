@@ -147,12 +147,13 @@ islet doctor
 <summary><b>Uninstall</b></summary>
 
 ```sh
-systemctl --user disable --now islet
-scripts/install-extension.sh --uninstall
-rm -f ~/.local/bin/islet ~/.config/systemd/user/islet.service \
-      ~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf
-rm -rf ~/.local/share/islet ~/.config/islet   # removes config, pinned sessions & voice samples
+scripts/uninstall.sh            # stops services, disables the extension; removes binary, units, echo-cancel, extension & data
+scripts/uninstall.sh --purge    # also removes ~/.config/islet and all of ~/.local/share/islet
 ```
+
+With the .deb package: run `islet-setup --uninstall [--purge]` before removing the package — it calls the
+`scripts/uninstall.sh` installed in `/usr/share/islet` to clean the user's files. Config, pinned sessions, voice
+samples, models (under `/data/ai/islet/models`, never deleted) and the TTS environment are kept for reinstalling.
 
 </details>
 
@@ -322,7 +323,7 @@ All commands accept `--config <file>` to use a custom configuration file.
 | `~/.local/share/islet/islet.db` | SQLite database for pinned sessions, settings & logs |
 | `/data/ai/islet/models` | KWS, VAD, ASR, and Piper models (or `~/.local/share/islet/models`) |
 | `/data/ai/islet/venv-tts` | Python venv for Edge Neural & VieNeu-TTS v3 Turbo |
-| `~/.config/pipewire/pipewire.conf.d/islet-echo-cancel.conf` | PipeWire echo-cancellation module |
+| `~/.local/share/islet/pipewire/islet-echo-cancel.conf` | PipeWire echo-cancel config, run by `islet-echo-cancel.service` |
 | `~/.config/islet/intents/*.yaml` | Custom Layer 1 sentences loaded after built-ins |
 | `~/.config/islet/actions.yaml` | Custom actions (matching intent names override built-ins) |
 

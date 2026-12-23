@@ -49,7 +49,7 @@ cp -a "$ROOT/data/." "$APPDIR/usr/share/islet/data/"
 cp -a "$ROOT/extension/." "$APPDIR/usr/share/islet/extension/"
 rm -f "$APPDIR/usr/share/islet/extension/schemas/gschemas.compiled"
 cp -a "$ROOT/packaging/." "$APPDIR/usr/share/islet/packaging/"
-install -m755 "$ROOT/scripts/install.sh" "$ROOT/scripts/install-extension.sh" \
+install -m755 "$ROOT/scripts/install.sh" "$ROOT/scripts/uninstall.sh" "$ROOT/scripts/install-extension.sh" \
     "$ROOT/scripts/fetch-models.sh" "$ROOT/scripts/setup-tts.sh" "$ROOT/scripts/install-all.sh" \
     "$APPDIR/usr/share/islet/scripts/"
 

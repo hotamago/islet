@@ -59,10 +59,13 @@ fi
 
 step "shellcheck"
 if command -v shellcheck >/dev/null 2>&1; then
-    shellcheck -S warning scripts/*.sh tests/extension/*.sh
+    shellcheck -S warning scripts/*.sh tests/*.sh tests/extension/*.sh
 else
     missing shellcheck
 fi
+
+step "test uninstall"
+bash tests/uninstall.sh
 
 step "python3 -m py_compile"
 if command -v python3 >/dev/null 2>&1; then

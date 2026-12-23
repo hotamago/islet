@@ -193,8 +193,8 @@ fn check_audio(cfg: &Config, r: &mut Report) {
                     r.warn(
                         "khử vọng",
                         format!(
-                            "chưa có nguồn \"{}\": cài packaging/pipewire/islet-echo-cancel.conf (scripts/install.sh \
-                             làm sẵn) rồi đăng nhập lại; thiếu nó thì tiếng loa dễ lọt vào micro",
+                            "chưa có nguồn \"{}\": bật islet-echo-cancel.service (scripts/install.sh làm sẵn); \
+                             thiếu nó thì tiếng loa dễ lọt vào micro",
                             islet_audio::AEC_SOURCE
                         ),
                     );
@@ -202,6 +202,21 @@ fn check_audio(cfg: &Config, r: &mut Report) {
             }
         },
         Err(e) => r.err("micro", e.to_string()),
+    }
+    // Bản cài cũ chép module khử vọng vào pipewire.conf.d nên nó chạy trong tiến trình pipewire chung, song song với
+    // islet-echo-cancel.service: module nạp hai lần. Xoá file là đủ, nhưng phải khởi động lại pipewire mới hết.
+    let legacy_aec = config_home()
+        .parent()
+        .map(|base| base.join("pipewire/pipewire.conf.d/islet-echo-cancel.conf"))
+        .filter(|path| path.exists());
+    if let Some(path) = legacy_aec {
+        r.warn(
+            "khử vọng",
+            format!(
+                "còn {} từ bản cài cũ: module chạy hai lần; xoá file đó rồi systemctl --user restart pipewire",
+                path.display()
+            ),
+        );
     }
     check_speech(cfg, &acfg, &dir, r);
 }

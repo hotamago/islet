@@ -1,0 +1,17 @@
+[Unit]
+Description=Islet: tiến trình PipeWire riêng cho module khử vọng
+Documentation=file://%h/work/personal/project/islet/README.md
+PartOf=islet.service pipewire.service
+After=pipewire.service wireplumber.service
+Before=islet.service
+
+[Service]
+# Dọn bản cài kiểu cũ: file này từng được chép vào pipewire.conf.d nên module nằm trong tiến trình pipewire chung và
+# không tắt theo Islet. Bản cài hiện tại không còn chép vào đó nữa, nên xoá được mà không ảnh hưởng gì.
+ExecStartPre=-/usr/bin/rm -f %E/pipewire/pipewire.conf.d/islet-echo-cancel.conf
+ExecStart=/usr/bin/pipewire -c %h/.local/share/islet/pipewire/islet-echo-cancel.conf
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=islet.service

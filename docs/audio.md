@@ -263,10 +263,14 @@ giống Piper, kể cả đọc số ("20%" là "hai mươi phần trăm"). Thi�
 
 **Khử vọng.** Loa và micro cùng mở thì tiếng đọc lọt vào micro. Trong lúc đọc daemon chỉ dò từ đánh thức, nhưng để "hey
 neko" vẫn bắt được khi loa đang phát, nên cài module khử vọng WebRTC của PipeWire:
-`packaging/pipewire/islet-echo-cancel.conf` chép vào `~/.config/pipewire/pipewire.conf.d/` (`scripts/install.sh` làm
-sẵn, `--no-aec` để bỏ). Nó tạo nguồn "Islet echo-cancel" lấy tham chiếu từ monitor của loa mặc định, nên không phải đổi
-loa của app nào. Nguồn mặc định của máy không đổi; chỉ Islet dùng nguồn này. Tắt tự chỉnh âm lượng và lọc ồn để tiếng
-nói giữ như model nhận dạng đã quen.
+`packaging/pipewire/islet-echo-cancel.conf` là cấu hình độc lập cho một tiến trình `pipewire -c` riêng, do
+`islet-echo-cancel.service` (systemd --user) quản. Dịch vụ đó `PartOf=islet.service pipewire.service` nên sống chết
+theo Islet: tắt daemon hay gỡ Islet là module tắt theo. `scripts/install.sh` chép cấu hình vào
+`~/.local/share/islet/pipewire/` và bật dịch vụ (`--no-aec` để bỏ). Bản cài cũ để file trong
+`~/.config/pipewire/pipewire.conf.d/` thì `scripts/install.sh` và `scripts/uninstall.sh` dọn, `islet doctor` cảnh báo.
+Nó tạo nguồn "Islet echo-cancel" lấy tham chiếu từ monitor của loa mặc định, nên không phải đổi loa của app nào. Nguồn
+mặc định của máy không đổi; chỉ Islet dùng nguồn này. Tắt tự chỉnh âm lượng và lọc ồn để tiếng nói giữ như model nhận
+dạng đã quen. Gỡ: `scripts/uninstall.sh` hoặc `islet-setup --uninstall` với gói .deb.
 
 ```sh
 islet speak "Xin chào, tôi là Islet."              # đọc ra loa

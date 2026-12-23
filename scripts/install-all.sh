@@ -203,18 +203,33 @@ if [[ -n "$APPDIR" ]]; then
         [[ "$a" == "--no-aec" ]] && NO_AEC=1
         [[ "$a" == "--no-start" ]] && NO_START=1
     done
-    if [[ "$NO_AEC" == 0 ]]; then
-        PW_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d"
-        install -Dm644 "$APPDIR/usr/share/islet/packaging/pipewire/islet-echo-cancel.conf" "$PW_DIR/islet-echo-cancel.conf"
+    # Bản cũ chép module khử vọng vào pipewire.conf.d nên nó nằm trong tiến trình pipewire chung và sống mãi trong đó.
+    PW_OLD="${XDG_CONFIG_HOME:-$HOME/.config}/pipewire/pipewire.conf.d/islet-echo-cancel.conf"
+    if [[ -f "$PW_OLD" ]]; then
+        rm -f "$PW_OLD"
+        echo "==> đã xoá $PW_OLD (bản cài cũ)"
+        echo "    bản cũ còn chạy trong pipewire tới lần đăng nhập sau; muốn tắt ngay thì systemctl --user restart pipewire"
     fi
     install -Dm644 "$APPDIR/usr/share/islet/packaging/systemd/islet.service" "$UNIT_DIR/islet.service"
+    if [[ "$NO_AEC" == 0 ]]; then
+        install -Dm644 "$APPDIR/usr/share/islet/packaging/pipewire/islet-echo-cancel.conf" "$DATA_DIR/pipewire/islet-echo-cancel.conf"
+        install -Dm644 "$APPDIR/usr/share/islet/packaging/systemd/islet-echo-cancel.service" "$UNIT_DIR/islet-echo-cancel.service"
+    fi
     EXT_DEST="$HOME/.local/share/gnome-shell/extensions/islet@hotamago.github.io"
     rm -rf "$EXT_DEST"
     mkdir -p "$EXT_DEST"
     cp -a "$APPDIR/usr/share/islet/extension/." "$EXT_DEST/"
     glib-compile-schemas "$EXT_DEST/schemas"
     systemctl --user daemon-reload || true
+    if [[ "$NO_AEC" == 0 ]]; then
+        systemctl --user enable islet-echo-cancel.service || true
+    else
+        systemctl --user disable --now islet-echo-cancel.service >/dev/null 2>&1 || true
+    fi
     if [[ "$NO_START" == 0 ]]; then
+        if [[ "$NO_AEC" == 0 ]]; then
+            systemctl --user restart islet-echo-cancel.service || true
+        fi
         systemctl --user enable --now islet.service || true
     fi
 else
