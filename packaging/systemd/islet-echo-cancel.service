@@ -1,6 +1,6 @@
 [Unit]
 Description=Islet: tiến trình PipeWire riêng cho module khử vọng
-Documentation=file://%h/work/personal/project/islet/README.md
+Documentation=https://github.com/hotamago/islet
 PartOf=islet.service pipewire.service
 After=pipewire.service wireplumber.service
 Before=islet.service
